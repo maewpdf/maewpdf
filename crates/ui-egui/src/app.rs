@@ -118,6 +118,7 @@ impl PdfCraftApp {
             scroll_speed: scroll_speed::ScrollSpeed::default(),
             invert_middle_drag: false,
             animation_effects: motion::AnimationEffects::default(),
+            full_screen_escape_exits: true,
             motion: motion::Motion::default(),
             // Thai edition: a first launch opens in Thai whatever the system locale; Preferences ›
             // Language still offers every language and "auto".
