@@ -544,6 +544,45 @@ fn clear_formatting_makes_a_box_of_several_looks_plain() {
     assert_eq!(t.size, 14.0, "its size stays");
 }
 
+/// Owner's report (Thai edition): a text box made wider than its text didn't fit back to it on a
+/// double click on its edge's grip, as a paragraph's box does. It does now, keeping its left edge.
+#[test]
+fn a_double_click_on_a_text_boxs_grip_fits_it_to_its_text() {
+    let mut h = harness();
+    let text = pdfcraft_engine::AddedText { rect: [20.0, 270.0, 190.0, 290.0], text: "Hi".into(), size: 14.0, ..Default::default() };
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText { page: 0, text });
+    h.run_steps(3);
+    h.state_mut().views[0].content.selected = Some((0, 0));
+    h.run_steps(2);
+    let r = h.state().views[0].page_screen_rect(0).expect("on screen");
+    // The grip in the middle of the box's right edge.
+    let grip = egui::pos2(r.left() + 190.0 / 200.0 * r.width(), r.top() + (300.0 - 281.6) / 300.0 * r.height());
+    h.run_steps(60);
+    h.hover_at(grip);
+    h.run_steps(2);
+    let start = h.ctx.input(|i| i.time) + 1.0;
+    for (k, pressed) in [true, false, true, false].into_iter().enumerate() {
+        let input = h.input_mut();
+        input.time = Some(start + 0.03 * (k + 1) as f64);
+        input.events.push(egui::Event::PointerButton { pos: grip, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(4);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let t = doc
+        .added()
+        .iter()
+        .find_map(|a| match &a.content {
+            pdfcraft_engine::AddedContent::Text(t) => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(t.rect[2] - t.rect[0] < 40.0, "fitted to \"Hi\": {:?}", t.rect);
+    assert!((t.rect[0] - 20.0).abs() < 0.01, "its left edge kept: {:?}", t.rect);
+    assert_eq!(t.text, "Hi");
+}
+
 /// Thai edition: Ctrl+A in Edit text & images selects every paragraph of the page, and Format
 /// text's Bold then makes them all bold in one step.
 #[test]

@@ -1004,6 +1004,19 @@ pub(crate) fn page_input(cx: PageToolContext<'_>, ccx: ContentCx<'_>, view: &mut
         }
         return consumed || owned.is_some();
     }
+    // A double click on a grip of a text box fits the box to its text again (Thai edition), as a
+    // paragraph's box does and Word's text boxes do: a box made wider than its text, or left wide
+    // when its font became narrower, comes back to it.
+    if resp.double_clicked()
+        && let Some((i, Some(_))) = target
+    {
+        if let Some(edit) = fit_edit(added, info, page, i)
+            && view.pending_edit.is_none()
+        {
+            view.pending_edit = Some(edit);
+        }
+        return true;
+    }
     // A double-click, or with `edit_on_click` a click, opens the text the press was on for typing.
     if (resp.double_clicked() || edit_on_click && resp.clicked())
         && let Some((i, None)) = target
@@ -1681,6 +1694,16 @@ pub(crate) fn toggle_draft_rise(d: &mut TextDraft, script: pdfcraft_engine::text
     d.style.text = d.text.clone();
     d.style.runs = runs;
     true
+}
+
+/// Text box `index` of `page` fitted to its text again (Thai edition): its box hugs the text, its
+/// height its lines, from the edge its alignment anchors. `None` when it already does, or isn't text.
+fn fit_edit(added: &[Added], info: &DocInfo, page: usize, index: usize) -> Option<Edit> {
+    let (_, a) = on_page(added, page).into_iter().find(|(i, _)| *i == index)?;
+    let AddedContent::Text(t) = &a.content else { return None };
+    let page_width = info.pages.get(page).map_or(f64::INFINITY, |p| f64::from(p.width));
+    let fitted = pdfcraft_engine::fitted_text(&AddedText { fixed_height: false, ..t.clone() }, page_width);
+    (fitted != *t).then(|| Edit::UpdateContent { page, index, content: AddedContent::Text(fitted) })
 }
 
 /// A finished draft as an edit: new text is added (and selected once it exists), retyped text
