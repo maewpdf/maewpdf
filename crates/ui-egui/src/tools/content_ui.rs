@@ -2072,6 +2072,28 @@ impl LookPreview {
             look.align = a;
             look.aligns.clear();
         }
+        // A box of several looks (Thai edition) takes what is picked for all of it in every part,
+        // as a paragraph of several colours or sizes does; the rest of each part's look stays.
+        for run in &mut look.runs {
+            if self.family.is_some() {
+                run.family = None;
+            }
+            if let Some(v) = self.size {
+                run.size = v;
+            }
+            if let Some(c) = self.color {
+                run.color = c;
+            }
+            if let Some(b) = self.bold {
+                run.bold = b;
+            }
+            if let Some(i) = self.italic {
+                run.italic = i;
+            }
+            if let Some(u) = self.underline {
+                run.underline = u;
+            }
+        }
     }
 }
 
@@ -2821,7 +2843,8 @@ impl crate::PdfCraftApp {
 
 /// What the image tools ask for.
 pub(crate) enum ImageAction {
-    Update(pdfcraft_engine::AddedContent),
+    /// Boxed: an added content is large beside the other choice.
+    Update(Box<pdfcraft_engine::AddedContent>),
     Replace,
 }
 
@@ -2845,19 +2868,19 @@ pub(crate) fn image_panel(ui: &mut egui::Ui, t: &Tokens, img: &pdfcraft_engine::
         };
         if crate::icons::button(ui, "rotate-ccw", 28.0, false, tl!("Rotate counterclockwise")).clicked() {
             turn(&mut i, 1);
-            out = Some(ImageAction::Update(AddedContent::Image(i.clone())));
+            out = Some(ImageAction::Update(Box::new(AddedContent::Image(i.clone()))));
         }
         if crate::icons::button(ui, "rotate-cw", 28.0, false, tl!("Rotate clockwise")).clicked() {
             turn(&mut i, 3);
-            out = Some(ImageAction::Update(AddedContent::Image(i.clone())));
+            out = Some(ImageAction::Update(Box::new(AddedContent::Image(i.clone()))));
         }
         if crate::icons::button(ui, FLIP_HORIZONTAL_ICON, 28.0, false, tl!("Flip horizontal")).clicked() {
             i.flip_h = !i.flip_h;
-            out = Some(ImageAction::Update(AddedContent::Image(i.clone())));
+            out = Some(ImageAction::Update(Box::new(AddedContent::Image(i.clone()))));
         }
         if crate::icons::button(ui, FLIP_VERTICAL_ICON, 28.0, false, tl!("Flip vertical")).clicked() {
             i.flip_v = !i.flip_v;
-            out = Some(ImageAction::Update(AddedContent::Image(i.clone())));
+            out = Some(ImageAction::Update(Box::new(AddedContent::Image(i.clone()))));
         }
         if crate::icons::button(ui, "replace", 28.0, false, tl!("Replace image")).clicked() {
             out = Some(ImageAction::Replace);
@@ -2887,7 +2910,7 @@ pub(crate) fn image_panel(ui: &mut egui::Ui, t: &Tokens, img: &pdfcraft_engine::
             }
         }
         if i.crop != img.crop {
-            out = Some(ImageAction::Update(AddedContent::Image(i)));
+            out = Some(ImageAction::Update(Box::new(AddedContent::Image(i))));
         }
     }
     out
@@ -3319,7 +3342,9 @@ mod tests {
                     return;
                 }
                 let t = Tokens::get(ui.ctx());
-                if let Some(ImageAction::Update(AddedContent::Image(i))) = image_panel(ui, &t, &img) {
+                if let Some(ImageAction::Update(content)) = image_panel(ui, &t, &img)
+                    && let AddedContent::Image(i) = *content
+                {
                     *out = Some(i);
                 }
             },

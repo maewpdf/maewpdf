@@ -77,9 +77,9 @@ pub use convert_colours::{ColourTarget, ConvertColours, Converted as ColoursConv
 pub use hairlines::{Fixed as HairlinesFixed, Hairlines, fix_hairlines};
 pub mod added;
 pub use added::{
-    Added, AddedImage, AddedText, Align, Arrange, Content, Family, Ink, MarkerScan, TextDirection, add_content, added_layer, arrange_content,
-    arrange_paragraph, delete_content, first_undrawable, fitted_text, hugs_text, isolate_content, list_added, release_content, scan_markers,
-    split_text, text_is_wrapped, update_content,
+    Added, AddedImage, AddedRun, AddedText, Align, Arrange, Content, Family, Ink, MAX_RUNS, MarkerScan, TextDirection, add_content, added_layer,
+    arrange_content, arrange_paragraph, delete_content, first_undrawable, fitted_text, hugs_text, isolate_content, list_added, release_content,
+    remap_runs, scan_markers, split_text, text_is_wrapped, update_content,
 };
 
 mod apply;

@@ -42,7 +42,9 @@ pub use store::{
     scan_markers, update_content,
 };
 pub(crate) use types::TAG;
-pub use types::{Added, AddedImage, AddedText, Align, CHAR_SPACING_LIMIT, Family, Ink, MarkerScan, TextDirection};
+pub use types::{Added, AddedImage, AddedRun, AddedText, Align, CHAR_SPACING_LIMIT, Family, Ink, MAX_RUNS, MarkerScan, TextDirection};
+mod runs;
+pub use runs::remap_runs;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {

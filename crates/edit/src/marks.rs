@@ -167,6 +167,7 @@ impl HeaderFooter {
             direction: crate::added::TextDirection::Horizontal,
             fixed_height: false,
             ink: None,
+            runs: Vec::new(),
         }
     }
 }
@@ -299,6 +300,7 @@ impl Watermark {
             direction: crate::added::TextDirection::Horizontal,
             fixed_height: false,
             ink: None,
+            runs: Vec::new(),
         }
     }
 }

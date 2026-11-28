@@ -7,7 +7,11 @@ use pdfcraft_ui_egui::PdfCraftApp;
 
 /// "Alpha" and "Bravo" in Helvetica 12 and "Charlie" in Helvetica-Bold 18, on a 200 × 300 page.
 fn paragraphs() -> Vec<u8> {
-    let body = "BT /F1 12 Tf 20 280 Td (Alpha) Tj ET BT /F1 12 Tf 20 220 Td (Bravo) Tj ET BT /F2 18 Tf 20 130 Td (Charlie) Tj ET";
+    page_with("BT /F1 12 Tf 20 280 Td (Alpha) Tj ET BT /F1 12 Tf 20 220 Td (Bravo) Tj ET BT /F2 18 Tf 20 130 Td (Charlie) Tj ET")
+}
+
+/// A 200 × 300 page drawing `body`, with Helvetica as /F1 and Helvetica-Bold as /F2.
+fn page_with(body: &str) -> Vec<u8> {
     let objs = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
@@ -33,10 +37,15 @@ fn paragraphs() -> Vec<u8> {
 
 /// The app with [`paragraphs`] open in Edit text & images.
 fn harness() -> Harness<'static, PdfCraftApp> {
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
+    harness_with(paragraphs())
+}
+
+/// The app with `bytes` open in Edit text & images.
+fn harness_with(bytes: Vec<u8>) -> Harness<'static, PdfCraftApp> {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
         let mut app = PdfCraftApp::new();
         app.set_option("language", "en").unwrap();
-        app.open_bytes("looks.pdf", None, paragraphs()).expect("opens");
+        app.open_bytes("looks.pdf", None, bytes).expect("opens");
         app
     });
     h.run_steps(4);
@@ -300,6 +309,52 @@ fn a_selected_paragraph_turns_vertical_as_an_added_box() {
     let app = h.state();
     let doc = app.session.get(app.views[0].id).unwrap();
     assert!(doc.added().is_empty() && doc.text_blocks(0).iter().any(|b| b.text == "Bravo"), "one undo brings it back");
+}
+
+/// Owner's report (Thai edition): a heading of several colours turned upright came out in its first
+/// part's colour throughout. Each part keeps its look, turned either way, and typing into the box
+/// afterwards keeps the parts on their words.
+#[test]
+fn a_paragraph_of_several_looks_keeps_them_turned() {
+    for choice in ["Vertical, letters upright", "Vertical, turned 90°"] {
+        let mut h = harness_with(page_with("BT /F1 12 Tf 1 0 0 rg 20 220 Td (Red ) Tj /F2 12 Tf 0 0 1 rg (Blue) Tj ET"));
+        let red = at(&h, 220.0);
+        click(&mut h, red, Modifiers::NONE);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text direction").click();
+        h.run_steps(2);
+        h.get_by_label(choice).click();
+        h.run_steps(5);
+        let turned = |h: &Harness<'static, PdfCraftApp>| {
+            let app = h.state();
+            let doc = app.session.get(app.views[0].id).unwrap();
+            doc.added()
+                .iter()
+                .find_map(|a| match &a.content {
+                    pdfcraft_engine::AddedContent::Text(t) => Some((a.page, t.clone())),
+                    _ => None,
+                })
+                .expect("turned into a box")
+        };
+        let (page, t) = turned(&h);
+        assert_eq!(t.text, "Red Blue", "{choice}");
+        let part = |t: &pdfcraft_engine::AddedText, at: usize| t.runs.iter().find(|r| r.chars.contains(&at)).cloned();
+        let first = part(&t, 0).expect("a part for Red");
+        let last = part(&t, 5).expect("a part for Blue");
+        assert_eq!((first.color, first.bold), ([1.0, 0.0, 0.0], false), "{choice}: {:?}", t.runs);
+        assert_eq!((last.color, last.bold), ([0.0, 0.0, 1.0], true), "{choice}: {:?}", t.runs);
+        // Typed into: "Red " gets an "x", and Blue is still blue and bold.
+        let index = 0;
+        let typed = pdfcraft_engine::AddedText { text: "Redx Blue".into(), ..t.clone() };
+        h.state_mut().apply_edit(pdfcraft_engine::Edit::UpdateContent { page, index, content: pdfcraft_engine::AddedContent::Text(typed) });
+        h.run_steps(3);
+        let (_, after) = turned(&h);
+        // The last letter of Blue: still in Blue's part, which moved on with the typing.
+        let blue = part(&after, 8).expect("Blue still has its part");
+        let x = part(&after, 3).expect("the x typed has a part");
+        assert_eq!(x.color, [1.0, 0.0, 0.0], "typed after Red, it is red: {:?}", after.runs);
+        assert_eq!((blue.color, blue.bold), ([0.0, 0.0, 1.0], true), "{choice}: {:?}", after.runs);
+        assert!(after.runs.iter().all(|r| r.chars.end <= 9), "no part past the text: {:?}", after.runs);
+    }
 }
 
 /// Thai edition: Ctrl+A in Edit text & images selects every paragraph of the page, and Format

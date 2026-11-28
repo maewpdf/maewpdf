@@ -1213,7 +1213,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             }
         }
         Edit::ReleaseContent { page, index } => pdfcraft_edit::release_content(doc, *page, *index)?,
-        Edit::UpdateContent { page, index, content } => pdfcraft_edit::update_content(doc, *page, *index, content)?,
+        Edit::UpdateContent { page, index, content } => pdfcraft_edit::update_content(doc, *page, *index, &parts_kept(doc, *page, *index, content))?,
         Edit::DeleteContent { page, index } => pdfcraft_edit::delete_content(doc, *page, *index)?,
         Edit::ArrangeContent { page, index, how } => {
             pdfcraft_edit::arrange_content(doc, *page, *index, *how)?;
@@ -1633,4 +1633,22 @@ fn plain_font_name(name: &str) -> String {
         _ => name,
     };
     name.strip_suffix(" Type3").unwrap_or(name).to_owned()
+}
+
+/// `content` as it replaces added item `index` of `page` (Thai edition): a text of several looks
+/// whose text was typed into, its parts still those of the text before, has them moved with the
+/// typing (`pdfcraft_edit::remap_runs`), so the colours stay on their words and none reaches
+/// past the text's end.
+fn parts_kept(doc: &pdfcraft_cos::Document, page: usize, index: usize, content: &AddedContent) -> AddedContent {
+    let AddedContent::Text(new) = content else { return content.clone() };
+    if new.runs.is_empty() {
+        return content.clone();
+    }
+    let old = pdfcraft_edit::list_added(doc).into_iter().filter(|a| a.page == page).nth(index);
+    match old.map(|a| a.content) {
+        Some(AddedContent::Text(old)) if old.runs == new.runs && old.text != new.text => {
+            AddedContent::Text(crate::AddedText { runs: pdfcraft_edit::remap_runs(&old.text, &new.text, &old.runs), ..new.clone() })
+        }
+        _ => content.clone(),
+    }
 }

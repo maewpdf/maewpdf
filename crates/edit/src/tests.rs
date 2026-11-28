@@ -15043,6 +15043,113 @@ fn a_rotated_box_is_selected_where_it_is_drawn() {
     assert!(close(flipped(now), page_box(&moved, added::text_rect(back))), "moved: selected at {now:?}, drawn at {:?}", added::text_rect(back));
 }
 
+/// Thai edition: a heading of several looks keeps them turned upright or rotated (the owner's
+/// coloured heading came out all red when turned). Each part is drawn in its own colour and font,
+/// and the parts come back when the file is reopened.
+#[test]
+fn a_turned_text_keeps_the_look_of_each_part() {
+    let red = [1.0, 0.0, 0.0];
+    let blue = [0.0, 0.0, 1.0];
+    let part = |chars: std::ops::Range<usize>, color: [f64; 3], bold: bool, size: f64| added::AddedRun {
+        chars,
+        color,
+        size,
+        bold,
+        italic: false,
+        underline: false,
+        family: None,
+    };
+    for direction in [added::TextDirection::Horizontal, added::TextDirection::Rotated, added::TextDirection::Stacked] {
+        let mut doc = fixture();
+        let t = AddedText {
+            rect: [72.0, 400.0, 400.0, 700.0],
+            text: "Red Bold".into(),
+            size: 20.0,
+            color: red,
+            direction,
+            runs: vec![part(0..4, red, false, 20.0), part(4..8, blue, true, 14.0)],
+            ..AddedText::default()
+        };
+        add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
+        let doc = reopen(&doc);
+        let Content::Text(back) = &list_added(&doc)[0].content else { panic!() };
+        assert_eq!(back.runs, t.runs, "{direction:?}: the parts come back");
+        let page = streams(&doc, 0).join("\n");
+        assert!(page.contains("1 0 0 rg") && page.contains("0 0 1 rg"), "{direction:?}: both colours drawn: {page}");
+        assert!(page.contains("/PCFHelveticaBold 14 Tf"), "{direction:?}: the bold part in bold at its size: {page}");
+        assert!(page.contains("/PCFHelvetica 20 Tf"), "{direction:?}: the rest in the box's look: {page}");
+    }
+}
+
+/// Thai edition: a Thai heading's parts are cut between clusters, so a coloured part never takes
+/// a vowel or tone mark from its letter, turned upright too.
+#[test]
+fn a_thai_turned_text_keeps_its_parts_between_clusters() {
+    if pdfcraft_fonts::CRAFT_FONTS.is_empty() {
+        return;
+    }
+    let mut doc = fixture();
+    let text = "หนังสือมอบ";
+    let t = AddedText {
+        rect: [72.0, 300.0, 400.0, 700.0],
+        text: text.into(),
+        family: added::Family::Helvetica,
+        size: 20.0,
+        direction: added::TextDirection::Stacked,
+        // The first part ends between "น" and its mark "ั".
+        runs: vec![
+            added::AddedRun { chars: 0..2, color: [1.0, 0.0, 0.0], size: 20.0, bold: false, italic: false, underline: false, family: None },
+            added::AddedRun { chars: 2..10, color: [0.0, 0.0, 1.0], size: 20.0, bold: false, italic: false, underline: false, family: None },
+        ],
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let doc = reopen(&doc);
+    let page = streams(&doc, 0).join("\n");
+    // "นั" drawn as one, in the letter's colour: its ActualText holds both.
+    assert!(page.contains("<FEFF0E190E31>"), "{page}");
+    assert!(page.contains("1 0 0 rg") && page.contains("0 0 1 rg"), "{page}");
+}
+
+/// Thai edition: parts a file gives are read as hostile input: cut to the text, kept in order and
+/// apart, at most MAX_RUNS of them, and those with no look dropped.
+#[test]
+fn parts_from_a_file_are_kept_to_the_text() {
+    let mut doc = fixture();
+    let t = AddedText { rect: [72.0, 600.0, 300.0, 700.0], text: "abcdef".into(), size: 12.0, ..AddedText::default() };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let item = list_added(&doc)[0].obj;
+    let mut runs = vec![
+        Object::Dict(Dict::from_iter([(b"From".to_vec(), Object::Int(-4)), (b"To".to_vec(), Object::Int(2))])),
+        Object::Dict(Dict::from_iter([
+            (b"From".to_vec(), Object::Int(0)),
+            (b"To".to_vec(), Object::Int(3)),
+            (b"Color".to_vec(), Object::Array(vec![Object::Real(2.0), Object::Real(0.0), Object::Real(0.0)])),
+        ])),
+        Object::Dict(Dict::from_iter([
+            (b"From".to_vec(), Object::Int(1)),
+            (b"To".to_vec(), Object::Int(99_999)),
+            (b"Color".to_vec(), Object::Array(vec![Object::Real(0.0), Object::Real(0.0), Object::Real(1.0)])),
+            (b"Size".to_vec(), Object::Real(f64::NAN)),
+        ])),
+    ];
+    runs.extend((0..added::MAX_RUNS + 10).map(|_| Object::Null));
+    if let Object::Stream(mut s) = doc.get(item).as_ref().clone() {
+        if let Some(Object::Dict(p)) = s.dict.get(b"PCAdded").cloned() {
+            let mut p = p;
+            p.set(b"Runs".to_vec(), Object::Array(runs));
+            s.dict.set(b"PCAdded".to_vec(), Object::Dict(p));
+        }
+        doc.set(item, Object::Stream(s));
+    }
+    let Content::Text(back) = &list_added(&doc)[0].content else { panic!() };
+    assert_eq!(back.runs.len(), 2, "{:?}", back.runs);
+    assert_eq!(back.runs[0].chars, 0..3);
+    assert_eq!(back.runs[0].color, [1.0, 0.0, 0.0], "a colour past 1 is 1");
+    assert_eq!(back.runs[1].chars, 3..6, "after the part before it, and cut to the text");
+    assert_eq!(back.runs[1].size, 12.0, "a size that can't be read is the box's");
+}
+
 /// The underlines PdfCraft drew on the page, and the strokes in them (Thai edition).
 /// The lengths of the strokes too.
 fn own_underlines(doc: &Document) -> (usize, Vec<f64>) {

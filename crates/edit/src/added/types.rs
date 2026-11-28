@@ -281,7 +281,27 @@ pub struct AddedText {
     /// The box keeps the height its `rect` gives when that is taller than its lines (Thai
     /// edition): a box stretched from its top or bottom. Otherwise the height follows the lines.
     pub fixed_height: bool,
+    /// Parts of the text with a look of their own (Thai edition): a heading of several colours,
+    /// sizes or weights turned upright keeps them. Characters no part covers take the box's own
+    /// look; none at all is the box's look throughout, as before parts.
+    pub runs: Vec<AddedRun>,
 }
+
+/// A part of an added text with its own look (Thai edition): characters `chars` of the text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddedRun {
+    pub chars: std::ops::Range<usize>,
+    pub color: [f64; 3],
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// The part's own family, or the box's.
+    pub family: Option<Family>,
+}
+
+/// The most parts an added text keeps; a file asking for more has the rest dropped.
+pub const MAX_RUNS: usize = 4096;
 
 /// Which way an added text runs (Thai edition).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -391,6 +411,7 @@ impl Default for AddedText {
             line_spacing: 0.0,
             direction: TextDirection::Horizontal,
             fixed_height: false,
+            runs: Vec::new(),
         }
     }
 }

@@ -155,7 +155,14 @@ pub(crate) fn restyle_edit(
         .filter_map(|t| match t.kind {
             ObjectKind::Text if change.direction.is_some_and(|d| d != pdfcraft_engine::TextDirection::Horizontal) => {
                 let b = blocks.get(t.index)?;
-                let flat = crate::edit_text_ui::paragraph_as_added(xf?, &doc.info, page, b)?;
+                let mut flat = crate::edit_text_ui::paragraph_as_added(xf?, &doc.info, page, b)?;
+                // Its parts keep their looks (Thai edition): a heading of several colours, sizes or
+                // weights came out in its first part's look throughout once turned.
+                flat.runs = turned_runs(&flat.text, &crate::edit_text_ui::paragraph_runs(b, &doc.text_lines(page)));
+                if let Some(largest) = flat.runs.iter().map(|r| r.size).filter(|s| s.is_finite() && *s > 0.0).reduce(f64::max) {
+                    // Its lines are as tall as its largest part.
+                    flat.size = largest;
+                }
                 let mut text = flat.clone();
                 change.apply(&mut text);
                 turned.push(Edit::AddText { page, text: crate::content_ui::restyled(&flat, text, page_width) });
@@ -443,6 +450,30 @@ pub(crate) fn with_runs(mut edit: Edit, runs: &[pdfcraft_engine::TextRun], famil
         }
     }
     edit
+}
+
+/// A paragraph's parts as the parts of the box it is turned into (Thai edition), by characters of
+/// `text`. None when the paragraph is of one look, or when its parts don't fit the text.
+fn turned_runs(text: &str, runs: &[pdfcraft_engine::TextRun]) -> Vec<pdfcraft_engine::AddedRun> {
+    let len = text.chars().count();
+    if runs.len() < 2 || runs.iter().any(|r| r.chars.end > len || r.chars.start > r.chars.end) {
+        return Vec::new();
+    }
+    if runs.windows(2).all(|w| w[0].same_look(&w[1])) {
+        return Vec::new();
+    }
+    runs.iter()
+        .filter(|r| r.chars.start < r.chars.end)
+        .map(|r| pdfcraft_engine::AddedRun {
+            chars: r.chars.clone(),
+            color: r.color,
+            size: r.size,
+            bold: r.bold,
+            italic: r.italic,
+            underline: r.underline,
+            family: r.family,
+        })
+        .collect()
 }
 
 #[cfg(test)]

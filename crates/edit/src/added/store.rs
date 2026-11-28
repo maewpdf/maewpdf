@@ -72,7 +72,12 @@ fn parse(doc: &Document, d: &Dict) -> Option<Content> {
                 direction: d.name(b"Direction").map_or(super::types::TextDirection::Horizontal, super::types::TextDirection::from_name),
                 // Thai edition: a box stretched taller than its lines.
                 fixed_height: matches!(d.get(b"FixedHeight"), Some(Object::Bool(true))),
+                runs: Vec::new(),
             };
+            // Thai edition: parts of their own look, as many as the text has room for and no
+            // more than MAX_RUNS; a part past the text's end is cut to it, and one with nothing
+            // left, or a look that can't be read, is dropped.
+            t.runs = runs(doc, d, t.text.chars().count(), t.size, t.family);
             // An ink whose look isn't the stored colour (a file edited by hand) is none.
             t.drop_stale_ink();
             // One that stands is the ink as painted, finer digits dropped, and its look.
@@ -94,6 +99,42 @@ fn parse(doc: &Document, d: &Dict) -> Option<Content> {
         }
         _ => None,
     }
+}
+
+/// The parts `/Runs` gives a text of `len` characters (Thai edition), read as hostile input.
+fn runs(doc: &Document, d: &Dict, len: usize, size: f64, family: Family) -> Vec<super::types::AddedRun> {
+    let Some(list) = d.get(b"Runs").map(|r| doc.resolve(r)).and_then(|r| r.as_array().cloned()) else { return Vec::new() };
+    let mut out: Vec<super::types::AddedRun> = Vec::new();
+    for item in list.iter().take(super::types::MAX_RUNS) {
+        let resolved = doc.resolve(item);
+        let Some(p) = resolved.as_dict() else { continue };
+        let index = |key: &[u8]| p.int(key).and_then(|v| usize::try_from(v).ok()).map(|v| v.min(len));
+        let (Some(from), Some(to)) = (index(b"From"), index(b"To")) else { continue };
+        // Parts in order and apart: one that overlaps the part before starts after it.
+        let from = from.max(out.last().map_or(0, |r| r.chars.end));
+        if from >= to {
+            continue;
+        }
+        let c = nums(doc, p.get(b"Color"));
+        let color = if c.len() == 3 && c.iter().all(|v| v.is_finite()) { [c[0], c[1], c[2]].map(|v| v.clamp(0.0, 1.0)) } else { continue };
+        let part_size = p.get(b"Size").and_then(Object::as_f64).filter(|v| v.is_finite() && (1.0..=1000.0).contains(v)).unwrap_or(size);
+        let style = p.int(b"FontStyle").unwrap_or(0);
+        let (base, ..) = Family::from_base(p.name(b"Font").unwrap_or(b"Helvetica"));
+        let part_family = match p.get(b"FontFamily").and_then(|f| doc.resolve(f).as_string().map(|s| s.to_text())) {
+            Some(name) => pdfcraft_fonts::installed_family(&name).map_or(family, Family::Installed),
+            None => base,
+        };
+        out.push(super::types::AddedRun {
+            chars: from..to,
+            color,
+            size: part_size,
+            bold: style & 1 != 0,
+            italic: style & 2 != 0,
+            underline: matches!(p.get(b"Underline"), Some(Object::Bool(true))),
+            family: (part_family != family).then_some(part_family),
+        });
+    }
+    out
 }
 
 fn with_resolved<T>(doc: &Document, object: &Object, f: impl FnOnce(&Object) -> T) -> T {

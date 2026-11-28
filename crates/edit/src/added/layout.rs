@@ -426,6 +426,10 @@ pub fn text_is_wrapped(t: &AddedText) -> bool {
 
 /// The width of `t`'s widest paragraph when nothing wraps, at its size.
 pub(super) fn natural_width(t: &AddedText) -> f64 {
+    // Parts of their own look (Thai edition): each measured in its look.
+    if !t.runs.is_empty() {
+        return super::runs::natural_width_of_parts(t);
+    }
     let shaped = craft_face(t).is_some() || t.text.chars().any(|c| is_thai(c) || is_arabic(c));
     // Stacked (Thai edition): its widest letter.
     if t.direction == TextDirection::Stacked {

@@ -1,0 +1,173 @@
+//! Parts of an added text with a look of their own (Thai edition): a heading of several colours,
+//! sizes or weights keeps them when it is turned upright or rotated.
+//!
+//! The box's text is laid out as before (its lines, in its own look); each line is then cut where
+//! a part starts or ends, and each piece is drawn in its part's look by the ordinary drawing of a
+//! single-look text, side by side on the line's baseline. A cut never falls inside a Thai cluster:
+//! a vowel or tone mark stays with its letter.
+
+use super::layout::{lines, natural_width};
+use super::types::{AddedRun, AddedText, TextDirection};
+
+/// A Thai (or combining) mark that belongs to the letter before it.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{0E31}' | '\u{0E33}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' | '\u{0300}'..='\u{036F}')
+}
+
+/// `t` in the look of `run` (or its own look where `run` is `None`), with no parts of its own.
+pub(super) fn part_look(t: &AddedText, run: Option<&AddedRun>) -> AddedText {
+    let mut part = AddedText { runs: Vec::new(), ..t.clone() };
+    if let Some(r) = run {
+        part.family = r.family.unwrap_or(t.family);
+        part.bold = r.bold;
+        part.italic = r.italic;
+        part.underline = r.underline;
+        if r.size.is_finite() && r.size > 0.0 {
+            part.size = r.size;
+        }
+        part.set_color(r.color);
+    }
+    part
+}
+
+/// The part covering character `at` of the text.
+fn run_at(t: &AddedText, at: usize) -> Option<&AddedRun> {
+    t.runs.iter().find(|r| r.chars.contains(&at))
+}
+
+/// Where each of `t`'s lines starts in its text, in characters: the lines are pieces of the text
+/// in order, with only the spaces and line breaks between them left out. A line that can't be
+/// found again (it never should) is placed after the one before.
+pub(super) fn line_starts(t: &AddedText, lines: &[String]) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut byte = 0;
+    for line in lines {
+        let rest = t.text.get(byte..).unwrap_or_default();
+        let found = if line.is_empty() { Some(0) } else { rest.find(line.as_str()) };
+        let at = byte + found.unwrap_or(0);
+        starts.push(t.text.get(..at).map_or(0, |s| s.chars().count()));
+        byte = (at + line.len()).min(t.text.len());
+    }
+    starts
+}
+
+/// `line` (starting at character `start` of `t`'s text) cut into pieces of one look each, in
+/// order: each piece's text and the look it is drawn in. A cut that would fall before a mark
+/// moves back to the letter the mark is on.
+pub(super) fn pieces(t: &AddedText, line: &str, start: usize) -> Vec<(String, AddedText)> {
+    let mut out: Vec<(String, Option<&AddedRun>)> = Vec::new();
+    for (i, c) in line.chars().enumerate() {
+        let run = run_at(t, start + i);
+        match out.last_mut() {
+            // A mark stays with its letter, in the letter's look.
+            Some((text, _)) if is_mark(c) => text.push(c),
+            Some((text, last)) if *last == run => text.push(c),
+            _ => out.push((c.to_string(), run)),
+        }
+    }
+    out.into_iter().map(|(text, run)| (text, part_look(t, run))).collect()
+}
+
+/// The width of `text` in the look `look`, as one line.
+pub(super) fn piece_width(look: &AddedText, text: &str) -> f64 {
+    natural_width(&AddedText { text: text.to_owned(), direction: TextDirection::Horizontal, ..look.clone() })
+}
+
+/// The widest of `t`'s paragraphs (or, stacked, letters) with each part in its own look.
+pub(super) fn natural_width_of_parts(t: &AddedText) -> f64 {
+    let units: Vec<String> = if t.direction == TextDirection::Stacked { lines(t) } else { t.text.split('\n').map(str::to_owned).collect() };
+    let starts = line_starts(t, &units);
+    units
+        .iter()
+        .zip(starts)
+        .map(|(unit, start)| pieces(t, unit, start).iter().map(|(text, look)| piece_width(look, text)).sum::<f64>())
+        .fold(0.0, f64::max)
+}
+
+/// The parts of a text kept through an edit of it from `old` to `new`: the text before and after
+/// what changed keeps its parts; what was typed takes the look of the text it was typed after (at
+/// the very start, of the text after it). Parts left empty go.
+pub fn remap_runs(old: &str, new: &str, runs: &[AddedRun]) -> Vec<AddedRun> {
+    if old == new {
+        return runs.to_vec();
+    }
+    let a: Vec<char> = old.chars().collect();
+    let b: Vec<char> = new.chars().collect();
+    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let suffix = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count().min(a.len() - prefix).min(b.len() - prefix);
+    let (old_end, new_end) = (a.len() - suffix, b.len() - suffix);
+    let insertion = old_end == prefix;
+    let shift = |x: usize| x + new_end - old_end;
+    let map = |x: usize| -> usize {
+        if insertion {
+            // Typed after the text before it: a part ending where the typing is grows, the one
+            // starting there moves on; at the very start the first part grows.
+            if x > prefix || (x == prefix && prefix > 0) { x - old_end + new_end } else { x }
+        } else if x <= prefix {
+            x
+        } else if x >= old_end {
+            shift(x)
+        } else {
+            // Inside what was replaced: the new text goes to the part it starts in, so a part
+            // ending there takes all of it and one starting there starts after it.
+            new_end
+        }
+    };
+    runs.iter()
+        .filter_map(|r| {
+            let (start, end) = (map(r.chars.start.min(a.len())), map(r.chars.end.min(a.len())));
+            (start < end).then(|| AddedRun { chars: start.min(b.len())..end.min(b.len()), ..r.clone() })
+        })
+        .filter(|r| r.chars.start < r.chars.end)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(chars: std::ops::Range<usize>, color: [f64; 3]) -> AddedRun {
+        AddedRun { chars, color, size: 12.0, bold: false, italic: false, underline: false, family: None }
+    }
+
+    #[test]
+    fn typing_keeps_the_parts_around_it() {
+        let red = [1.0, 0.0, 0.0];
+        let blue = [0.0, 0.0, 1.0];
+        let runs = [run(0..3, red), run(3..6, blue)];
+        // Typed at the end of the red part: red grows, blue moves on.
+        let after = remap_runs("abcdef", "abcXdef", &runs);
+        assert_eq!(after, [run(0..4, red), run(4..7, blue)]);
+        // Typed at the very start: the first part grows.
+        assert_eq!(remap_runs("abcdef", "Xabcdef", &runs), [run(0..4, red), run(4..7, blue)]);
+        // Deleted across the boundary.
+        assert_eq!(remap_runs("abcdef", "abef", &runs), [run(0..2, red), run(2..4, blue)]);
+        // A whole part deleted goes.
+        assert_eq!(remap_runs("abcdef", "abc", &runs), [run(0..3, red)]);
+        // Replaced across the boundary: the new text takes the look of the part it starts in.
+        assert_eq!(remap_runs("abcdef", "abZZZf", &runs), [run(0..5, red), run(5..6, blue)]);
+        // Thai: typed in the middle of the second part.
+        let thai = [run(0..4, red), run(4..8, blue)];
+        assert_eq!(remap_runs("ทดสอบภาษา", "ทดสอบภาษา", &thai), thai);
+        // Parts past the end of the text (a hostile file) are cut to it.
+        assert_eq!(remap_runs("ab", "abc", &[run(0..9, red)]), [run(0..3, red)]);
+    }
+
+    #[test]
+    fn a_cut_never_parts_a_mark_from_its_letter() {
+        // "นั" with only the mark in another part: the mark stays with its letter, in its look.
+        let t = AddedText { text: "นั".into(), runs: vec![run(1..2, [1.0, 0.0, 0.0])], ..AddedText::default() };
+        let p = pieces(&t, "นั", 0);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, "นั");
+        assert_eq!(p[0].1.color, [0.0; 3], "the letter's look");
+    }
+
+    #[test]
+    fn lines_are_found_again_in_the_text() {
+        let t = AddedText { text: "ab cd\nef".into(), ..AddedText::default() };
+        assert_eq!(line_starts(&t, &["ab".into(), "cd".into(), "ef".into()]), [0, 3, 6]);
+        let thai = AddedText { text: "หนังสือ".into(), ..AddedText::default() };
+        assert_eq!(line_starts(&thai, &["ห".into(), "นั".into(), "ง".into()]), [0, 1, 3]);
+    }
+}

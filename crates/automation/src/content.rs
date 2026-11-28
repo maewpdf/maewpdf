@@ -122,7 +122,53 @@ fn style(a: &Args, t: &mut AddedText) -> Result<()> {
         }
         t.char_spacing = c;
     }
+    if let Some(v) = a.get("runs") {
+        t.runs = runs_arg(v, t)?;
+    }
     Ok(())
+}
+
+const RUNS_ARGS: &str = "runs is an array of {from, to} character ranges of the text, in order and apart, each with any of color, size, bold, italic, underline (the rest as the text's own)";
+
+/// `runs` (Thai edition): parts of the text with a look of their own, by character ranges
+/// [from, to) of `t.text`; what a part leaves out is the text's own look. `[]` clears them.
+fn runs_arg(v: &Value, t: &AddedText) -> Result<Vec<pdfcraft_engine::AddedRun>> {
+    let items = v.as_array().ok_or_else(|| bad(RUNS_ARGS))?;
+    if items.len() > pdfcraft_engine::MAX_RUNS {
+        return Err(bad(format!("runs takes at most {} parts", pdfcraft_engine::MAX_RUNS)));
+    }
+    let len = t.text.chars().count();
+    let mut out: Vec<pdfcraft_engine::AddedRun> = Vec::new();
+    for item in items {
+        let o = item.as_object().ok_or_else(|| bad(RUNS_ARGS))?;
+        let index = |k: &str| o.get(k).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok()).ok_or_else(|| bad(RUNS_ARGS));
+        let (from, to) = (index("from")?, index("to")?);
+        if from >= to || to > len || out.last().is_some_and(|r| from < r.chars.end) {
+            return Err(bad(format!("runs: [{from}, {to}) must be a non-empty range of the text's {len} characters, after the part before it")));
+        }
+        let flag = |k: &str, own: bool| match o.get(k) {
+            None => Ok(own),
+            Some(v) => v.as_bool().ok_or_else(|| bad(format!("runs: {k} is true or false"))),
+        };
+        let size = match o.get("size") {
+            None => t.size,
+            Some(v) => v.as_f64().filter(|s| (1.0..=500.0).contains(s)).ok_or_else(|| bad("runs: size is from 1 to 500"))?,
+        };
+        let color = match o.get("color") {
+            None => t.color,
+            Some(v) => parse_color(v.as_str().ok_or_else(|| bad("runs: color is #RRGGBB or a name"))?)?,
+        };
+        out.push(pdfcraft_engine::AddedRun {
+            chars: from..to,
+            color,
+            size,
+            bold: flag("bold", t.bold)?,
+            italic: flag("italic", t.italic)?,
+            underline: flag("underline", t.underline)?,
+            family: None,
+        });
+    }
+    Ok(out)
 }
 
 pub(crate) fn parse_align(al: &str) -> Result<TextAlign> {
@@ -186,6 +232,18 @@ impl Automation {
                             pdfcraft_engine::TextDirection::Stacked => "stacked",
                             pdfcraft_engine::TextDirection::Rotated => "rotated",
                         });
+                        // Parts of their own look (Thai edition).
+                        if !t.runs.is_empty() {
+                            let hex = |c: [f64; 3]| {
+                                let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                                format!("#{r:02x}{g:02x}{b:02x}")
+                            };
+                            v["runs"] = t
+                                .runs
+                                .iter()
+                                .map(|r| json!({ "from": r.chars.start, "to": r.chars.end, "color": hex(r.color), "size": r.size, "bold": r.bold, "italic": r.italic, "underline": r.underline }))
+                                .collect();
+                        }
                         // Text painted in a print colour space says so; RGB text has neither.
                         match t.painted_ink() {
                             Some(TextInk::Gray(g)) => v["gray"] = json!(g),
@@ -292,12 +350,13 @@ impl Automation {
                     "char_spacing",
                     "line_spacing",
                     "direction",
+                    "runs",
                 ]
                 .iter()
                 .any(|k| a.get(k).is_some())
                 {
                     return Err(bad(
-                        "font, size, bold, italic, underline, color, gray, cmyk, align, aligns, char_spacing, line_spacing and direction apply to text",
+                        "font, size, bold, italic, underline, color, gray, cmyk, align, aligns, char_spacing, line_spacing, direction and runs apply to text",
                     ));
                 }
                 if let Some(deg) = a.opt_int("rotate")? {

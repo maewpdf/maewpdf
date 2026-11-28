@@ -132,6 +132,55 @@ pub(super) fn draw_laid_shaped(
     Ok(())
 }
 
+/// A text with parts of their own look (Thai edition), drawn into `out`: its lines as laid out in
+/// its own look, each cut into pieces of one look ([`super::runs::pieces`]) placed side by side
+/// on the line's baseline, each piece drawn by the drawing of a single-look text. Returns the
+/// fonts the pieces use. A piece's fonts are named apart from those of the pieces before it.
+fn draw_parts(doc: &mut Document, t: &AddedText, taken: &Dict, existing: bool, out: &mut Vec<u8>) -> Result<Dict, EditError> {
+    let r = text_rect(t);
+    let all = wrapped(t);
+    let lines: Vec<String> = all.iter().map(|(line, ..)| line.clone()).collect();
+    let paragraphs: Vec<usize> = all.iter().map(|(_, _, p)| *p).collect();
+    let starts = super::runs::line_starts(t, &lines);
+    let mut fonts = Dict::new();
+    for (i, line) in lines.iter().enumerate() {
+        let pieces = super::runs::pieces(t, line, starts.get(i).copied().unwrap_or(0));
+        let widths: Vec<f64> = pieces.iter().map(|(text, look)| super::runs::piece_width(look, text)).collect();
+        let w: f64 = widths.iter().sum();
+        let (mut x, _) = placed(t, r, &paragraphs, i, w, 0, false);
+        // The line's baseline, as a single-look line has it.
+        let y = r[3] - i as f64 * t.line_advance() - 0.95 * t.size;
+        for ((text, look), width) in pieces.iter().zip(widths) {
+            if !text.is_empty() {
+                // Its own top over the shared baseline, wide enough never to wrap.
+                let top = y + 0.95 * look.size;
+                let piece = AddedText {
+                    text: text.clone(),
+                    rect: [x, top - 1.2 * look.size, x + width + 10.0 * look.size.max(1.0), top],
+                    align: Align::Left,
+                    aligns: Vec::new(),
+                    direction: TextDirection::Horizontal,
+                    fixed_height: false,
+                    ..look.clone()
+                };
+                let mut names = taken.clone();
+                for (k, v) in fonts.iter() {
+                    names.set(k.clone(), v.clone());
+                }
+                let (bytes, res) = draw(doc, &Content::Text(piece), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &names, existing)?;
+                out.extend(bytes);
+                if let Some(Object::Dict(f)) = res.get(b"Font") {
+                    for (k, v) in f.iter() {
+                        fonts.set(k.clone(), v.clone());
+                    }
+                }
+            }
+            x += width;
+        }
+    }
+    Ok(fonts)
+}
+
 /// The spaces of `s` as drawn: WinAnsi writes a tab as a space, so the PDF's word spacing (`Tw`)
 /// stretches it too.
 fn word_spaces(s: &str) -> usize {
@@ -208,6 +257,17 @@ pub(super) fn draw(doc: &mut Document, c: &Content, view: [f64; 6], taken: &Dict
             // `+ 0.0` writes a zero as 0, not -0.
             let turned = [-c + 0.0, -d + 0.0, a, b, page[2] * a + page[3] * c + e, page[2] * b + page[3] * d + f];
             return draw(doc, &Content::Text(twin), turned, taken, existing);
+        }
+        // Parts of their own look (Thai edition): each line cut into pieces of one look, each
+        // drawn as a text of its own, side by side on the line's baseline.
+        Content::Text(t) if !t.runs.is_empty() => {
+            let fonts = draw_parts(doc, t, taken, existing, &mut out)?;
+            res.set(b"Font".to_vec(), Object::Dict(fonts));
+            out.extend_from_slice(
+                b"Q
+",
+            );
+            return Ok((out, res));
         }
         Content::Text(t) => {
             // The standard font: the item's own, or the one that draws what a craft-fonts family's
@@ -334,6 +394,31 @@ pub(super) fn params(c: &Content) -> Dict {
                 d.set(b"Aligns".to_vec(), Object::Array(aligns.iter().map(|a| a.map_or(Object::Null, |a| Object::Int(align_code(a)))).collect()));
             }
             d.set(b"Rect".to_vec(), arr(&text_rect(t)));
+            // Parts of their own look (Thai edition), each its characters and look.
+            if !t.runs.is_empty() {
+                let runs = t
+                    .runs
+                    .iter()
+                    .map(|r| {
+                        let mut p = Dict::new();
+                        p.set(b"From".to_vec(), Object::Int(i64::try_from(r.chars.start).unwrap_or(i64::MAX)));
+                        p.set(b"To".to_vec(), Object::Int(i64::try_from(r.chars.end).unwrap_or(i64::MAX)));
+                        p.set(b"Color".to_vec(), arr(&r.color));
+                        p.set(b"Size".to_vec(), Object::Real(r.size));
+                        let family = r.family.unwrap_or(t.family);
+                        p.set(b"Font".to_vec(), Object::name(family.base_font(r.bold, r.italic)));
+                        if let Family::Installed(_) = family {
+                            p.set(b"FontFamily".to_vec(), PdfString::text(family.label()));
+                        }
+                        p.set(b"FontStyle".to_vec(), Object::Int(i64::from(r.bold) | i64::from(r.italic) << 1));
+                        if r.underline {
+                            p.set(b"Underline".to_vec(), Object::Bool(true));
+                        }
+                        Object::Dict(p)
+                    })
+                    .collect();
+                d.set(b"Runs".to_vec(), Object::Array(runs));
+            }
             if t.char_spacing != 0.0 {
                 d.set(b"CharSpacing".to_vec(), Object::Real(t.char_spacing));
             }

@@ -996,6 +996,36 @@ fn added_text_editor_background_hides_only_the_item_without_editing() {
     assert!(a.call("page_render", &json!({"doc":doc,"page":1,"hide_added_text":1,"hide_text_block":1})).is_err());
 }
 
+/// Thai edition: added text with parts of their own look (runs) keeps them listed, turned and
+/// retyped, and ranges that don't fit the text are refused with what is allowed.
+#[test]
+fn added_text_parts_keep_their_looks() {
+    let dir = workdir("added-text-runs");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let runs = json!([{ "from": 0, "to": 4, "color": "#ff0000" }, { "from": 4, "to": 8, "color": "#0000ff", "bold": true, "size": 14 }]);
+    ok(&mut a, "page_add_text", json!({"doc":doc,"page":1,"text":"Red Bold","at":[20,20],"size":20,"direction":"rotated","runs":runs}));
+    let listed = ok(&mut a, "content_list", json!({"doc":doc}));
+    let item = &listed["items"][0];
+    assert_eq!(item["direction"], "rotated");
+    assert_eq!(item["runs"][0]["color"], "#ff0000");
+    assert_eq!(
+        (item["runs"][1]["color"].as_str(), item["runs"][1]["bold"].as_bool(), item["runs"][1]["size"].as_f64()),
+        (Some("#0000ff"), Some(true), Some(14.0))
+    );
+    // Retyped: "Bold" keeps its part, moved on with the typing.
+    ok(&mut a, "content_update", json!({"doc":doc,"page":1,"index":1,"text":"Reds Bold"}));
+    let listed = ok(&mut a, "content_list", json!({"doc":doc}));
+    let parts = &listed["items"][0]["runs"];
+    assert_eq!((parts[1]["from"].as_u64(), parts[1]["to"].as_u64(), parts[1]["color"].as_str()), (Some(5), Some(9), Some("#0000ff")), "{parts}");
+    for bad in
+        [json!([{ "from": 3, "to": 3 }]), json!([{ "from": 0, "to": 99 }]), json!([{ "from": 0, "to": 4 }, { "from": 2, "to": 6 }]), json!("red")]
+    {
+        let e = err(&mut a, "page_add_text", json!({"doc":doc,"page":1,"text":"Red Bold","at":[20,200],"runs":bad}));
+        assert!(e.to_string().contains("runs"), "{e}");
+    }
+}
+
 #[test]
 fn edit_undo_redo_and_save_round_trip() {
     let dir = workdir("edit");
