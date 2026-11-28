@@ -15009,6 +15009,40 @@ fn rotated_text_is_turned_into_its_box_and_reopens() {
     assert!(length > 30.0 && length < 60.0, "{:?}", fitted.rect);
 }
 
+/// Thai edition: a rotated box is selected where it is drawn. Its `cm` holds the quarter turn
+/// as well as the page's placement, and its rectangle was put through both, so the selection
+/// frame (and what a press hits) showed beside the page, as wide as the box is tall. Moved, it
+/// stays where it is drawn.
+#[test]
+fn a_rotated_box_is_selected_where_it_is_drawn() {
+    let mut doc = fixture();
+    let t = AddedText {
+        rect: [72.0, 500.0, 90.0, 700.0],
+        text: "Approved".into(),
+        size: 10.0,
+        direction: added::TextDirection::Rotated,
+        ..AddedText::default()
+    };
+    let drawn = added::text_rect(&t);
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let doc = reopen(&doc);
+    let objects = editable_objects(&doc, 0).unwrap();
+    let close = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+    let found = objects.iter().find(|o| o.target.kind == ObjectKind::Added).map(|o| o.rect).unwrap();
+    let flipped = |r: [f64; 4]| [r[0], r[1].min(r[3]), r[2], r[1].max(r[3])];
+    let page_box = |doc: &Document, r: [f64; 4]| {
+        let p = pdfcraft_model::pages(doc).into_iter().next().unwrap();
+        flipped(pdfcraft_content::Matrix(p.view_matrix(doc)).bbox(r))
+    };
+    assert!(close(flipped(found), page_box(&doc, drawn)), "selected at {found:?}, drawn at {drawn:?}");
+    let mut moved = doc.clone();
+    move_objects(&mut moved, 0, &[ObjectTarget { kind: ObjectKind::Added, index: 0 }], [20.0, -30.0]).unwrap();
+    let moved = reopen(&moved);
+    let Content::Text(back) = &list_added(&moved)[0].content else { panic!() };
+    let now = editable_objects(&moved, 0).unwrap().into_iter().find(|o| o.target.kind == ObjectKind::Added).map(|o| o.rect).unwrap();
+    assert!(close(flipped(now), page_box(&moved, added::text_rect(back))), "moved: selected at {now:?}, drawn at {:?}", added::text_rect(back));
+}
+
 /// The underlines PdfCraft drew on the page, and the strokes in them (Thai edition).
 /// The lengths of the strokes too.
 fn own_underlines(doc: &Document) -> (usize, Vec<f64>) {

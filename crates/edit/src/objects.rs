@@ -233,6 +233,16 @@ fn added_geometry(doc: &Document, page: usize) -> Result<(Pieces, Vec<AddedGeome
                     .collect::<Option<Vec<_>>>()
                     .and_then(|r| <[f64; 4]>::try_from(r).ok())
                     .ok_or_else(|| EditError::Invalid("an added item has invalid geometry".into()))?;
+                // Thai edition: a rotated text's `cm` is its quarter turn about its box's top right
+                // corner, `[0 -1 1 0 right top]`, then the page's placement (`added::draw`). Its
+                // box is in the placement's space, so the turn comes off; a moved one keeps the
+                // placement it was given as its MoveOrigin.
+                let rotated = params.get(b"Direction").map(|d| doc.resolve(d)).is_some_and(|d| d.as_name() == Some(b"Rotated".as_slice()));
+                let origin = if rotated && params.get(b"MoveOrigin").is_none() {
+                    Matrix([0.0, 1.0, -1.0, 0.0, local_rect[3], -local_rect[2]]).then(&origin)
+                } else {
+                    origin
+                };
                 if !current.0.iter().chain(origin.0.iter()).chain(outside.0.iter()).all(|v| v.is_finite() && v.abs() <= 1e12)
                     || !valid_rect(local_rect)
                 {
