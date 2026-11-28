@@ -8,6 +8,11 @@
 //! ("lละพลNSะทU" for "และผลกระทบ") is read again with it, and the reading with fewer such letters
 //! is kept. Other lines are read once. Without its file, lines are read once, as before.
 //!
+//! OpenThai 2.2.1 adds a small classifier for one confusion: typewriters and old letterpress draw
+//! ๙ with a long tail bent over, and the recogniser reads it as ๕. Each ๕ of a kept line is looked
+//! at again in a window of the line around it, and becomes ๙ when the classifier is sure. It can
+//! change nothing else. Without its file, ๕ stays as read.
+//!
 //! Detection gives each pixel a probability of being text: the regions above [`BINARY`] are the
 //! lines. Recognition reads one line at a time: each time step of its output is a character or
 //! the CTC blank, repeats merged.
@@ -25,6 +30,15 @@ pub const RECOGNITION_MODEL: &str = "openthai-thai-recognition.onnx";
 pub const DICTIONARY: &str = "openthai-thai-dict.txt";
 /// OpenThai 2.1's second recogniser, for loopless fonts (optional).
 pub const LOOPLESS_MODEL: &str = "openthai-thai-recognition-loopless.onnx";
+/// OpenThai 2.2.1's ๙ classifier, for ๙ read as ๕ (optional).
+pub const NINE_MODEL: &str = "openthai-thai-nine.onnx";
+/// The ๙ classifier's certainty from which a ๕ becomes ๙ (OpenThai's own threshold).
+const NINE_SURE: f32 = 0.95;
+/// The ๙ classifier's window, in pixels: the line made [`NINE_HEIGHT`] tall, a stretch twice its
+/// height made [`NINE_LOOK`] wide about the character, and its middle [`NINE_WIDTH`] kept.
+const NINE_HEIGHT: usize = 48;
+const NINE_WIDTH: usize = 80;
+const NINE_LOOK: usize = 96;
 
 /// Longest side, in pixels, of the picture detection sees; a side is a multiple of [`STRIDE`].
 const MAX_SIDE: usize = 1920;
@@ -56,14 +70,21 @@ pub struct ThaiModels {
     pub dictionary: PathBuf,
     /// The second recogniser for loopless fonts, when its file is there.
     pub loopless: Option<PathBuf>,
+    /// The ๙ classifier, when its file is there.
+    pub nine: Option<PathBuf>,
 }
 
 impl ThaiModels {
     /// The Thai models in `dir`, when all three are there.
     pub fn in_dir(dir: &Path) -> Option<ThaiModels> {
-        let loopless = Some(dir.join(LOOPLESS_MODEL)).filter(|p| p.is_file());
-        let models =
-            ThaiModels { detection: dir.join(DETECTION_MODEL), recognition: dir.join(RECOGNITION_MODEL), dictionary: dir.join(DICTIONARY), loopless };
+        let optional = |name: &str| Some(dir.join(name)).filter(|p| p.is_file());
+        let models = ThaiModels {
+            detection: dir.join(DETECTION_MODEL),
+            recognition: dir.join(RECOGNITION_MODEL),
+            dictionary: dir.join(DICTIONARY),
+            loopless: optional(LOOPLESS_MODEL),
+            nine: optional(NINE_MODEL),
+        };
         (models.detection.is_file() && models.recognition.is_file() && models.dictionary.is_file()).then_some(models)
     }
 }
@@ -74,6 +95,8 @@ pub struct ThaiOcr {
     recognition: Model,
     /// The second recogniser, for lines read with Latin letters inside Thai words.
     loopless: Option<Model>,
+    /// The ๙ classifier, with the classes of ๕ and ๙.
+    nine: Option<(Model, usize, usize)>,
     /// The characters by class; class 0 is the CTC blank.
     alphabet: Vec<String>,
 }
@@ -87,7 +110,14 @@ impl ThaiOcr {
         let load = |p: &Path| Model::load_file(p).map_err(|e| OcrError::Load(p.display().to_string(), e.to_string()));
         let text = std::fs::read_to_string(&models.dictionary).map_err(|e| OcrError::Load(models.dictionary.display().to_string(), e.to_string()))?;
         let loopless = models.loopless.as_deref().map(load).transpose()?;
-        Ok(ThaiOcr { detection: load(&models.detection)?, recognition: load(&models.recognition)?, loopless, alphabet: alphabet(&text) })
+        let alphabet = alphabet(&text);
+        let class = |c: &str| alphabet.iter().position(|a| a == c);
+        // An alphabet without both digits has nothing for the classifier to change.
+        let nine = match (models.nine.as_deref(), class("๕"), class("๙")) {
+            (Some(path), Some(five), Some(nine)) => Some((load(path)?, five, nine)),
+            _ => None,
+        };
+        Ok(ThaiOcr { detection: load(&models.detection)?, recognition: load(&models.recognition)?, loopless, nine, alphabet })
     }
 
     /// Recognise the text in an RGBA, RGB or grey image.
@@ -230,12 +260,102 @@ impl ThaiOcr {
         if sure < DROP_SCORE {
             return Ok(None);
         }
+        self.judge_nines(bgr, [left, top, right, bottom], &mut picks)?;
         let mut words = words_of(&decode(&picks, &self.alphabet), picks.len(), [left, top, right, bottom]);
         for word in &mut words {
             word.rect = ink_rows(bgr, word.rect);
         }
         Ok((!words.is_empty()).then_some((Line { words }, sure)))
     }
+
+    /// OpenThai 2.2.1: each ๕ of the line `picks` reads, looked at again by the ๙ classifier, and
+    /// turned into ๙ where it is sure. Nothing else changes. A line standing upright (a vertical
+    /// run of text) is left alone: its characters are not where the time steps say.
+    fn judge_nines(
+        &self,
+        bgr: &dyn Fn(usize, usize) -> [u8; 3],
+        rect @ [left, top, right, bottom]: [f32; 4],
+        picks: &mut [usize],
+    ) -> Result<(), OcrError> {
+        let Some((model, five, nine)) = &self.nine else { return Ok(()) };
+        if bottom - top >= 1.5 * (right - left) {
+            return Ok(());
+        }
+        let runs = runs_of(picks, *five);
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let steps = picks.len().max(1) as f32;
+        let mut input = NdTensor::<f32, 4>::zeros([runs.len(), 1, NINE_HEIGHT, NINE_WIDTH]);
+        for (n, (from, to)) in runs.iter().enumerate() {
+            let window = nine_window(bgr, rect, (*from as f32 / steps + *to as f32 / steps) / 2.0);
+            for (at, v) in window.iter().enumerate() {
+                input[[n, 0, at / NINE_WIDTH, at % NINE_WIDTH]] = *v;
+            }
+        }
+        let output = model.run_one(input.view().into(), None).map_err(|e| failed(&e))?;
+        let sure: rten_tensor::Tensor<f32> = output.try_into().map_err(|e| failed(&e))?;
+        for ((from, to), p) in runs.iter().zip(sure.iter()) {
+            if *p >= NINE_SURE {
+                for pick in picks.get_mut(*from..*to).into_iter().flatten() {
+                    *pick = *nine;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The time steps `[from, to)` of each run of `class` in `picks`.
+fn runs_of(picks: &[usize], class: usize) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut t = 0;
+    while let Some(&c) = picks.get(t) {
+        let end = t + picks.get(t..).map_or(1, |rest| rest.iter().take_while(|p| **p == c).count()).max(1);
+        if c == class {
+            runs.push((t, end));
+        }
+        t = end;
+    }
+    runs
+}
+
+/// The ๙ classifier's view of the character at `middle` (a share of the line's width) of the line
+/// `[left, top, right, bottom]`: a grey window as tall as the line and twice as wide, the line's
+/// edge repeated past its ends, made [`NINE_LOOK`] by [`NINE_HEIGHT`] and cut to [`NINE_WIDTH`]
+/// in the middle, each value from -1 (black) to 1 (white), row by row.
+fn nine_window(bgr: &dyn Fn(usize, usize) -> [u8; 3], [left, top, right, bottom]: [f32; 4], middle: f32) -> Vec<f32> {
+    let (bw, bh) = ((right - left).max(1.0), (bottom - top).max(1.0));
+    let centre = left + middle.clamp(0.0, 1.0) * bw;
+    let from = centre - bh;
+    let (step_x, step_y) = (2.0 * bh / NINE_LOOK as f32, bh / NINE_HEIGHT as f32);
+    // The line's own pixels, its edge repeated past its ends.
+    let (x_lo, x_hi) = (left.max(0.0) as usize, (right.ceil() as usize).saturating_sub(1).max(left.max(0.0) as usize));
+    let (y_lo, y_hi) = (top.max(0.0) as usize, (bottom.ceil() as usize).saturating_sub(1).max(top.max(0.0) as usize));
+    let grey = |x: f32, y: f32| -> f32 {
+        let px = bgr((x.max(0.0) as usize).clamp(x_lo, x_hi), (y.max(0.0) as usize).clamp(y_lo, y_hi));
+        0.114 * f32::from(px[0]) + 0.587 * f32::from(px[1]) + 0.299 * f32::from(px[2])
+    };
+    // Each window pixel averages the line's pixels it covers (a few samples a side when the line
+    // is made smaller, its own when made larger).
+    let samples = |step: f32| (step.ceil() as usize).clamp(1, 8);
+    let (sx, sy) = (samples(step_x), samples(step_y));
+    let skip = (NINE_LOOK - NINE_WIDTH) / 2;
+    let mut out = Vec::with_capacity(NINE_HEIGHT * NINE_WIDTH);
+    for oy in 0..NINE_HEIGHT {
+        for ox in skip..skip + NINE_WIDTH {
+            let mut sum = 0.0;
+            for j in 0..sy {
+                for i in 0..sx {
+                    let x = from + (ox as f32 + (i as f32 + 0.5) / sx as f32) * step_x;
+                    let y = top + (oy as f32 + (j as f32 + 0.5) / sy as f32) * step_y;
+                    sum += grey(x, y);
+                }
+            }
+            out.push(sum / (sx * sy) as f32 / 127.5 - 1.0);
+        }
+    }
+    out
 }
 
 /// The decoded characters as one string.
@@ -618,6 +738,51 @@ mod tests {
         assert_eq!(latin_in_thai("ไฟล์ PDF ของ Google"), 0, "English words of their own");
         assert_eq!(latin_in_thai("12 ก.H. 2560"), 1);
         assert_eq!(latin_in_thai(""), 0);
+    }
+
+    /// A character's run is every time step it holds, blanks and other characters apart.
+    #[test]
+    fn runs_of_a_class_are_its_time_steps() {
+        assert_eq!(runs_of(&[0, 5, 5, 0, 5, 3, 5, 5, 5], 5), [(1, 3), (4, 5), (6, 9)]);
+        assert!(runs_of(&[0, 1, 2], 5).is_empty());
+        assert!(runs_of(&[], 5).is_empty());
+    }
+
+    /// The classifier's window is its size whatever the line, white is 1 and black -1, and a
+    /// character at the line's end sees the line's edge repeated, never outside the line.
+    #[test]
+    fn the_nine_window_is_the_line_around_the_character() {
+        let page = |x: usize, _y: usize| -> [u8; 3] { if x < 100 { [0; 3] } else { [255; 3] } };
+        for rect in [[0.0, 0.0, 200.0, 40.0], [0.0, 10.0, 200.0, 130.0], [0.0, 0.0, 0.5, 0.5]] {
+            assert_eq!(nine_window(&page, rect, 0.5).len(), NINE_HEIGHT * NINE_WIDTH);
+        }
+        let white = nine_window(&|_, _| [255; 3], [10.0, 10.0, 300.0, 50.0], 0.0);
+        assert!(white.iter().all(|v| (v - 1.0).abs() < 1e-4));
+        // The line [100, 200) is white: at its left end the window repeats its first column, not
+        // the black page beside it.
+        let edge = nine_window(&page, [100.0, 0.0, 200.0, 40.0], 0.0);
+        assert!(edge.iter().all(|v| (v - 1.0).abs() < 1e-4));
+        // Half black, half white about the middle of a line on both.
+        let split = nine_window(&page, [0.0, 0.0, 200.0, 40.0], 0.5);
+        assert!(split.first().is_some_and(|v| *v < -0.99) && split.last().is_some_and(|v| *v > 0.99));
+    }
+
+    /// OpenThai 2.2.1's ๙ classifier is found beside the others, loaded, and reads a window.
+    #[test]
+    fn the_nine_classifier_is_found_beside_the_others() {
+        let Some(models) = crate::Models::search_dirs().iter().find_map(|d| ThaiModels::in_dir(d)) else { return };
+        let Some(path) = models.nine.clone() else { return };
+        assert!(path.ends_with(NINE_MODEL));
+        let ocr = ThaiOcr::load(&models).unwrap();
+        assert!(ocr.nine.is_some());
+        // A blank line has no ๕ and stays as read; a line read as ๕ only ever becomes ๙ or stays.
+        let mut picks = vec![0, 3, 3, 0];
+        ocr.judge_nines(&|_, _| [255; 3], [0.0, 0.0, 200.0, 40.0], &mut picks).unwrap();
+        assert_eq!(picks, [0, 3, 3, 0]);
+        let (_, five, nine) = ocr.nine.as_ref().map(|(_, f, n)| ((), *f, *n)).unwrap();
+        let mut picks = vec![0, five, five, 0];
+        ocr.judge_nines(&|_, _| [255; 3], [0.0, 0.0, 200.0, 40.0], &mut picks).unwrap();
+        assert!(picks == [0, five, five, 0] || picks == [0, nine, nine, 0], "{picks:?}");
     }
 
     /// OpenThai 2.1's second recogniser is found beside the others and loaded.
