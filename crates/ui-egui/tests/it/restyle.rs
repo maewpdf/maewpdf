@@ -357,6 +357,64 @@ fn a_paragraph_of_several_looks_keeps_them_turned() {
     }
 }
 
+/// Owner's report (Thai edition): a heading with an underlined part, turned upright and back, left
+/// that part's underline on the page, a line nothing could select or delete.
+#[test]
+fn turning_a_paragraph_leaves_no_underline_behind() {
+    // Blue pixels where "Blue"'s underline is drawn: below its baseline, right of "Red ".
+    let blue_under_blue = |bytes: std::sync::Arc<Vec<u8>>| {
+        let mut renderer = pdfcraft_render::PageRenderer::new(bytes, Default::default());
+        let r = renderer.render(pdfcraft_render::RenderRequest { page: 0, scale: 2.0, ..Default::default() });
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let (w, rgba) = (r.width as usize, r.rgba.clone());
+        let mut n = 0;
+        for y in (2 * 78)..(2 * 86) {
+            for x in (2 * 46)..(2 * 75) {
+                let at = (y * w + x) * 4;
+                if let Some(px) = rgba.get(at..at + 3) {
+                    if px[2] > 150 && px[0] < 100 && px[1] < 100 {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    };
+    for choice in ["Vertical, letters upright", "Vertical, turned 90°"] {
+        let mut h = harness_with(page_with("BT /F1 12 Tf 1 0 0 rg 20 220 Td (Red ) Tj /F2 12 Tf 0 0 1 rg (Blue) Tj ET"));
+        // "Blue" underlined, as Format text does it for a part.
+        let range = pdfcraft_engine::RangeStyle {
+            range: 4..8,
+            family: None,
+            resource: None,
+            size: None,
+            color: None,
+            underline: Some(true),
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        };
+        let text = {
+            let app = h.state();
+            app.session.get(app.views[0].id).unwrap().text_blocks(0)[0].editor_text.clone()
+        };
+        let style = pdfcraft_engine::BlockStyle { ranges: vec![range], ..Default::default() };
+        h.state_mut().apply_edit(pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text, style });
+        h.run_steps(3);
+        let id = h.state().views[0].id;
+        let before = h.state_mut().session.save_bytes(id).unwrap();
+        assert!(blue_under_blue(before) > 20, "underlined first");
+        let red = at(&h, 220.0);
+        click(&mut h, red, Modifiers::NONE);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text direction").click();
+        h.run_steps(2);
+        h.get_by_label(choice).click();
+        h.run_steps(5);
+        let after = h.state_mut().session.save_bytes(id).unwrap();
+        assert_eq!(blue_under_blue(after), 0, "{choice}: the paragraph's underline is gone with it");
+    }
+}
+
 /// Thai edition: Ctrl+A in Edit text & images selects every paragraph of the page, and Format
 /// text's Bold then makes them all bold in one step.
 #[test]

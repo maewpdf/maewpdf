@@ -15349,6 +15349,81 @@ fn thai_in_a_paragraph_is_raised_with_its_marks() {
     assert!(lines.iter().any(|l| l.text.contains("พื้นที่") && l.rise() == 0.0), "the rest on the line");
 }
 
+/// Owner's report (Thai edition): a text box of several looks with an underlined part, made text of
+/// the page (as Format text on a part of it does), kept that part's underline as a loose line:
+/// recoloured or deleted, the text went and the line stayed.
+#[test]
+fn a_box_parts_underline_goes_with_its_text_once_it_is_page_text() {
+    let mut doc = fixture();
+    let part = |chars: std::ops::Range<usize>, color: [f64; 3], underline: bool| added::AddedRun {
+        chars,
+        color,
+        size: 12.0,
+        bold: false,
+        italic: false,
+        underline,
+        family: None,
+        rise: 0.0,
+    };
+    let t = AddedText {
+        rect: [72.0, 600.0, 400.0, 700.0],
+        text: "Plain Pink".into(),
+        size: 12.0,
+        runs: vec![part(0..6, [0.0; 3], false), part(6..10, [1.0, 0.4, 0.6], true)],
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    release_content(&mut doc, 0, 0).unwrap();
+    let block = text::text_blocks(&doc, 0).unwrap().into_iter().position(|b| b.text.contains("Pink")).unwrap();
+    // Deleted: nothing of it stays, the underline neither.
+    text::rewrite_block(&mut doc, 0, block, Some(""), &text::BlockStyle::default()).unwrap();
+    let doc = reopen(&doc);
+    let ops = pdfcraft_content::parse(&page_content_bytes(&doc, 0)).ops;
+    assert!(
+        !ops.iter().any(|o| o.is("re")),
+        "a rule is left: {}",
+        streams(&doc, 0).join(
+            "
+"
+        )
+    );
+}
+
+/// Owner's report (Thai edition): a heading with an underlined part turned upright left that part's
+/// underline on the page, a pink line nothing could select or delete. Emptying the paragraph (what
+/// turning does) takes its underlines, a part's too.
+#[test]
+fn an_emptied_paragraph_takes_its_parts_underlines() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Hardware store) Tj ET");
+    let style = text::BlockStyle {
+        ranges: vec![text::RangeStyle {
+            range: 0..4,
+            family: None,
+            resource: None,
+            size: None,
+            color: Some([1.0, 0.4, 0.6]),
+            underline: Some(true),
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        }],
+        ..Default::default()
+    };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    assert!(own_underlines(&doc).0 >= 1, "underlined first");
+    text::rewrite_block(&mut doc, 0, 0, Some(""), &text::BlockStyle::default()).unwrap();
+    let doc = reopen(&doc);
+    assert_eq!(
+        own_underlines(&doc),
+        (0, Vec::new()),
+        "{}",
+        streams(&doc, 0).join(
+            "
+"
+        )
+    );
+}
+
 #[test]
 fn an_underline_goes_with_its_text_when_it_is_restyled_or_deleted() {
     // Owner's report (Thai edition): underlined text could not be turned bold or plain again, and

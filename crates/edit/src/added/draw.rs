@@ -225,11 +225,18 @@ fn underline_rules(out: &mut Vec<u8>, t: &AddedText, rules: &[(f64, f64, f64)]) 
         return;
     }
     let thickness = (t.size * 0.06).max(0.4);
-    for (x0, x1, y) in rules {
-        if x1 > x0 {
-            out.extend(format!("{} {} {} {} re f\n", n(*x0), n(y - t.size * 0.12 - thickness / 2.0), n(x1 - x0), n(thickness)).bytes());
-        }
+    let drawn: Vec<_> = rules.iter().filter(|(x0, x1, _)| x1 > x0).collect();
+    if drawn.is_empty() {
+        return;
     }
+    // Tagged as a rewrite tags the underlines it draws, right after the text (Thai edition): once
+    // the box is text of the page, the next rewrite of that text (a new look, deleting it) takes
+    // them with it. Untagged, an underlined part of a box made page text stayed as a loose line.
+    out.extend_from_slice(b"/PCUnderline BMC\n");
+    for (x0, x1, y) in drawn {
+        out.extend(format!("{} {} {} {} re f\n", n(*x0), n(y - t.size * 0.12 - thickness / 2.0), n(x1 - x0), n(thickness)).bytes());
+    }
+    out.extend_from_slice(b"EMC\n");
 }
 
 /// Content and resources for an item; `view` maps display space to user space. `taken` holds the
