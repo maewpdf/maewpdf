@@ -726,6 +726,7 @@ fn apply_range_styles<'a>(
                     underline: None,
                     char_spacing: None,
                     scale: None,
+                    rise: None,
                 };
                 let range = selected.unwrap_or(&default_range);
                 let mut line = lines.get(source).unwrap_or(first).clone();
@@ -761,6 +762,13 @@ fn apply_range_styles<'a>(
                 }
                 if let Some(scale) = range.scale {
                     line.origin.state.scale = (scale / 100.0).clamp(0.1, 10.0);
+                }
+                // Raised or lowered (Thai edition: superscript, subscript), in the line's own
+                // text space as `Ts` takes it.
+                if let Some(rise) = range.rise.filter(|r| r.is_finite() && r.abs() <= 1000.0) {
+                    // Its baseline as read moves with it, which holds the rise (see `own_baseline`).
+                    line.origin.baseline += rise - line.rise();
+                    line.origin.state.rise = rise / line.origin.k.max(1e-6);
                 }
                 index = styled_lines.len();
                 styled_lines.push(line);
@@ -1403,14 +1411,19 @@ pub(crate) fn rewrite_styled_block(
     let over = crate::revealed_under_paint(doc, page, block.invisible, reach.bounds(), &ops, at);
     let initial = TextState::initial();
     let drawn_from = if over { &initial } else { after };
-    let mut baseline = first.origin.baseline;
+    // A line's own baseline (Thai edition): a raised or lowered line is read with its rise in its
+    // baseline, and is drawn again from its text matrix with the rise of the state it is given, so
+    // the rise comes off here. Taken with it, a superscript part fell back to the line on the
+    // next rewrite, and one put back on the line went as far below it.
+    let own_baseline = |l: &TextLine| l.origin.baseline - l.rise();
+    let mut baseline = own_baseline(first);
     for (row_index, row) in rows.iter().enumerate() {
         let anchor = block.rows.get(row_index).and_then(|r| r.first()).and_then(|i| lines.get(*i));
         if style.line_spacing.is_none()
             && style.size.is_none()
             && let Some(anchor) = anchor
         {
-            baseline = anchor.origin.baseline;
+            baseline = own_baseline(anchor);
         }
         let anchor = anchor.unwrap_or(first);
         if kept.get(row_index).copied().unwrap_or(false) {
@@ -1460,7 +1473,7 @@ pub(crate) fn rewrite_styled_block(
             }
             let inverse = Matrix(o.ctm).invert().ok_or_else(|| EditError::Invalid("the paragraph has a singular transform".into()))?;
             let mut tm = Matrix(source.origin.tm).then(&Matrix(source.origin.ctm)).then(&inverse).0;
-            let (ax, ay) = back.apply(x - source.origin.x, baseline - source.origin.baseline);
+            let (ax, ay) = back.apply(x - source.origin.x, baseline - own_baseline(source));
             tm[4] += ax;
             tm[5] += ay;
             let mut segment_width = segment_advances.get(&(row_index, pos)).copied().unwrap_or(0.0);

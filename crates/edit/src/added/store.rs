@@ -132,6 +132,7 @@ fn runs(doc: &Document, d: &Dict, len: usize, size: f64, family: Family) -> Vec<
             italic: style & 2 != 0,
             underline: matches!(p.get(b"Underline"), Some(Object::Bool(true))),
             family: (part_family != family).then_some(part_family),
+            rise: p.get(b"Rise").and_then(Object::as_f64).filter(|v| v.is_finite() && v.abs() <= 1000.0).unwrap_or(0.0),
         });
     }
     out

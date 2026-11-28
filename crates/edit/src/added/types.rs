@@ -298,6 +298,9 @@ pub struct AddedRun {
     pub underline: bool,
     /// The part's own family, or the box's.
     pub family: Option<Family>,
+    /// How far the part is raised above its line's baseline (negative: lowered), in points:
+    /// superscript and subscript.
+    pub rise: f64,
 }
 
 /// The most parts an added text keeps; a file asking for more has the rest dropped.

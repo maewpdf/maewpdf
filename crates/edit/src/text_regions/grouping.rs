@@ -282,7 +282,10 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 // or compressed text (`Tz`) can produce between genuinely separate rows, and the
                 // original 20% tolerance is what keeps those apart.
                 && ((prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.min(line.size) * 0.2
-                    || (gap >= 0.0
+                    // A run that touches the one before it (Thai edition: a part a rewrite set in
+                    // its own text object right after it) can come out a rounding error short of
+                    // touching; that is still no overlap.
+                    || (gap >= -prev.size.min(line.size) * 0.01
                         && prev.size.min(line.size) < prev.size.max(line.size) * 0.9
                         && (prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.max(line.size) * 0.5))
                 && gap >= -prev.size.min(line.size) * 0.2

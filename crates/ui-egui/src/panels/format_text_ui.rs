@@ -55,6 +55,11 @@ pub(crate) struct Paragraphs<'a> {
     /// own. An edited paragraph's alignment is only guessed from where its rows sit: its rows keep
     /// every alignment set.
     pub tidy: bool,
+    /// Thai edition: superscript and subscript raise or lower the selection (the PDF's text rise)
+    /// rather than swap its characters for Unicode's raised forms: whether the selection is
+    /// raised (`Some(Some(Super))`), lowered, or on the line (`Some(None)`). `None`: the
+    /// characters say, as before.
+    pub raised: Option<Option<Script>>,
 }
 
 impl Paragraphs<'_> {
@@ -373,7 +378,10 @@ pub(crate) fn panel(
         }
         if let Some(p) = &paragraphs {
             for (script, icon, tip) in [(Script::Super, "superscript", tl!("Superscript")), (Script::Sub, "subscript", tl!("Subscript"))] {
-                let on = pdfcraft_engine::text_script::is_in(p.text, p.selection.as_ref(), script);
+                let on = match p.raised {
+                    Some(raised) => raised == Some(script),
+                    None => pdfcraft_engine::text_script::is_in(p.text, p.selection.as_ref(), script),
+                };
                 if icons::button(ui, icon, 30.0, on, tip).clicked() {
                     out.script = Some(script);
                 }

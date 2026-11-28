@@ -166,6 +166,10 @@ fn runs_arg(v: &Value, t: &AddedText) -> Result<Vec<pdfcraft_engine::AddedRun>> 
             italic: flag("italic", t.italic)?,
             underline: flag("underline", t.underline)?,
             family: None,
+            rise: match o.get("rise") {
+                None => 0.0,
+                Some(v) => v.as_f64().filter(|r| r.abs() <= 500.0).ok_or_else(|| bad("runs: rise is points from -500 to 500"))?,
+            },
         });
     }
     Ok(out)
@@ -241,7 +245,7 @@ impl Automation {
                             v["runs"] = t
                                 .runs
                                 .iter()
-                                .map(|r| json!({ "from": r.chars.start, "to": r.chars.end, "color": hex(r.color), "size": r.size, "bold": r.bold, "italic": r.italic, "underline": r.underline }))
+                                .map(|r| json!({ "from": r.chars.start, "to": r.chars.end, "color": hex(r.color), "size": r.size, "bold": r.bold, "italic": r.italic, "underline": r.underline, "rise": r.rise }))
                                 .collect();
                         }
                         // Text painted in a print colour space says so; RGB text has neither.

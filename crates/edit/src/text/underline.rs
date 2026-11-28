@@ -113,8 +113,17 @@ mod tests {
     #[test]
     fn a_part_underlined_alone_stays_alone_through_a_rewrite() {
         let mut doc = crate::tests::text_page("BT /F1 12 Tf 72 700 Td (Hello brave world) Tj ET");
-        let range =
-            RangeStyle { range: 0..5, family: None, resource: None, size: None, color: None, underline: Some(true), char_spacing: None, scale: None };
+        let range = RangeStyle {
+            range: 0..5,
+            family: None,
+            resource: None,
+            size: None,
+            color: None,
+            underline: Some(true),
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        };
         rewrite_block(&mut doc, 0, 0, None, &BlockStyle { ranges: vec![range], ..Default::default() }).unwrap();
         assert_eq!(underlined(&doc), vec!["Hello".to_string()]);
         let b = text_blocks(&doc, 0).unwrap().remove(0);

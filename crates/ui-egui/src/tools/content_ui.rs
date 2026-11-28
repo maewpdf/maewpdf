@@ -1623,6 +1623,66 @@ pub(crate) fn editor(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, in
     (edit, done)
 }
 
+/// The characters a draft's selection covers, when it covers any.
+fn draft_chars(d: &TextDraft) -> Option<std::ops::Range<usize>> {
+    let r = d.selection.as_ref().filter(|r| r.start < r.end)?;
+    let count = |at: usize| d.text.get(..at).map(|s| s.chars().count());
+    Some(count(r.start)?..count(r.end)?)
+}
+
+/// The draft's parts as they apply to its text now (Thai edition): they were set for the text in
+/// `style.text`, and typing since moved them on.
+fn draft_runs(d: &TextDraft) -> Vec<pdfcraft_engine::AddedRun> {
+    if d.style.runs.is_empty() || d.style.text == d.text {
+        return d.style.runs.clone();
+    }
+    pdfcraft_engine::remap_runs(&d.style.text, &d.text, &d.style.runs)
+}
+
+/// Whether the draft's selection is raised (superscript) or lowered (subscript) all through
+/// (Thai edition); `None`: on the line, partly, or nothing selected.
+pub(crate) fn draft_script(d: &TextDraft) -> Option<pdfcraft_engine::text_script::Script> {
+    use pdfcraft_engine::text_script::Script;
+    let chars = draft_chars(d)?;
+    let runs = draft_runs(d);
+    let shown: Vec<f64> = d
+        .text
+        .chars()
+        .enumerate()
+        .filter(|(at, c)| chars.contains(at) && !c.is_whitespace())
+        .map(|(at, _)| runs.iter().find(|r| r.chars.contains(&at)).map_or(0.0, |r| r.rise))
+        .collect();
+    if !shown.is_empty() && shown.iter().all(|r| *r > 0.05) {
+        Some(Script::Super)
+    } else if !shown.is_empty() && shown.iter().all(|r| *r < -0.05) {
+        Some(Script::Sub)
+    } else {
+        None
+    }
+}
+
+/// Superscript or subscript clicked while typing a text box (Thai edition): the selected
+/// characters raised or lowered at two thirds of the box's size, or back on the line at its size
+/// when they already are. `false` with nothing selected.
+pub(crate) fn toggle_draft_rise(d: &mut TextDraft, script: pdfcraft_engine::text_script::Script) -> bool {
+    use pdfcraft_engine::text_script::Script;
+    let Some(chars) = draft_chars(d) else { return false };
+    let back = draft_script(d) == Some(script);
+    let size = d.style.size;
+    let at_now = AddedText { text: d.text.clone(), runs: draft_runs(d), ..d.style.clone() };
+    let runs = pdfcraft_engine::restyle_part(&at_now, chars, |r| {
+        (r.size, r.rise) = match (back, script) {
+            (true, _) => (size, 0.0),
+            (false, Script::Super) => (size * 0.65, size * 0.33),
+            (false, Script::Sub) => (size * 0.65, -size * 0.14),
+        };
+    });
+    // The parts are for the text as it is now.
+    d.style.text = d.text.clone();
+    d.style.runs = runs;
+    true
+}
+
 /// A finished draft as an edit: new text is added (and selected once it exists), retyped text
 /// updated, and text emptied by retyping removed. Empty new text adds nothing.
 fn finish(cv: &mut ContentView, d: TextDraft, added: &[Added], info: &DocInfo) -> Option<Edit> {
@@ -1638,7 +1698,9 @@ fn finish(cv: &mut ContentView, d: TextDraft, added: &[Added], info: &DocInfo) -
     }
     let text = d.text.trim_end().to_string();
     let aligns = pdfcraft_engine::paragraph_align::remap(&d.text, &text, &d.style.aligns);
-    let d = TextDraft { style: AddedText { aligns, ..d.style }, ..d };
+    // The parts follow what was typed since they were set (Thai edition), then the trim.
+    let runs = pdfcraft_engine::remap_runs(&d.text, &text, &draft_runs(&d));
+    let d = TextDraft { style: AddedText { aligns, runs, ..d.style }, ..d };
     // A box that hugs its text is refitted to what was typed.
     let fit = |t: AddedText| match info.pages.get(d.page) {
         Some(p) if d.auto || t.direction != pdfcraft_engine::TextDirection::Horizontal => pdfcraft_engine::fitted_text(&t, p.width as f64),
@@ -1681,6 +1743,7 @@ pub(crate) fn part_styled_draft(d: &TextDraft, style: &AddedText, page_width: Op
         underline: (style.underline != base.underline).then_some(style.underline),
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     if part.family.is_none() && part.size.is_none() && part.color.is_none() && part.underline.is_none() {
         return None;

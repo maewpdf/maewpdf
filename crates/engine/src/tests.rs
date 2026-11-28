@@ -15648,6 +15648,7 @@ fn a_text_box_converted_to_page_text_takes_colour_in_part() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let style = BlockStyle { ranges: vec![range], ..Default::default() };
     s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: block.editor_text.clone(), style }).unwrap();
@@ -15690,6 +15691,7 @@ fn part_of_a_converted_thai_box_in_an_installed_font_takes_a_colour() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     s.apply(
         id,
@@ -15734,8 +15736,17 @@ fn a_part_of_a_thai_box_takes_each_format_alone() {
     let part = "เสร็จการ";
     let at = whole.find(part).unwrap();
     let chars = whole[..at].chars().count()..whole[..at].chars().count() + part.chars().count();
-    let none =
-        RangeStyle { range: chars.clone(), family: None, resource: None, size: None, color: None, underline: None, char_spacing: None, scale: None };
+    let none = RangeStyle {
+        range: chars.clone(),
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
     let cases: Vec<(&str, RangeStyle)> = vec![
         ("bold", RangeStyle { family: Some((crate::FontFamily::Sarabun, true, false)), ..none.clone() }),
         ("italic", RangeStyle { family: Some((crate::FontFamily::Sarabun, false, true)), ..none.clone() }),
@@ -15844,6 +15855,7 @@ fn a_part_coloured_in_a_regular_row_stays_regular_beside_a_bold_title() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         };
         let family = bold.then_some((crate::FontFamily::Sarabun, true, false));
         s.apply(
@@ -15886,7 +15898,17 @@ fn a_bold_part_stays_bold_when_another_part_is_coloured() {
     };
     s.apply(id, Edit::AddText { page: 0, text }).unwrap();
     s.apply(id, Edit::ReleaseContent { page: 0, index: 0 }).unwrap();
-    let none = RangeStyle { range: 0..0, family: None, resource: None, size: None, color: None, underline: None, char_spacing: None, scale: None };
+    let none = RangeStyle {
+        range: 0..0,
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
     for (word, style) in [
         ("หนังสือ", RangeStyle { family: Some((crate::FontFamily::Sarabun, true, false)), ..none.clone() }),
         ("ฉบับ", RangeStyle { color: Some([0.9, 0.1, 0.1]), ..none.clone() }),
@@ -15973,6 +15995,7 @@ fn a_recoloured_word_keeps_its_ocr_row_on_one_row() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16102,6 +16125,7 @@ fn an_ocr_row_dragged_twice_stays_one_paragraph() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16160,6 +16184,7 @@ fn a_part_of_a_box_lands_on_the_box_beside_text_it_joins() {
                 underline: None,
                 char_spacing: None,
                 scale: None,
+                rise: None,
             };
             s.apply(id, Edit::AddTextPart { page: 0, text: below, part }).unwrap();
         }
@@ -16234,6 +16259,7 @@ fn merged_paragraphs_keep_their_place_and_stay_together() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     }];
     let text = grouped[visible].editor_text.clone();
     s.apply(id, Edit::EditTextBlock { page: 0, block: visible, text, style: crate::BlockStyle { ranges, ..Default::default() } }).unwrap();

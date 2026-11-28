@@ -2809,6 +2809,7 @@ fn styled_fallback_batches_keep_face_choices_and_range_styles() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let style = text::BlockStyle {
         width: Some(520.0),
@@ -6441,6 +6442,7 @@ fn a_centred_heading_of_two_colours_widened_left_then_right_keeps_its_text_in_pl
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     text::rewrite_block(&mut doc, 0, 0, None, &text::BlockStyle { ranges: vec![red], ..Default::default() }).unwrap();
     let mut doc = reopen(&doc);
@@ -8301,6 +8303,7 @@ fn an_ocr_rewrite_goes_on_top_of_paint_over_where_it_lands() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let enlarged = text::BlockStyle { ranges: vec![range], ..Default::default() };
     let above = "q 200 0 0 60 100 200 cm /Im0 Do Q";
@@ -8781,6 +8784,7 @@ fn disjoint_style_ranges_preserve_unselected_runs_and_validate_utf8_atomically()
                 underline: Some(true),
                 char_spacing: None,
                 scale: None,
+                rise: None,
             },
             RangeStyle {
                 range: b..b + 4,
@@ -8791,6 +8795,7 @@ fn disjoint_style_ranges_preserve_unselected_runs_and_validate_utf8_atomically()
                 underline: None,
                 char_spacing: Some(0.2),
                 scale: Some(90.0),
+                rise: None,
             },
         ],
         width: Some(300.0),
@@ -8820,6 +8825,7 @@ fn disjoint_style_ranges_preserve_unselected_runs_and_validate_utf8_atomically()
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -8848,6 +8854,7 @@ fn a_range_in_a_craft_family_draws_from_its_face() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -8890,6 +8897,7 @@ fn thai_in_a_styled_range_is_shaped_in_the_chosen_face() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -9316,6 +9324,7 @@ fn turned_paragraph_keeps_its_line_breaks_when_a_word_is_added() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let style = text::BlockStyle { ranges: vec![range], ..Default::default() };
     assert!(text::rewrite_block(&mut doc, 0, 0, Some("Only line"), &style).is_err());
@@ -9692,6 +9701,7 @@ fn rows_the_edit_does_not_reach_keep_their_source_operators() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     text::rewrite_block(&mut doc, 0, block, Some(&draft), &text::BlockStyle { ranges: vec![range], ..Default::default() }).unwrap();
     let bytes = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
@@ -12611,6 +12621,7 @@ fn carriage_returns_break_rows_on_the_styled_path() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     for style in [text::BlockStyle::default(), text::BlockStyle { ranges: vec![red], ..Default::default() }] {
         let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Hello world) Tj ET");
@@ -12715,6 +12726,7 @@ fn spaces_and_indents_in_a_subset_without_a_space_glyph_round_trip_across_edits(
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -12738,6 +12750,7 @@ fn a_reassigned_subset_space_keeps_its_own_underline() {
             underline: Some(true),
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -15058,6 +15071,7 @@ fn a_turned_text_keeps_the_look_of_each_part() {
         italic: false,
         underline: false,
         family: None,
+        rise: 0.0,
     };
     for direction in [added::TextDirection::Horizontal, added::TextDirection::Rotated, added::TextDirection::Stacked] {
         let mut doc = fixture();
@@ -15081,6 +15095,40 @@ fn a_turned_text_keeps_the_look_of_each_part() {
     }
 }
 
+/// Thai edition: a part of a text box raised (superscript) is drawn above the line by its rise,
+/// at its own size, and keeps its rise through saving.
+#[test]
+fn a_raised_part_of_a_box_is_drawn_above_its_line() {
+    let mut doc = fixture();
+    let t = AddedText {
+        rect: [72.0, 600.0, 300.0, 700.0],
+        text: "m2".into(),
+        size: 12.0,
+        runs: vec![added::AddedRun {
+            chars: 1..2,
+            color: [0.0; 3],
+            size: 8.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            family: None,
+            rise: 4.0,
+        }],
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let doc = reopen(&doc);
+    let Content::Text(back) = &list_added(&doc)[0].content else { panic!() };
+    assert_eq!(back.runs[0].rise, 4.0);
+    let ops = pdfcraft_content::parse(&page_content_bytes(&doc, 0)).ops;
+    // The y of the Tm before each piece's text.
+    let y_before = |text: &[u8]| {
+        let at = ops.iter().position(|o| o.is("Tj") && matches!(o.operands.first(), Some(Object::String(s)) if s.bytes == text)).unwrap();
+        ops[..at].iter().rev().find(|o| o.is("Tm")).and_then(|o| o.operands.get(5)).and_then(Object::as_f64).unwrap()
+    };
+    assert!((y_before(b"2") - y_before(b"m") - 4.0).abs() < 1e-6, "{} {}", y_before(b"2"), y_before(b"m"));
+}
+
 /// Thai edition: a Thai heading's parts are cut between clusters, so a coloured part never takes
 /// a vowel or tone mark from its letter, turned upright too.
 #[test]
@@ -15098,8 +15146,26 @@ fn a_thai_turned_text_keeps_its_parts_between_clusters() {
         direction: added::TextDirection::Stacked,
         // The first part ends between "น" and its mark "ั".
         runs: vec![
-            added::AddedRun { chars: 0..2, color: [1.0, 0.0, 0.0], size: 20.0, bold: false, italic: false, underline: false, family: None },
-            added::AddedRun { chars: 2..10, color: [0.0, 0.0, 1.0], size: 20.0, bold: false, italic: false, underline: false, family: None },
+            added::AddedRun {
+                chars: 0..2,
+                color: [1.0, 0.0, 0.0],
+                size: 20.0,
+                bold: false,
+                italic: false,
+                underline: false,
+                family: None,
+                rise: 0.0,
+            },
+            added::AddedRun {
+                chars: 2..10,
+                color: [0.0, 0.0, 1.0],
+                size: 20.0,
+                bold: false,
+                italic: false,
+                underline: false,
+                family: None,
+                rise: 0.0,
+            },
         ],
         ..AddedText::default()
     };
@@ -15159,6 +15225,128 @@ fn own_underlines(doc: &Document) -> (usize, Vec<f64>) {
     let x = |op: &pdfcraft_content::Op| op.operands.first().and_then(Object::as_f64).unwrap_or(f64::NAN);
     let strokes = ops.windows(2).filter(|w| w[0].is("m") && w[1].is("l")).map(|w| (x(&w[1]) - x(&w[0])).abs()).collect();
     (groups, strokes)
+}
+
+/// Thai edition: superscript and subscript raise or lower a part of a paragraph (the PDF's text
+/// rise) at a smaller size, in any script, Thai too: Unicode has no raised Thai letters, and
+/// TH Sarabun none of the raised digits. The part reads back raised, keeps it through a later
+/// rewrite of the paragraph, and a rise of 0 puts it back on the line.
+#[test]
+fn a_part_of_a_paragraph_is_raised_and_lowered() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (m2 and H2O) Tj ET");
+    let raise = |range: std::ops::Range<usize>, size: f64, rise: f64| text::BlockStyle {
+        ranges: vec![text::RangeStyle {
+            range,
+            family: None,
+            resource: None,
+            size: Some(size),
+            color: None,
+            underline: None,
+            char_spacing: None,
+            scale: None,
+            rise: Some(rise),
+        }],
+        ..Default::default()
+    };
+    // "2" of m2 up, "2" of H2O down.
+    text::rewrite_block(&mut doc, 0, 0, None, &raise(1..2, 8.0, 4.0)).unwrap();
+    let block = text::text_blocks(&doc, 0).unwrap().remove(0);
+    let h2o = block.editor_text.find("H2O").unwrap() + 1;
+    text::rewrite_block(&mut doc, 0, 0, None, &raise(h2o..h2o + 1, 8.0, -1.7)).unwrap();
+    let doc = reopen(&doc);
+    let page = streams(&doc, 0).join(
+        "
+",
+    );
+    assert!(page.contains("4 Ts") && page.contains("-1.7 Ts"), "{page}");
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let rise_of = |s: &str| lines.iter().find(|l| l.text.trim() == s).map(|l| (l.rise(), l.size));
+    assert_eq!(
+        rise_of("2").map(|(r, _)| (r * 10.0).round() / 10.0),
+        Some(4.0),
+        "{:?}",
+        lines.iter().map(|l| (&l.text, l.rise())).collect::<Vec<_>>()
+    );
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    assert_eq!(blocks.len(), 1, "still one paragraph: {:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+    // A colour for the whole paragraph keeps the raised and lowered parts where they are.
+    let mut doc = doc;
+    text::rewrite_block(&mut doc, 0, 0, None, &text::BlockStyle { color: Some([0.0, 0.0, 1.0]), ..Default::default() }).unwrap();
+    let page = streams(&doc, 0).join(
+        "
+",
+    );
+    assert!(page.contains("4 Ts") && page.contains("-1.7 Ts"), "kept: {page}");
+    // Still drawn raised: on the paragraph's baseline, with its rise.
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let raised = lines.iter().find(|l| l.rise() > 3.9).expect("still raised");
+    assert!(
+        (raised.origin_baseline() - raised.rise() - 700.0).abs() < 0.01,
+        "{:?}",
+        lines.iter().map(|l| (&l.text, l.origin_baseline(), l.rise())).collect::<Vec<_>>()
+    );
+    // Back on the line.
+    let block = text::text_blocks(&doc, 0).unwrap().remove(0);
+    let at = block.editor_text.find('2').unwrap();
+    text::rewrite_block(&mut doc, 0, 0, None, &raise(at..at + 1, 12.0, 0.0)).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert!(
+        lines.iter().filter(|l| l.text.contains('m')).all(|l| l.rise() == 0.0),
+        "{:?}",
+        lines.iter().map(|l| (&l.text, l.rise())).collect::<Vec<_>>()
+    );
+    // On the paragraph's own baseline again, so still one paragraph.
+    let base = |s: &str| lines.iter().find(|l| l.text.contains(s)).map(|l| l.origin_baseline());
+    assert_eq!(base("m2").or(base("m")), base("and"), "{:?}", lines.iter().map(|l| (&l.text, l.origin_baseline(), l.rise())).collect::<Vec<_>>());
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    assert_eq!(
+        blocks.len(),
+        1,
+        "{:?} / {:?}",
+        blocks.iter().map(|b| (&b.text, b.rect)).collect::<Vec<_>>(),
+        lines.iter().map(|l| (&l.text, l.origin_baseline(), l.rise(), l.size)).collect::<Vec<_>>()
+    );
+}
+
+/// Thai edition: Thai raised in a TH Sarabun paragraph (the owner's case: "25 ตร.ม." and "ข้อ ๒"
+/// could not be raised at all), its marks with their letters.
+#[test]
+fn thai_in_a_paragraph_is_raised_with_its_marks() {
+    if added::Family::Sarabun.craft(false, false).is_none() {
+        return; // built without craft-fonts
+    }
+    let mut doc = text_page("");
+    let t = AddedText {
+        text: "พื้นที่ 25 ตร.ม. ข้อ ๒".into(),
+        rect: [60.0, 600.0, 400.0, 620.0],
+        family: added::Family::Sarabun,
+        size: 16.0,
+        ..Default::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    release_content(&mut doc, 0, 0).unwrap();
+    let block = text::text_blocks(&doc, 0).unwrap().remove(0);
+    let at = block.editor_text.find('๒').unwrap();
+    let style = text::BlockStyle {
+        ranges: vec![text::RangeStyle {
+            range: at..at + '๒'.len_utf8(),
+            family: None,
+            resource: None,
+            size: Some(10.0),
+            color: None,
+            underline: None,
+            char_spacing: None,
+            scale: None,
+            rise: Some(5.0),
+        }],
+        ..Default::default()
+    };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let raised: Vec<_> = lines.iter().filter(|l| l.rise() > 4.9).map(|l| l.text.trim().to_owned()).collect();
+    assert_eq!(raised, ["๒"], "{:?}", lines.iter().map(|l| (&l.text, l.rise())).collect::<Vec<_>>());
+    assert!(lines.iter().any(|l| l.text.contains("พื้นที่") && l.rise() == 0.0), "the rest on the line");
 }
 
 #[test]
@@ -15387,6 +15575,7 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16514,6 +16703,7 @@ fn unicode_row_breaks_break_the_row_instead_of_needing_a_glyph() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     for separator in ['\u{2028}', '\u{2029}', '\u{0085}', '\u{000B}', '\u{000C}', '\u{001C}', '\u{001D}', '\u{001E}'] {
         let draft = format!("one{separator}two");
@@ -16617,6 +16807,7 @@ fn a_coloured_part_of_a_run_whose_spacing_tj_cancels_stays_clear_of_the_rest() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16673,6 +16864,7 @@ fn a_thai_paragraph_with_a_coloured_part_takes_an_installed_font() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     // First the part coloured, as the paragraph is drawn again in TH Sarabun PSK; then the font.
     let coloured = text::BlockStyle { ranges: vec![colour(0..part, [1.0, 0.5, 0.0])], ..Default::default() };
@@ -16724,6 +16916,7 @@ fn a_font_for_a_paragraph_of_several_colours_keeps_each_colour() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16773,6 +16966,7 @@ fn typing_into_a_thai_paragraph_of_several_colours_keeps_each_colour() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16836,6 +17030,7 @@ fn bold_for_one_word_keeps_the_others_in_their_own_face() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16853,6 +17048,7 @@ fn bold_for_one_word_keeps_the_others_in_their_own_face() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };
@@ -16873,6 +17069,7 @@ fn bold_for_one_word_keeps_the_others_in_their_own_face() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };

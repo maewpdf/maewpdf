@@ -373,7 +373,8 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
         let source_font = ed.source_font().map(str::to_owned);
         painter_button(app, ui, i, &ed.look, ed.painter_runs(), source_font.as_deref());
         // A selection aligns the rows it touches; the caret alone, the whole paragraph.
-        let paragraphs = crate::format_text_ui::Paragraphs { text: &ed.text, selection: ed.selection.clone(), tidy: false };
+        let paragraphs =
+            crate::format_text_ui::Paragraphs { text: &ed.text, selection: ed.selection.clone(), tidy: false, raised: Some(ed.selection_script()) };
         let out = crate::format_text_ui::panel(
             ui,
             t,
@@ -389,8 +390,9 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             ed.choose_color();
         }
         let mut changed = out.changed || out.colour_picked;
+        // Thai edition: the selection raised or lowered (or put back on the line), in any script.
         if let Some(script) = out.script {
-            changed |= crate::edit_text_ui::toggle_script(&mut ed.text, &mut ed.selection, script);
+            changed |= ed.toggle_rise(script);
         }
         match out.font {
             Some(FontChoice::KeepSource) => {
@@ -425,11 +427,18 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             crate::content_ui::hint(ui, t);
         }
         let mut style = draft.style.clone();
-        let paragraphs = crate::format_text_ui::Paragraphs { text: &draft.text, selection: draft.selection.clone(), tidy: true };
+        let paragraphs = crate::format_text_ui::Paragraphs {
+            text: &draft.text,
+            selection: draft.selection.clone(),
+            tidy: true,
+            raised: Some(crate::content_ui::draft_script(&draft)),
+        };
         let out = added_text_format(ui, t, &mut style, Some(paragraphs));
+        // Thai edition: the selected characters raised or lowered as a part of the box (or put back
+        // on the line), in any script, rather than swapped for Unicode's raised forms.
         if let Some(script) = out.script {
             let mut toggled = draft.clone();
-            if crate::edit_text_ui::toggle_script(&mut toggled.text, &mut toggled.selection, script) {
+            if crate::content_ui::toggle_draft_rise(&mut toggled, script) {
                 app.views[i].content.draft = Some(toggled);
             }
         }

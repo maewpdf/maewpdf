@@ -54,6 +54,10 @@ pub(crate) const MAX_OUTLINES: usize = 250;
 /// Format text ▸ Superscript or Subscript on `text`: on the `selection` (bytes of `text`), or all
 /// of it without one ([`pdfcraft_engine::text_script::toggle`]). A selection follows the
 /// converted characters. Whether the text changed.
+// Thai edition: the buttons raise the text itself (`LineEditor::toggle_rise`,
+// `content_ui::toggle_draft_rise`); upstream's Unicode toggle stays, with its tests, so its later
+// changes still port.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn toggle_script(text: &mut String, selection: &mut Option<std::ops::Range<usize>>, script: pdfcraft_engine::text_script::Script) -> bool {
     if selection.as_ref().is_some_and(|r| r.is_empty()) {
         *selection = None;
@@ -65,6 +69,14 @@ pub(crate) fn toggle_script(text: &mut String, selection: &mut Option<std::ops::
     }
     true
 }
+
+/// A rise this far from the line (points) is a raised or lowered part (Thai edition).
+const RISE_SEEN: f64 = 0.05;
+/// A superscript or subscript part's size, as a share of the paragraph's (Thai edition).
+const SCRIPT_SIZE: f64 = 0.65;
+/// How far a superscript is raised, and a subscript lowered, as shares of the paragraph's size.
+const SUPER_RISE: f64 = 0.33;
+const SUB_DROP: f64 = 0.14;
 
 /// A paragraph being edited.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +113,9 @@ pub struct LineEditor {
     /// would miss the choice.
     family_chosen: bool,
     size_chosen: bool,
+    /// Superscript or subscript clicked for the selection (Thai edition): raised or lowered
+    /// (`Some(Some(_))`), or put back on the line (`Some(None)`).
+    rise_change: Option<Option<pdfcraft_engine::text_script::Script>>,
     /// A colour was picked (Thai edition). The colour shown for a selection of several colours is
     /// one of them, so picking it compares equal and coloured nothing: red over a part already red
     /// with the rest black left the rest black.
@@ -408,7 +423,13 @@ impl LineEditor {
 
     /// Whether the paragraph with `text` in it differs from what was opened.
     fn changes_with(&self, text: &str) -> bool {
-        text != self.original || self.look != self.look0 || self.extras != self.extras0 || self.family_chosen || self.size_chosen || self.color_chosen
+        text != self.original
+            || self.look != self.look0
+            || self.extras != self.extras0
+            || self.family_chosen
+            || self.size_chosen
+            || self.color_chosen
+            || self.rise_change.is_some()
     }
 
     /// Extra width permitted by the editor. Source containers now remain fixed.
@@ -473,9 +494,35 @@ impl LineEditor {
                         underline: None,
                         char_spacing: None,
                         scale: None,
+                        rise: None,
                     });
                 }
             }
+        }
+        // Superscript or subscript (Thai edition): the selection raised or lowered at two thirds of
+        // the paragraph's size, or back on the line at its size.
+        if let Some(change) = self.rise_change
+            && let Some(range) = self.selection.clone().filter(|r| r.start < r.end)
+        {
+            use pdfcraft_engine::text_script::Script;
+            let size = self.line_size();
+            let (part, rise) = match change {
+                Some(Script::Super) => (size * SCRIPT_SIZE, size * SUPER_RISE),
+                Some(Script::Sub) => (size * SCRIPT_SIZE, -size * SUB_DROP),
+                None => (size, 0.0),
+            };
+            style.ranges.push(pdfcraft_engine::RangeStyle {
+                range,
+                family: None,
+                resource: None,
+                size: Some(part),
+                color: style.color.take(),
+                underline: style.underline.take(),
+                char_spacing: None,
+                scale: None,
+                rise: Some(rise),
+            });
+            return style;
         }
         // A selection of the whole paragraph styles the paragraph: that keeps a Thai paragraph in
         // its own installed face (a part of one is shaped from a face it can embed whole).
@@ -497,6 +544,7 @@ impl LineEditor {
                 underline: style.underline.take(),
                 char_spacing: style.char_spacing.take(),
                 scale: style.scale.take(),
+                rise: None,
             });
         }
         style
@@ -529,6 +577,58 @@ impl LineEditor {
         !self.family_chosen && self.font_resource.is_none() && self.source_font().is_some_and(|f| !crate::restyle::font_available(f))
     }
 
+    /// Whether the selection is raised (superscript) or lowered (subscript) all through, from the
+    /// rise of the paragraph's lines under it (Thai edition). `None`: on the line, partly, or
+    /// nothing selected.
+    pub(crate) fn selection_script(&self) -> Option<pdfcraft_engine::text_script::Script> {
+        use pdfcraft_engine::text_script::Script;
+        let range = self.selection.as_ref().filter(|r| r.start < r.end)?;
+        let (block, lines) = self.source.as_ref()?;
+        // Shown as just asked for until the paragraph is rewritten.
+        if let Some(asked) = self.rise_change {
+            return asked;
+        }
+        let rises: Vec<f64> = block
+            .edited_spans(&self.text)
+            .into_iter()
+            .filter(|(span, _)| span.start < range.end && range.start < span.end)
+            .filter(|(span, _)| self.text.get(span.clone()).is_some_and(|s| !s.trim().is_empty()))
+            .filter_map(|(_, index)| lines.get(index).map(pdfcraft_engine::TextLine::rise))
+            .collect();
+        if rises.is_empty() {
+            None
+        } else if rises.iter().all(|r| *r > RISE_SEEN) {
+            Some(Script::Super)
+        } else if rises.iter().all(|r| *r < -RISE_SEEN) {
+            Some(Script::Sub)
+        } else {
+            None
+        }
+    }
+
+    /// Superscript or subscript clicked (Thai edition): the selection raised or lowered at a smaller
+    /// size, or put back on the line when it already is. `false` with nothing selected.
+    pub(crate) fn toggle_rise(&mut self, script: pdfcraft_engine::text_script::Script) -> bool {
+        if !self.selection.as_ref().is_some_and(|r| r.start < r.end) {
+            return false;
+        }
+        // Invisible text (an OCR layer over a scan) has nothing to show raised: it is left as it is.
+        if self.source.as_ref().is_some_and(|(block, _)| block.invisible) {
+            return false;
+        }
+        let now = self.selection_script();
+        self.rise_change = Some(if now == Some(script) { None } else { Some(script) });
+        true
+    }
+
+    /// The paragraph's own size: that of its lines on the line, not raised or lowered.
+    fn line_size(&self) -> f64 {
+        let own = self.source.as_ref().and_then(|(block, lines)| {
+            block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| l.rise().abs() <= RISE_SEEN).map(|l| l.size).reduce(f64::max)
+        });
+        own.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(self.look0.size)
+    }
+
     /// An explicit size commit also normalizes a mixed selection to the displayed value.
     pub(crate) fn choose_size(&mut self, size: f64) {
         self.look.size = size;
@@ -546,6 +646,7 @@ impl LineEditor {
     /// rewritten paragraph's text differs.
     pub fn applied(&mut self) {
         self.size_chosen = false;
+        self.rise_change = None;
         self.color_chosen = false;
         self.font_resource = None;
         self.family_chosen = false;
@@ -1060,6 +1161,7 @@ fn open_editor(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::TextBlock], bo
         look0: look_of(l),
         family_chosen: false,
         size_chosen: false,
+        rise_change: None,
         color_chosen: false,
         // An underline PdfCraft drew under all of it shows as on, so it can be turned off (Thai
         // edition); one under a part shows on that part when it is selected.
@@ -2046,6 +2148,7 @@ C", &picked
             underline: Some(true),
             char_spacing: None,
             scale: None,
+            rise: None,
         };
         let style = pdfcraft_engine::BlockStyle { ranges: vec![range], ..Default::default() };
         s.apply(id, pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text: b.editor_text.clone(), style }).unwrap();
@@ -2109,6 +2212,7 @@ C", &picked
             look0: look_of(&block),
             family_chosen: false,
             size_chosen: false,
+            rise_change: None,
             color_chosen: false,
             extras: Extras::default(),
             extras0: Extras::default(),
@@ -2171,6 +2275,7 @@ C", &picked
             look0: look,
             family_chosen: false,
             size_chosen: false,
+            rise_change: None,
             color_chosen: false,
             extras: Extras::default(),
             extras0: Extras::default(),
@@ -2288,6 +2393,7 @@ C", &picked
             look0: look_of(&block),
             family_chosen: false,
             size_chosen: false,
+            rise_change: None,
             color_chosen: false,
             extras: Extras::default(),
             extras0: Extras::default(),
@@ -2576,6 +2682,7 @@ three"
             size: 12.0,
             family_chosen: false,
             size_chosen: false,
+            rise_change: None,
             color_chosen: false,
             focus: true,
             had_focus: false,

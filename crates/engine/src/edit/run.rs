@@ -1205,6 +1205,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                         underline: r.underline.then_some(true),
                         char_spacing: None,
                         scale: None,
+                        rise: None,
                     })
                     .filter(|r| r.range.start < r.range.end)
                     .collect();

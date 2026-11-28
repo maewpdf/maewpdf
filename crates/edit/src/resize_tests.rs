@@ -98,6 +98,7 @@ fn thai_in_a_styled_range_is_written_on_a_resized_page() {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         }],
         ..Default::default()
     };

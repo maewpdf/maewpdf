@@ -5110,29 +5110,40 @@ fn the_format_panel_toggles_superscript_and_subscript_on_selection() {
     ed.focus = true;
     h.run_steps(1);
 
-    // Click Superscript: "1" becomes "¹"
+    // Click Superscript: "1" is raised at a smaller size (Thai edition: the PDF's text rise, in
+    // any script, where upstream swapped it for Unicode's "¹", which Thai and TH Sarabun lack).
     h.get_by_label("FORMAT TEXT");
     let btn = h.get_by_label("Superscript");
     btn.click();
     h.run_steps(4);
 
+    let raised = |h: &Harness<'_, PdfCraftApp>| {
+        let s = h.state();
+        let doc = s.session.get(s.views[0].id).unwrap();
+        let lines = doc.text_lines(0);
+        lines.iter().find(|l| l.text.trim() == "1").map(|l| (l.rise(), l.size))
+    };
     let s = h.state();
     let doc = s.session.get(s.views[0].id).unwrap();
     assert_eq!(doc.can_undo(), Some("Edit text"));
-    assert_eq!(doc.text_blocks(0)[0].text, "Page ¹");
+    assert_eq!(doc.text_blocks(0)[0].text.replace(' ', ""), "Page1", "the characters stay");
+    let (rise, size) = raised(&h).expect("the 1 is a part of its own");
+    let own = doc.text_lines(0).iter().find(|l| l.text.contains("Page")).map(|l| l.size).unwrap();
+    assert!(rise > 0.2 * own && size < 0.8 * own, "raised and smaller than the paragraph's {own}: {rise} {size}");
+    h.get_by_label("Superscript");
 
-    // Select "¹" in "Page ¹" to toggle it back:
+    // With "1" still selected, Superscript again puts it back on the line at the paragraph's size.
     let ed = h.state_mut().views[0].line_editor.as_mut().unwrap();
-    ed.selection = Some(5..7);
+    let at = ed.text.find('1').unwrap();
+    ed.selection = Some(at..at + 1);
     ed.focus = true;
     h.run_steps(1);
-
-    // Click Superscript again: "¹" toggles back to "1"
     h.get_by_label("Superscript").click();
     h.run_steps(4);
     let s2 = h.state();
     let doc2 = s2.session.get(s2.views[0].id).unwrap();
     assert_eq!(doc2.text_blocks(0)[0].text, "Page 1");
+    assert!(doc2.text_lines(0).iter().all(|l| l.rise() == 0.0), "back on the line");
 
     // Subscript toggle in added text:
     h.state_mut().views[0].line_editor = None;
@@ -5151,13 +5162,20 @@ fn the_format_panel_toggles_superscript_and_subscript_on_selection() {
     h.state_mut().views[0].content.draft = Some(draft);
     h.run_steps(2);
 
+    // Thai edition: the "2" is lowered as a part of the box at a smaller size; the text stays.
     h.get_by_label("Subscript").click();
     h.run_steps(2);
-    assert_eq!(h.state().views[0].content.draft.as_ref().map(|d| d.text.as_str()), Some("H₂O"));
+    let draft = h.state().views[0].content.draft.clone().unwrap();
+    assert_eq!(draft.text, "H2O");
+    let part = draft.style.runs.iter().find(|r| r.chars.contains(&1)).cloned().expect("the 2 has a part");
+    assert!(part.rise < 0.0 && part.size < draft.style.size, "{part:?}");
+    assert!(draft.style.runs.iter().all(|r| !r.chars.contains(&0) && !r.chars.contains(&2)), "H and O as they were: {:?}", draft.style.runs);
 
     h.get_by_label("Subscript").click();
     h.run_steps(2);
-    assert_eq!(h.state().views[0].content.draft.as_ref().map(|d| d.text.as_str()), Some("H2O"));
+    let draft = h.state().views[0].content.draft.clone().unwrap();
+    assert_eq!(draft.text, "H2O");
+    assert!(draft.style.runs.is_empty(), "back on the line: {:?}", draft.style.runs);
 }
 
 /// Horizontal scale and Character spacing take any value in their ranges, not only the listed

@@ -503,6 +503,7 @@ fn a_pasted_paragraph_keeps_the_colours_of_its_parts() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let style = pdfcraft_engine::BlockStyle { ranges: vec![range], ..Default::default() };
     assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::EditTextBlock {
@@ -1086,6 +1087,7 @@ fn merging_boxes_split_from_an_ocr_row_keeps_their_colours() {
         underline: None,
         char_spacing: None,
         scale: None,
+        rise: None,
     };
     let edit = Edit::Batch {
         label: "Edit text".into(),

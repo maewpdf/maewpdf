@@ -2003,6 +2003,10 @@ status = "partial"
 commands = ["edit.edit_text"]
 tools = ["text_script"]
 evidence = [
+  "crates/edit/src/tests.rs::a_part_of_a_paragraph_is_raised_and_lowered",
+  "crates/edit/src/tests.rs::thai_in_a_paragraph_is_raised_with_its_marks",
+  "crates/edit/src/tests.rs::a_raised_part_of_a_box_is_drawn_above_its_line",
+  "crates/automation/tests/it/automation.rs::superscript_raises_the_text_itself_through_tools",
   "crates/engine/src/text_script.rs::every_form_toggles_back_to_its_character",
   "crates/engine/src/text_script.rs::text_with_characters_unicode_cannot_raise_toggles_back",
   "crates/ui-egui/src/tools/edit_text_ui.rs::superscript_and_subscript_conversion",
@@ -2011,7 +2015,7 @@ evidence = [
   "crates/engine/src/text_script.rs::mixed_plain_and_scripted_text_normalizes_instead_of_round_tripping",
   "crates/automation/tests/it/automation.rs::mixed_script_tools_normalize_but_undo_restores_the_exact_mixture",
 ]
-notes = "Toggled in the Format text panel for the selection, and headlessly with text_script on a paragraph or a byte range of it; each toggle of a paragraph is one undo step. Uses Unicode superscript and subscript forms (2 ↔ ²) rather than text rise (Ts) and font scaling, so the font must provide the corresponding glyphs and extracted text contains the Unicode characters. Characters Unicode has no form for (q, most capitals in subscript) stay unchanged and do not determine script state. Two toggles restore uniformly plain or uniformly scripted inputs. Mixed input normalizes (H₂2 → H₂₂ → H22), so a second toggle does not recover the original mixture; Undo restores the exact prior text. The mathematical minus sign U+2212 has its own script mapping, while ASCII hyphen-minus stays unchanged."
+notes = "Thai edition: the Format text buttons raise or lower the selection itself (text rise Ts at two thirds of the size) in any script and font, Thai and Thai digits too, in paragraphs and text boxes; text_script raise does it headlessly, while text_script without raise keeps the Unicode-form contract. Toggled in the Format text panel for the selection, and headlessly with text_script on a paragraph or a byte range of it; each toggle of a paragraph is one undo step. Uses Unicode superscript and subscript forms (2 ↔ ²) rather than text rise (Ts) and font scaling, so the font must provide the corresponding glyphs and extracted text contains the Unicode characters. Characters Unicode has no form for (q, most capitals in subscript) stay unchanged and do not determine script state. Two toggles restore uniformly plain or uniformly scripted inputs. Mixed input normalizes (H₂2 → H₂₂ → H22), so a second toggle does not recover the original mixture; Undo restores the exact prior text. The mathematical minus sign U+2212 has its own script mapping, while ASCII hyphen-minus stays unchanged."
 
 [[feature]]
 id = "edit.paragraph-alignment"

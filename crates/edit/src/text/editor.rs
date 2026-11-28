@@ -216,6 +216,7 @@ mod shared_program_tests {
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         };
         let block = super::super::text_blocks(&doc, 0).unwrap().remove(0);
         super::super::rewrite_block(

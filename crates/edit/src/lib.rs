@@ -79,7 +79,7 @@ pub mod added;
 pub use added::{
     Added, AddedImage, AddedRun, AddedText, Align, Arrange, Content, Family, Ink, MAX_RUNS, MarkerScan, TextDirection, add_content, added_layer,
     arrange_content, arrange_paragraph, delete_content, first_undrawable, fitted_text, hugs_text, isolate_content, list_added, release_content,
-    remap_runs, scan_markers, split_text, text_is_wrapped, update_content,
+    remap_runs, restyle_part, scan_markers, split_text, text_is_wrapped, update_content,
 };
 
 mod apply;

@@ -35,6 +35,35 @@ fn run_at(t: &AddedText, at: usize) -> Option<&AddedRun> {
     t.runs.iter().find(|r| r.chars.contains(&at))
 }
 
+/// How far character `at` of `t`'s text is raised (negative: lowered), in points.
+pub(super) fn rise_at(t: &AddedText, at: usize) -> f64 {
+    run_at(t, at).map_or(0.0, |r| if r.rise.is_finite() { r.rise } else { 0.0 })
+}
+
+/// `t`'s parts with characters `chars` of its text restyled by `change` (each starting from its
+/// part's look, or the box's where no part covers it); the other characters keep theirs. Parts of
+/// the box's own look are left out again, so a text put back as it was has none.
+pub fn restyle_part(t: &AddedText, chars: std::ops::Range<usize>, change: impl Fn(&mut AddedRun)) -> Vec<AddedRun> {
+    let len = t.text.chars().count();
+    let own = AddedRun { chars: 0..0, color: t.color, size: t.size, bold: t.bold, italic: t.italic, underline: t.underline, family: None, rise: 0.0 };
+    let look = |r: &AddedRun| AddedRun { chars: 0..0, ..r.clone() };
+    let mut each: Vec<AddedRun> = (0..len).map(|at| run_at(t, at).map_or_else(|| own.clone(), look)).collect();
+    for (at, part) in each.iter_mut().enumerate() {
+        if chars.contains(&at) {
+            change(part);
+        }
+    }
+    let mut out: Vec<AddedRun> = Vec::new();
+    for (at, part) in each.into_iter().enumerate() {
+        match out.last_mut() {
+            Some(last) if last.chars.end == at && AddedRun { chars: 0..0, ..last.clone() } == part => last.chars.end = at + 1,
+            _ => out.push(AddedRun { chars: at..at + 1, ..part }),
+        }
+    }
+    out.retain(|r| AddedRun { chars: 0..0, ..r.clone() } != own);
+    out
+}
+
 /// Where each of `t`'s lines starts in its text, in characters: the lines are pieces of the text
 /// in order, with only the spaces and line breaks between them left out. A line that can't be
 /// found again (it never should) is placed after the one before.
@@ -127,7 +156,7 @@ mod tests {
     use super::*;
 
     fn run(chars: std::ops::Range<usize>, color: [f64; 3]) -> AddedRun {
-        AddedRun { chars, color, size: 12.0, bold: false, italic: false, underline: false, family: None }
+        AddedRun { chars, color, size: 12.0, bold: false, italic: false, underline: false, family: None, rise: 0.0 }
     }
 
     #[test]
@@ -161,6 +190,22 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].0, "นั");
         assert_eq!(p[0].1.color, [0.0; 3], "the letter's look");
+    }
+
+    #[test]
+    fn a_part_is_restyled_and_put_back() {
+        let t = AddedText { text: "H2O".into(), size: 12.0, ..AddedText::default() };
+        let lowered = restyle_part(&t, 1..2, |r| {
+            r.size = 8.0;
+            r.rise = -1.7;
+        });
+        assert_eq!(lowered.len(), 1);
+        assert_eq!((lowered[0].chars.clone(), lowered[0].size, lowered[0].rise), (1..2, 8.0, -1.7));
+        let back = restyle_part(&AddedText { runs: lowered, ..t.clone() }, 1..2, |r| {
+            r.size = 12.0;
+            r.rise = 0.0;
+        });
+        assert!(back.is_empty(), "the box's own look again: {back:?}");
     }
 
     #[test]

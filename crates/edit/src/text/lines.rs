@@ -8,6 +8,13 @@ use super::rewrite::coincident_ops;
 use super::{DecodeBudget, Dict, Document, EditError, HashMap, Matrix, Object, Op, Pieces, Stream, TextLine, parse, serialize_ops};
 
 impl TextLine {
+    /// How far the line is raised above its baseline (negative: lowered), in points (Thai
+    /// edition: a superscript or subscript part of a paragraph); 0 for ordinary text.
+    pub fn rise(&self) -> f64 {
+        let r = self.origin.state.rise * self.origin.k;
+        if r.is_finite() { r } else { 0.0 }
+    }
+
     /// The baseline's height in user space.
     pub fn origin_baseline(&self) -> f64 {
         self.origin.baseline

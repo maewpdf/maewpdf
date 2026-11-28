@@ -4703,6 +4703,25 @@ fn superscript_and_subscript_through_tools() {
     assert_eq!(paragraph(&mut a), "Page ²");
 }
 
+/// Thai edition: text_script with raise raises the text itself (any script), then puts it back on
+/// the line; the characters and the paragraph stay as they were, each step one undo.
+#[test]
+fn superscript_raises_the_text_itself_through_tools() {
+    let dir = workdir("text-script-raise");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let raise = |script: &str, range: Value| json!({ "doc": doc, "page": 2, "paragraph": 1, "script": script, "range": range, "raise": true });
+    // "Page 2": the 2 is byte 5.
+    let r = ok(&mut a, "text_script", raise("superscript", json!([5, 6])));
+    assert_eq!((r["script"].as_str(), r["raised"].as_bool()), (Some("superscript"), Some(true)), "{r}");
+    let paragraphs = ok(&mut a, "text_paragraphs", json!({ "doc": doc, "page": 2 }));
+    assert_eq!(paragraphs["count"].as_u64(), Some(1), "{paragraphs}");
+    assert_eq!(page_text(&mut a, doc)[1].replace(' ', ""), "Page2", "the characters stay");
+    let r = ok(&mut a, "text_script", raise("superscript", json!([5, 6])));
+    assert_eq!(r["raised"].as_bool(), Some(false), "back on the line: {r}");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Edit text");
+}
+
 #[test]
 fn styled_cyrillic_fallback_is_batched_through_tools_and_reopen() {
     if pdfcraft_fonts::document_japanese_font().is_none() {

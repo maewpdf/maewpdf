@@ -148,12 +148,15 @@ fn draw_parts(doc: &mut Document, t: &AddedText, taken: &Dict, existing: bool, o
         let widths: Vec<f64> = pieces.iter().map(|(text, look)| super::runs::piece_width(look, text)).collect();
         let w: f64 = widths.iter().sum();
         let (mut x, _) = placed(t, r, &paragraphs, i, w, 0, false);
+        let mut chars_before = 0;
         // The line's baseline, as a single-look line has it.
         let y = r[3] - i as f64 * t.line_advance() - 0.95 * t.size;
         for ((text, look), width) in pieces.iter().zip(widths) {
             if !text.is_empty() {
-                // Its own top over the shared baseline, wide enough never to wrap.
-                let top = y + 0.95 * look.size;
+                // Its own top over the shared baseline (raised or lowered by its rise), wide
+                // enough never to wrap.
+                let rise = super::runs::rise_at(t, starts.get(i).copied().unwrap_or(0) + chars_before);
+                let top = y + rise + 0.95 * look.size;
                 let piece = AddedText {
                     text: text.clone(),
                     rect: [x, top - 1.2 * look.size, x + width + 10.0 * look.size.max(1.0), top],
@@ -176,6 +179,7 @@ fn draw_parts(doc: &mut Document, t: &AddedText, taken: &Dict, existing: bool, o
                 }
             }
             x += width;
+            chars_before += text.chars().count();
         }
     }
     Ok(fonts)
@@ -413,6 +417,9 @@ pub(super) fn params(c: &Content) -> Dict {
                         p.set(b"FontStyle".to_vec(), Object::Int(i64::from(r.bold) | i64::from(r.italic) << 1));
                         if r.underline {
                             p.set(b"Underline".to_vec(), Object::Bool(true));
+                        }
+                        if r.rise != 0.0 {
+                            p.set(b"Rise".to_vec(), Object::Real(r.rise));
                         }
                         Object::Dict(p)
                     })

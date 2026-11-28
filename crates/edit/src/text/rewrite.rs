@@ -1108,6 +1108,7 @@ pub(crate) fn rewrite_block_from(
                             underline: Some(true),
                             char_spacing: None,
                             scale: None,
+                            rise: None,
                         });
                     }
                 }

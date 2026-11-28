@@ -232,6 +232,7 @@ pub(crate) fn restyle_edit(
                                     underline: None,
                                     char_spacing: None,
                                     scale: None,
+                                    rise: None,
                                 });
                             }
                         }
@@ -442,6 +443,7 @@ pub(crate) fn with_runs(mut edit: Edit, runs: &[pdfcraft_engine::TextRun], famil
                 underline: underlines_vary.then_some(run.underline),
                 char_spacing: None,
                 scale: None,
+                rise: None,
             });
         }
         // The whole paragraph's colour gives way to its parts'.
@@ -472,6 +474,7 @@ fn turned_runs(text: &str, runs: &[pdfcraft_engine::TextRun]) -> Vec<pdfcraft_en
             italic: r.italic,
             underline: r.underline,
             family: r.family,
+            rise: 0.0,
         })
         .collect()
 }
@@ -643,6 +646,7 @@ startxref
             underline: None,
             char_spacing: None,
             scale: None,
+            rise: None,
         };
         s.apply(
             id,

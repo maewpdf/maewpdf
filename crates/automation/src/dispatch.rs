@@ -970,6 +970,11 @@ impl Automation {
                 Some(range)
             }
         };
+        // Thai edition: raise or lower the text itself (the PDF's text rise, at two thirds of the
+        // paragraph's size), in any script, rather than swap its characters for Unicode's forms.
+        if a.opt_bool("raise")?.unwrap_or(false) {
+            return self.text_script_raised(a, page, k, &text, range, script, name);
+        }
         let (toggled, _) = toggle(&text, range.as_ref(), script)
             .ok_or_else(|| ToolError::InvalidArgs(format!("nothing to change: no character of the text has a {name} form")))?;
         let args = json!({ "doc": a.get("doc"), "page": a.get("page"), "paragraph": k, "text": toggled });
@@ -978,6 +983,72 @@ impl Automation {
             _ => json!({}),
         };
         out["script"] = json!(name);
+        Ok(out)
+    }
+
+    /// [`Self::text_script`] with `raise`: `range` of paragraph `k` (all of it when `None`) raised
+    /// or lowered at two thirds of the paragraph's size, or back on the line at its size when it
+    /// already is. Invisible text (an OCR layer) is refused.
+    #[allow(clippy::too_many_arguments)]
+    fn text_script_raised(
+        &mut self,
+        a: &Args,
+        page: usize,
+        k: i64,
+        text: &str,
+        range: Option<std::ops::Range<usize>>,
+        script: pdfcraft_engine::text_script::Script,
+        name: &str,
+    ) -> Result<Value> {
+        use pdfcraft_engine::text_script::Script;
+        let range = range.unwrap_or(0..text.len());
+        let (index, size, now) = {
+            let doc = self.doc(a)?;
+            let blocks = doc.text_blocks(page);
+            let index = self.paragraph_index(doc.id, page, k, &blocks)?;
+            let block = blocks.get(index).ok_or_else(|| ToolError::InvalidArgs(format!("paragraph {k} is out of range")))?;
+            if block.invisible {
+                return Err(ToolError::InvalidArgs("invisible text (an OCR layer) is not raised or lowered".into()));
+            }
+            let lines = doc.text_lines(page);
+            let own = block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| l.rise().abs() <= 0.05).map(|l| l.size).reduce(f64::max);
+            let rises: Vec<f64> = block
+                .edited_spans(text)
+                .into_iter()
+                .filter(|(span, _)| span.start < range.end && range.start < span.end && text.get(span.clone()).is_some_and(|s| !s.trim().is_empty()))
+                .filter_map(|(_, i)| lines.get(i).map(pdfcraft_engine::TextLine::rise))
+                .collect();
+            let now = if !rises.is_empty() && rises.iter().all(|r| *r > 0.05) {
+                Some(Script::Super)
+            } else if !rises.is_empty() && rises.iter().all(|r| *r < -0.05) {
+                Some(Script::Sub)
+            } else {
+                None
+            };
+            (index, own.unwrap_or(block.size), now)
+        };
+        let (part, rise, raised) = match (now == Some(script), script) {
+            (true, _) => (size, 0.0, false),
+            (false, Script::Super) => (size * 0.65, size * 0.33, true),
+            (false, Script::Sub) => (size * 0.65, -size * 0.14, true),
+        };
+        let style = pdfcraft_engine::BlockStyle {
+            ranges: vec![pdfcraft_engine::RangeStyle {
+                range,
+                family: None,
+                resource: None,
+                size: Some(part),
+                color: None,
+                underline: None,
+                char_spacing: None,
+                scale: None,
+                rise: Some(rise),
+            }],
+            ..Default::default()
+        };
+        let mut out = self.apply(a, Edit::EditTextBlock { page, block: index, text: text.to_owned(), style })?;
+        out["script"] = json!(name);
+        out["raised"] = json!(raised);
         Ok(out)
     }
 }

@@ -637,4 +637,7 @@ pub struct RangeStyle {
     pub underline: Option<bool>,
     pub char_spacing: Option<f64>,
     pub scale: Option<f64>,
+    /// How far the range is raised above its line's baseline (negative: lowered), in points
+    /// (Thai edition: superscript and subscript, the PDF's text rise `Ts`); 0 puts it back.
+    pub rise: Option<f64>,
 }
