@@ -287,7 +287,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g: &'static
                 // menu entry draws its caret instead).
                 let keys = pdfcraft_engine::commands::command(item.command)
                     .filter(|_| item.actions.is_empty())
-                    .and_then(|spec| spec.shortcut)
+                    .and_then(|spec| spec.shortcut_for(crate::commands::mac_shortcuts(ui.ctx())))
                     .map(|s| crate::commands::shortcut_label(ui.ctx(), s));
                 let mut label_right = r.left();
                 if let Some(keys) = &keys {
