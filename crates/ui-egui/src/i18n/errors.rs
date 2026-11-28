@@ -23,6 +23,13 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "page {0} does not exist",
     "the Thai font can't show \"{0}\"",
     "the standard fonts can't draw \"{0}\" ({1}); only Western European characters can be added as text for now",
+    // Renaming a file from its tab (#2923).
+    "a file name can't contain {0}",
+    "{0} is a name Windows reserves for a device",
+    "a file name can be at most {0} bytes",
+    "the full path would be over this system's limit of {0} characters: use a shorter name",
+    "a file named {0} already exists in that folder",
+    "the file could not be renamed: {0}",
 ];
 
 /// Windows' error codes in an OS message ("… (os error 32)"), and the reason each is said as.
@@ -138,6 +145,18 @@ mod tests {
 
     /// Every template and OS reason has a Thai row, and reasons read in Thai through them; one
     /// without a row stays in English.
+    /// Renaming from a tab (#2923): its reasons, fixed and with a name in them, are said in Thai.
+    #[test]
+    fn rename_reasons_are_said_in_thai() {
+        let th = Lang::from_code("th").expect("th registered");
+        let say = |reason: &pdfcraft_engine::RenameError| detail(th, &reason.to_string());
+        assert_eq!(say(&pdfcraft_engine::RenameError::Empty), "ยังไม่ได้ใส่ชื่อ");
+        assert_eq!(say(&pdfcraft_engine::RenameError::Exists("งบ 2569.pdf".into())), "มีไฟล์ชื่อ งบ 2569.pdf อยู่ในโฟลเดอร์นั้นแล้ว");
+        let typed = pdfcraft_engine::rename_target(std::path::Path::new("C:/docs/a.pdf"), "a?b").unwrap_err();
+        assert_eq!(detail(th, &typed.to_string()), "ชื่อไฟล์ใส่ ? ไม่ได้");
+        assert_eq!(detail(th, "the file could not be renamed: nothing to undo"), "เปลี่ยนชื่อไฟล์ไม่ได้: ไม่มีอะไรให้ย้อนกลับ", "the nested reason too");
+    }
+
     #[test]
     fn engine_reasons_are_said_in_thai() {
         let th = Lang::from_code("th").expect("th registered");

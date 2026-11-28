@@ -3280,6 +3280,17 @@ error	the paragraph is already behind everything on the page	ย่อหน้�
 error	only a text box can become text of the page	รวมเข้าเป็นข้อความของหน้าได้เฉพาะกล่องข้อความ
 error	complex text needs the complete source TrueType/OpenType face; load that font before editing	ข้อความภาษานี้ต้องใช้ไฟล์ฟอนต์ต้นฉบับแบบเต็ม ให้โหลดฟอนต์นั้นก่อนแก้ไข
 error	the selected font has no usable TrueType/CFF outlines and metrics	ฟอนต์ที่เลือกไม่มีข้อมูลรูปตัวอักษรที่ใช้ได้
+error	the document has no file yet: save it first	เอกสารนี้ยังไม่มีไฟล์ ให้บันทึกก่อน
+error	the document has unsaved changes: save them before renaming	เอกสารมีการแก้ไขที่ยังไม่ได้บันทึก ให้บันทึกก่อนเปลี่ยนชื่อ
+error	the name is empty	ยังไม่ได้ใส่ชื่อ
+error	a file name can't contain control characters	ชื่อไฟล์ใส่อักขระควบคุมไม่ได้
+error	a file name can't end with a dot	ชื่อไฟล์ลงท้ายด้วยจุดไม่ได้
+error	a file name can't contain {0}	ชื่อไฟล์ใส่ {0} ไม่ได้
+error	{0} is a name Windows reserves for a device	{0} เป็นชื่อที่ Windows สงวนไว้สำหรับอุปกรณ์
+error	a file name can be at most {0} bytes	ชื่อไฟล์ยาวได้ไม่เกิน {0} ไบต์
+error	the full path would be over this system's limit of {0} characters: use a shorter name	ที่อยู่ไฟล์ทั้งหมดจะยาวเกินขีดจำกัด {0} ตัวอักษรของระบบนี้ ให้ใช้ชื่อที่สั้นลง
+error	a file named {0} already exists in that folder	มีไฟล์ชื่อ {0} อยู่ในโฟลเดอร์นั้นแล้ว
+error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟล์ไม่ได้: {0}
 @id	view.split	แบ่งจอ
 	Split right	แบ่งจอไปทางขวา
 	Split down	แบ่งจอลงล่าง
@@ -3294,3 +3305,9 @@ error	the selected font has no usable TrueType/CFF outlines and metrics	ฟอ�
 	Paste fields	วางช่อง
 	Support MaewPDF…	สนับสนุน MaewPDF…
 	Like MaewPDF? Treat the cats	ชอบ MaewPDF ไหม? เลี้ยงขนมแมวได้ที่นี่
+	Rename…	เปลี่ยนชื่อ…
+	Rename “{name}”	เปลี่ยนชื่อ “{name}”
+	Save and Rename	บันทึกแล้วเปลี่ยนชื่อ
+	This document has unsaved changes. They are saved first, then the file is renamed.	เอกสารนี้มีการแก้ไขที่ยังไม่ได้บันทึก จะบันทึกก่อน แล้วจึงเปลี่ยนชื่อไฟล์
+	Renamed to {name}	เปลี่ยนชื่อเป็น {name} แล้ว
+	Couldn't rename {name}: {e}	เปลี่ยนชื่อ {name} ไม่ได้: {e}

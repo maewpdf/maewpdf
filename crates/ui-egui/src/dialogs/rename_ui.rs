@@ -104,7 +104,7 @@ impl PdfCraftApp {
             Ok(_) => {}
             Err(e) => {
                 let name = self.session.get(id).map(|d| d.name.clone()).unwrap_or_default();
-                self.notify_fmt("Couldn't rename {name}: {e}", &[("name", &name), ("e", &e.to_string())]);
+                self.notify_fmt("Couldn't rename {name}: {e}", &[("name", &name), ("e", &crate::i18n::error_detail(&e.to_string()))]);
             }
         }
     }
@@ -137,7 +137,7 @@ pub(crate) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> (bool, bool) {
     match &check {
         Err(e) => {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(e.to_string()).color(ui.visuals().error_fg_color).font(theme::regular(12.0)));
+            ui.label(egui::RichText::new(crate::i18n::error_detail(&e.to_string())).color(ui.visuals().error_fg_color).font(theme::regular(12.0)));
         }
         Ok(Some(target)) => {
             ui.add_space(4.0);

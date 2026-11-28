@@ -22,8 +22,8 @@ pub(super) mod preferences;
 pub(super) mod printer_marks_ui;
 mod prompts;
 pub(super) mod protect;
-pub(super) mod resize_pages;
 pub(super) mod rename_ui;
+pub(super) mod resize_pages;
 pub(super) mod standards_ui;
 pub(super) mod word_count_ui;
 
