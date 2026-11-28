@@ -371,7 +371,7 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             shown = format!("{shown} ({})", tl!("not on this computer"));
         }
         let source_font = ed.source_font().map(str::to_owned);
-        painter_button(app, ui, i, &ed.look, ed.painter_runs(), source_font.as_deref());
+        let clear = painter_button(app, ui, i, &ed.look, ed.painter_runs(), source_font.as_deref());
         // A selection aligns the rows it touches; the caret alone, the whole paragraph.
         let paragraphs =
             crate::format_text_ui::Paragraphs { text: &ed.text, selection: ed.selection.clone(), tidy: false, raised: Some(ed.selection_script()) };
@@ -390,6 +390,18 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             ed.choose_color();
         }
         let mut changed = out.changed || out.colour_picked;
+        // Clear formatting (Thai edition): the selection, or the whole paragraph, back to the plain
+        // look, and back on the line when it is raised or lowered.
+        if clear {
+            ed.choose_family(plain_family());
+            ed.look.bold = false;
+            ed.look.italic = false;
+            ed.look.color = [0.0; 3];
+            ed.choose_color();
+            ed.extras.underline = false;
+            ed.clear_rise();
+            changed = true;
+        }
         // Thai edition: the selection raised or lowered (or put back on the line), in any script.
         if let Some(script) = out.script {
             changed |= ed.toggle_rise(script);
@@ -427,6 +439,10 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             crate::content_ui::hint(ui, t);
         }
         let mut style = draft.style.clone();
+        // Clear formatting while typing (Thai edition): the box's plain look.
+        if ui.horizontal(clear_button).inner {
+            style = cleared(&style);
+        }
         let paragraphs = crate::format_text_ui::Paragraphs {
             text: &draft.text,
             selection: draft.selection.clone(),
@@ -494,10 +510,11 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     });
     match selected {
         Some((page, index, text, page_width)) => {
+            let mut clear = false;
             if let Some((i, _)) = app.active_ids() {
-                painter_button(app, ui, i, &text, Vec::new(), None);
+                clear = painter_button(app, ui, i, &text, Vec::new(), None);
             }
-            let mut style = text.clone();
+            let mut style = if clear { cleared(&text) } else { text.clone() };
             added_text_format(ui, t, &mut style, None);
             if style != text {
                 // A box that hugged its text is refitted to the new font or size (Thai edition).
@@ -554,7 +571,26 @@ fn selected_boxes_format(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) -
         let blocks = doc.text_blocks(page);
         targets.iter().any(|t| t.kind == pdfcraft_engine::ObjectKind::Text && blocks.get(t.index).is_some_and(|b| b.invisible))
     };
-    painter_button(app, ui, i, &first.text, runs, first.source_font.as_deref());
+    let clear = painter_button(app, ui, i, &first.text, runs, first.source_font.as_deref());
+    // Clear formatting (Thai edition): every box selected back to the plain look.
+    if clear {
+        let change = crate::content_ui::LookPreview {
+            family: Some(plain_family()),
+            color: Some([0.0; 3]),
+            bold: Some(false),
+            italic: Some(false),
+            underline: Some(false),
+            clear: true,
+            ..Default::default()
+        };
+        let Some(doc) = app.session.get(id) else { return true };
+        let xf = app.views[i].page_xform(page);
+        if let Some(edit) = crate::restyle::restyle_edit(doc, page, &targets, &change, xf.as_ref()) {
+            app.views[i].objects.keep_after_restyle();
+            app.apply_edit(edit);
+        }
+        return true;
+    }
     let mut look = first.text.clone();
     // Its underline shows as it is, so it can be turned off here too (Thai edition).
     let extras0 = crate::edit_text_ui::Extras { underline: first.text.underline, ..Default::default() };
@@ -620,13 +656,17 @@ fn painter_button(
     look: &pdfcraft_engine::AddedText,
     runs: Vec<pdfcraft_engine::TextRun>,
     source_font: Option<&str>,
-) {
+) -> bool {
     let on = app.views.get(i).is_some_and(|v| v.format_painter.is_some());
-    let resp = ui
-        .horizontal(|ui| crate::widgets::icon_pill(ui, "brush", tl!("Format painter"), on))
-        .inner
-        .tip(tl!("Click, then click a text box to give it this format. Double-click to format several boxes; Esc stops."));
-    let Some(view) = app.views.get_mut(i) else { return };
+    // Clear formatting beside it (Thai edition): back to the plain look, as in Word.
+    let (resp, clear) = ui
+        .horizontal(|ui| {
+            let painter = crate::widgets::icon_pill(ui, "brush", tl!("Format painter"), on)
+                .tip(tl!("Click, then click a text box to give it this format. Double-click to format several boxes; Esc stops."));
+            (painter, clear_button(ui))
+        })
+        .inner;
+    let Some(view) = app.views.get_mut(i) else { return clear };
     let keep = resp.double_clicked();
     if resp.clicked() || keep {
         view.format_painter = if on && !keep { None } else { Some(crate::restyle::Painter { look: look.clone(), keep, runs }) };
@@ -639,6 +679,35 @@ fn painter_button(
         }
     }
     ui.add_space(4.0);
+    clear
+}
+
+/// The Clear formatting button (Thai edition); `true` when it was clicked.
+fn clear_button(ui: &mut egui::Ui) -> bool {
+    crate::widgets::icon_pill(ui, "eraser", tl!("Clear formatting"), false)
+        .tip(tl!("Back to TH Sarabun PSK in black: not bold, italic or underlined, nor raised or lowered. The size stays."))
+        .clicked()
+}
+
+/// The family Clear formatting gives text (Thai edition): TH Sarabun PSK, which has Thai and
+/// English alike, or Helvetica in a build without it.
+pub(crate) fn plain_family() -> pdfcraft_engine::FontFamily {
+    if pdfcraft_engine::FontFamily::Sarabun.craft(false, false).is_some() {
+        pdfcraft_engine::FontFamily::Sarabun
+    } else {
+        pdfcraft_engine::FontFamily::Helvetica
+    }
+}
+
+/// `look` with its formatting cleared (Thai edition): the plain family, black, not bold, italic or
+/// underlined, no parts of their own (and so nothing raised or lowered). Its size, alignment,
+/// spacing and direction stay.
+pub(crate) fn cleared(look: &pdfcraft_engine::AddedText) -> pdfcraft_engine::AddedText {
+    let mut plain =
+        pdfcraft_engine::AddedText { family: plain_family(), bold: false, italic: false, underline: false, runs: Vec::new(), ..look.clone() };
+    plain.set_ink(None);
+    plain.set_color([0.0; 3]);
+    plain
 }
 
 /// Format text for added text: the standard families, size, colour, style and alignment

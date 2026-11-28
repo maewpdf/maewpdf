@@ -3315,3 +3315,5 @@ error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟ
 	Full screen fills the screen with one page at a time	เต็มหน้าจอแสดงทีละหน้าเต็มจอ
 	Turn off so that only Ctrl+L (⌘L on macOS) leaves full screen, as for a kiosk display.	ปิดไว้ถ้าต้องการให้ออกจากเต็มหน้าจอได้ด้วย Ctrl+L (⌘L บน macOS) เท่านั้น เช่น ใช้กับจอแสดงผลสาธารณะ
 	Turn off to keep the page display, such as continuous scrolling, in full screen.	ปิดไว้ถ้าต้องการให้เต็มหน้าจอแสดงหน้าแบบเดิม เช่น เลื่อนต่อเนื่อง
+	Clear formatting	ล้างรูปแบบ
+	Back to TH Sarabun PSK in black: not bold, italic or underlined, nor raised or lowered. The size stays.	กลับเป็น TH Sarabun PSK สีดำ ไม่หนา ไม่เอียง ไม่มีเส้นใต้ และไม่เป็นตัวยกหรือตัวห้อย ขนาดตัวอักษรคงเดิม

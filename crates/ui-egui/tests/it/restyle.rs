@@ -371,10 +371,12 @@ fn turning_a_paragraph_leaves_no_underline_behind() {
         for y in (2 * 78)..(2 * 86) {
             for x in (2 * 46)..(2 * 75) {
                 let at = (y * w + x) * 4;
-                if let Some(px) = rgba.get(at..at + 3) {
-                    if px[2] > 150 && px[0] < 100 && px[1] < 100 {
-                        n += 1;
-                    }
+                if let Some(px) = rgba.get(at..at + 3)
+                    && px[2] > 150
+                    && px[0] < 100
+                    && px[1] < 100
+                {
+                    n += 1;
                 }
             }
         }
@@ -413,6 +415,133 @@ fn turning_a_paragraph_leaves_no_underline_behind() {
         let after = h.state_mut().session.save_bytes(id).unwrap();
         assert_eq!(blue_under_blue(after), 0, "{choice}: the paragraph's underline is gone with it");
     }
+}
+
+/// Owner's request (Thai edition): Clear formatting beside the format painter. A selected
+/// paragraph of red bold, blue italic and an underlined part comes back black, plain and without
+/// its underline, in one undo step; its size stays.
+#[test]
+fn clear_formatting_makes_a_selected_paragraph_plain() {
+    let mut h = harness_with(page_with("BT /F2 12 Tf 1 0 0 rg 20 220 Td (Red ) Tj /F1 12 Tf 0 0 1 rg (Blue) Tj ET"));
+    let range = pdfcraft_engine::RangeStyle {
+        range: 4..8,
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: Some(true),
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    let text = {
+        let app = h.state();
+        app.session.get(app.views[0].id).unwrap().text_blocks(0)[0].editor_text.clone()
+    };
+    let style = pdfcraft_engine::BlockStyle { ranges: vec![range], ..Default::default() };
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text, style });
+    h.run_steps(3);
+    let red = at(&h, 220.0);
+    click(&mut h, red, Modifiers::NONE);
+    h.get_by_label("Clear formatting").click();
+    h.run_steps(5);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let blocks = doc.text_blocks(0);
+    assert_eq!(blocks.len(), 1, "{:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+    let b = &blocks[0];
+    assert_eq!(b.text.replace(' ', ""), "RedBlue");
+    let lines = doc.text_lines(0);
+    for l in b.lines.iter().filter_map(|i| lines.get(*i)) {
+        assert_eq!(l.color, [0.0; 3], "{:?} black", l.text);
+        assert!(!l.bold && !l.italic, "{:?} plain", l.text);
+        assert!((l.size - 12.0).abs() < 0.01, "{:?} keeps its size", l.text);
+    }
+    assert!(!b.underlined, "its underline went");
+    assert_eq!(doc.can_undo(), Some("Edit text"));
+}
+
+/// Clear formatting brings a raised part of a selected paragraph back on the line at the
+/// paragraph's size (Thai edition).
+#[test]
+fn clear_formatting_puts_a_superscript_back_on_the_line() {
+    let mut h = harness_with(page_with("BT /F1 12 Tf 20 220 Td (m2 area) Tj ET"));
+    let range = pdfcraft_engine::RangeStyle {
+        range: 1..2,
+        family: None,
+        resource: None,
+        size: Some(8.0),
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: Some(4.0),
+    };
+    let text = {
+        let app = h.state();
+        app.session.get(app.views[0].id).unwrap().text_blocks(0)[0].editor_text.clone()
+    };
+    let style = pdfcraft_engine::BlockStyle { ranges: vec![range], ..Default::default() };
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text, style });
+    h.run_steps(3);
+    let raised = |h: &Harness<'static, PdfCraftApp>| {
+        let app = h.state();
+        app.session.get(app.views[0].id).unwrap().text_lines(0).iter().filter(|l| l.rise().abs() > 0.05).count()
+    };
+    assert_eq!(raised(&h), 1, "raised first");
+    let m = at(&h, 220.0);
+    click(&mut h, m, Modifiers::NONE);
+    h.get_by_label("Clear formatting").click();
+    h.run_steps(5);
+    assert_eq!(raised(&h), 0, "back on the line");
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    assert_eq!(doc.text_blocks(0).len(), 1);
+    assert!(doc.text_lines(0).iter().all(|l| (l.size - 12.0).abs() < 0.01), "at the paragraph's size");
+}
+
+/// Clear formatting on a selected text box of several looks (Thai edition): one plain look, black.
+#[test]
+fn clear_formatting_makes_a_box_of_several_looks_plain() {
+    let mut h = harness();
+    let part = |chars: std::ops::Range<usize>, color: [f64; 3], bold: bool, underline: bool, rise: f64| pdfcraft_engine::AddedRun {
+        chars,
+        color,
+        size: if rise == 0.0 { 14.0 } else { 9.0 },
+        bold,
+        italic: false,
+        underline,
+        family: None,
+        rise,
+    };
+    let text = pdfcraft_engine::AddedText {
+        rect: [20.0, 40.0, 180.0, 60.0],
+        text: "Pink m2".into(),
+        size: 14.0,
+        color: [1.0, 0.4, 0.6],
+        runs: vec![part(0..4, [1.0, 0.4, 0.6], true, true, 0.0), part(6..7, [0.0, 0.0, 1.0], false, false, 4.0)],
+        ..Default::default()
+    };
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText { page: 0, text });
+    h.run_steps(3);
+    h.state_mut().views[0].content.selected = Some((0, 0));
+    h.run_steps(2);
+    h.get_by_label("Clear formatting").click();
+    h.run_steps(5);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let t = doc
+        .added()
+        .iter()
+        .find_map(|a| match &a.content {
+            pdfcraft_engine::AddedContent::Text(t) => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the box");
+    assert_eq!(t.text, "Pink m2");
+    assert!(t.runs.is_empty(), "one look: {:?}", t.runs);
+    assert_eq!((t.color, t.bold, t.italic, t.underline), ([0.0; 3], false, false, false));
+    assert_eq!(t.size, 14.0, "its size stays");
 }
 
 /// Thai edition: Ctrl+A in Edit text & images selects every paragraph of the page, and Format

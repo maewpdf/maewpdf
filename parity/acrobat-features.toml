@@ -1994,6 +1994,18 @@ evidence = ["crates/edit/src/tests.rs::justify_underline_and_spacing", "crates/e
 notes = "bold and italic through the standard families; underline drawn under each line in the text colour"
 
 [[feature]]
+id = "edit.clear-formatting"
+title = "Clear formatting"
+area = "C"
+tier = "P2"
+milestone = "M7"
+status = "shipped"
+commands = ["edit.edit_text"]
+tools = ["text_edit", "content_update"]
+evidence = ["crates/ui-egui/tests/it/restyle.rs::clear_formatting_makes_a_selected_paragraph_plain", "crates/ui-egui/tests/it/restyle.rs::clear_formatting_makes_a_box_of_several_looks_plain", "crates/ui-egui/tests/it/restyle.rs::clear_formatting_puts_a_superscript_back_on_the_line"]
+notes = "Thai edition: a button beside the format painter puts the selected boxes, the selection being edited or the box being typed back to TH Sarabun PSK (Helvetica without craft-fonts) in black, not bold, italic or underlined, and raised or lowered text back on the line; sizes stay. Headless: text_edit (font, color, bold, italic, underline) and content_update (the same, and runs: [] for a box's parts) set the same look."
+
+[[feature]]
 id = "edit.text-super-subscript"
 title = "Superscript and subscript"
 area = "C"

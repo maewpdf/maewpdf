@@ -113,6 +113,7 @@ pub(crate) fn change_between(before: &AddedText, after: &AddedText, underline: O
         underline: underline.or((after.underline != before.underline).then_some(after.underline)),
         direction: (after.direction != before.direction).then_some(after.direction),
         align: (after.align != before.align || after.aligns != before.aligns).then_some(after.align),
+        clear: false,
     }
 }
 
@@ -128,6 +129,7 @@ pub(crate) fn all_of(look: &AddedText, underline: Option<bool>) -> LookPreview {
         underline: underline.or(look.underline.then_some(true)),
         direction: None,
         align: None,
+        clear: false,
     }
 }
 
@@ -236,6 +238,26 @@ pub(crate) fn restyle_edit(
                                 });
                             }
                         }
+                    }
+                }
+                // Clear formatting (Thai edition): a paragraph with raised or lowered parts comes back
+                // on the line, all of it at the paragraph's own size (that of its lines on the line).
+                if change.clear {
+                    let lines = doc.text_lines(page);
+                    let members: Vec<&pdfcraft_engine::TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
+                    if members.iter().any(|l| l.rise().abs() > 0.05) {
+                        let own = members.iter().filter(|l| l.rise().abs() <= 0.05).map(|l| l.size).reduce(f64::max).unwrap_or(b.size);
+                        style.ranges = vec![pdfcraft_engine::RangeStyle {
+                            range: 0..b.editor_text.len(),
+                            family: style.family.take(),
+                            resource: style.resource.take(),
+                            size: Some(own),
+                            color: style.color.take(),
+                            underline: style.underline.take(),
+                            char_spacing: None,
+                            scale: None,
+                            rise: Some(0.0),
+                        }];
                     }
                 }
                 // Aligned inside its own box (Thai edition): a single line would otherwise grow

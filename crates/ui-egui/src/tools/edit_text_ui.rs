@@ -511,15 +511,17 @@ impl LineEditor {
                 Some(Script::Sub) => (size * SCRIPT_SIZE, -size * SUB_DROP),
                 None => (size, 0.0),
             };
+            // The other changes made with it (Clear formatting's font, colour and underline) go in the
+            // same range: two ranges over one selection would overlap.
             style.ranges.push(pdfcraft_engine::RangeStyle {
                 range,
-                family: None,
-                resource: None,
+                family: style.family.take(),
+                resource: style.resource.take(),
                 size: Some(part),
                 color: style.color.take(),
                 underline: style.underline.take(),
-                char_spacing: None,
-                scale: None,
+                char_spacing: style.char_spacing.take(),
+                scale: style.scale.take(),
                 rise: Some(rise),
             });
             return style;
@@ -619,6 +621,25 @@ impl LineEditor {
         let now = self.selection_script();
         self.rise_change = Some(if now == Some(script) { None } else { Some(script) });
         true
+    }
+
+    /// Clear formatting (Thai edition): a selection raised or lowered (or, with none, any part of
+    /// the paragraph that is) goes back on the line.
+    pub(crate) fn clear_rise(&mut self) {
+        if self.source.as_ref().is_some_and(|(block, _)| block.invisible) {
+            return;
+        }
+        if !self.selection.as_ref().is_some_and(|r| r.start < r.end) {
+            let raised = self
+                .source
+                .as_ref()
+                .is_some_and(|(block, lines)| block.lines.iter().filter_map(|i| lines.get(*i)).any(|l| l.rise().abs() > RISE_SEEN));
+            if !raised {
+                return;
+            }
+            self.selection = Some(0..self.text.len());
+        }
+        self.rise_change = Some(None);
     }
 
     /// The paragraph's own size: that of its lines on the line, not raised or lowered.

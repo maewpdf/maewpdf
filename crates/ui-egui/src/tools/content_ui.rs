@@ -2101,6 +2101,9 @@ pub(crate) struct LookPreview {
     /// The alignment of the whole box (Thai edition): its text moves inside the box, which keeps
     /// its size.
     pub align: Option<TextAlign>,
+    /// Clear formatting (Thai edition): parts of their own look go too, and raised or lowered
+    /// text goes back on the line.
+    pub clear: bool,
 }
 
 impl LookPreview {
@@ -2134,6 +2137,9 @@ impl LookPreview {
         if let Some(a) = self.align {
             look.align = a;
             look.aligns.clear();
+        }
+        if self.clear {
+            look.runs.clear();
         }
         // A box of several looks (Thai edition) takes what is picked for all of it in every part,
         // as a paragraph of several colours or sizes does; the rest of each part's look stays.
