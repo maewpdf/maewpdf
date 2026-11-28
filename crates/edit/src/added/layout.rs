@@ -39,6 +39,11 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
         return t.text.split('\n').enumerate().flat_map(|(index, para)| letters(para).into_iter().map(move |l| (l, false, index))).collect();
     }
     let width = (t.rect[2] - t.rect[0]).max(t.size);
+    // Parts of their own look (Thai edition): words measured in their parts' looks, so the lines
+    // break where the text drawn that way reaches the box's edge.
+    if !t.runs.is_empty() {
+        return super::runs::wrapped_parts(t, width);
+    }
     let mut out = Vec::new();
     for (index, para) in t.text.split('\n').enumerate() {
         // Arabic or Hebrew: laid out with the bidirectional algorithm and shaped.

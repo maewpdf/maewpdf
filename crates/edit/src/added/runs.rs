@@ -97,6 +97,38 @@ pub(super) fn pieces(t: &AddedText, line: &str, start: usize) -> Vec<(String, Ad
     out.into_iter().map(|(text, run)| (text, part_look(t, run))).collect()
 }
 
+/// `t`'s lines wrapped at `width` with each word measured in its parts' looks: a word that would
+/// pass the edge starts the next line; a word wider than a whole line stays on one. Each line with
+/// whether its paragraph runs right to left (never, here) and which paragraph it is in.
+pub(super) fn wrapped_parts(t: &AddedText, width: f64) -> Vec<(String, bool, usize)> {
+    let space = piece_width(&part_look(t, None), " ");
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (index, para) in t.text.split('\n').enumerate() {
+        let (mut line, mut used) = (String::new(), 0.0);
+        let mut start = at;
+        for word in para.split(' ') {
+            let w: f64 = pieces(t, word, start).iter().map(|(text, look)| piece_width(look, text)).sum();
+            let candidate = if line.is_empty() { w } else { used + space + w };
+            if !line.is_empty() && candidate > width {
+                out.push((std::mem::take(&mut line), false, index));
+                line.push_str(word);
+                used = w;
+            } else {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                used = candidate;
+            }
+            start += word.chars().count() + 1;
+        }
+        out.push((line, false, index));
+        at += para.chars().count() + 1;
+    }
+    out
+}
+
 /// The width of `text` in the look `look`, as one line.
 pub(super) fn piece_width(look: &AddedText, text: &str) -> f64 {
     natural_width(&AddedText { text: text.to_owned(), direction: TextDirection::Horizontal, ..look.clone() })
@@ -190,6 +222,17 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].0, "นั");
         assert_eq!(p[0].1.color, [0.0; 3], "the letter's look");
+    }
+
+    /// Words are measured in their parts' looks: a heading whose last word is small fits the line
+    /// the parts' widths give it (it wrapped, measured in the box's larger look).
+    #[test]
+    fn a_line_of_parts_wraps_by_the_parts_widths() {
+        let big = |chars: std::ops::Range<usize>, size: f64| AddedRun { size, ..run(chars, [0.0; 3]) };
+        let mut t = AddedText { text: "Red Bold small".into(), size: 28.0, runs: vec![big(0..9, 28.0), big(9..14, 12.0)], ..AddedText::default() };
+        let w = natural_width_of_parts(&t);
+        t.rect = [0.0, 0.0, w + 1.0, 100.0];
+        assert_eq!(super::super::layout::lines(&t), ["Red Bold small"]);
     }
 
     #[test]
