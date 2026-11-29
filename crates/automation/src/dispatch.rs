@@ -1011,12 +1011,14 @@ impl Automation {
                 return Err(ToolError::InvalidArgs("invisible text (an OCR layer) is not raised or lowered".into()));
             }
             let lines = doc.text_lines(page);
-            let own = block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| l.rise().abs() <= 0.05).map(|l| l.size).reduce(f64::max);
+            // Rises measured from the paragraph's own: one all of it shares is its line.
+            let base = block.base_rise(&lines);
+            let own = block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| (l.rise() - base).abs() <= 0.05).map(|l| l.size).reduce(f64::max);
             let rises: Vec<f64> = block
                 .edited_spans(text)
                 .into_iter()
                 .filter(|(span, _)| span.start < range.end && range.start < span.end && text.get(span.clone()).is_some_and(|s| !s.trim().is_empty()))
-                .filter_map(|(_, i)| lines.get(i).map(pdfcraft_engine::TextLine::rise))
+                .filter_map(|(_, i)| lines.get(i).map(|l| l.rise() - base))
                 .collect();
             let now = if !rises.is_empty() && rises.iter().all(|r| *r > 0.05) {
                 Some(Script::Super)

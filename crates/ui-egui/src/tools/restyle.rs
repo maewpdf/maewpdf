@@ -245,8 +245,10 @@ pub(crate) fn restyle_edit(
                 if change.clear {
                     let lines = doc.text_lines(page);
                     let members: Vec<&pdfcraft_engine::TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
-                    if members.iter().any(|l| l.rise().abs() > 0.05) {
-                        let own = members.iter().filter(|l| l.rise().abs() <= 0.05).map(|l| l.size).reduce(f64::max).unwrap_or(b.size);
+                    // Measured from the paragraph's own rise: one all of it shares is its line.
+                    let base = b.base_rise(&lines);
+                    if members.iter().any(|l| (l.rise() - base).abs() > 0.05) {
+                        let own = members.iter().filter(|l| (l.rise() - base).abs() <= 0.05).map(|l| l.size).reduce(f64::max).unwrap_or(b.size);
                         style.ranges = vec![pdfcraft_engine::RangeStyle {
                             range: 0..b.editor_text.len(),
                             family: style.family.take(),

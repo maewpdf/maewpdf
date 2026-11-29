@@ -15308,6 +15308,67 @@ fn a_part_of_a_paragraph_is_raised_and_lowered() {
     );
 }
 
+/// Owner's report (Thai edition): a heading whose every part is drawn with one text rise (a
+/// paragraph a paste wrote with `Ts`, on its line all the same) had its underlines drawn a rise
+/// below it after one part was made italic, where nothing could remove them. A rise all the
+/// paragraph shares is its line, not a superscript: a rewrite keeps the text and its underlines
+/// where they were, and no part reads as raised.
+#[test]
+fn a_rise_the_whole_paragraph_shares_is_its_line() {
+    let mut doc = text_page("BT /F1 12 Tf 72 680 Td 20 Ts (Plain ) Tj (Under) Tj ET");
+    // "Under" underlined, as Format text does it.
+    let underline = text::RangeStyle {
+        range: 6..11,
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: Some(true),
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    text::rewrite_block(&mut doc, 0, 0, None, &text::BlockStyle { ranges: vec![underline], ..Default::default() }).unwrap();
+    let rule_y = |doc: &Document| {
+        let ops = pdfcraft_content::parse(&page_content_bytes(doc, 0)).ops;
+        ops.windows(2).filter(|w| w[0].is("m") && w[1].is("l")).filter_map(|w| w[0].operands.get(1).and_then(Object::as_f64)).collect::<Vec<_>>()
+    };
+    // The text is on 700 (its line's baseline, the rise in it); its underline just below that.
+    let under_text = |y: f64| (690.0..700.0).contains(&y);
+    let before = rule_y(&doc);
+    assert_eq!(before.len(), 1, "one underline");
+    assert!(under_text(before[0]), "drawn under its text: {before:?}");
+    let base = |doc: &Document| text::text_lines(doc, 0).unwrap().iter().map(|l| l.origin_baseline()).collect::<Vec<_>>();
+    let lines_before = base(&doc);
+    // "Plain" recoloured: a rewrite of the paragraph.
+    let colour = text::RangeStyle { range: 0..5, color: Some([1.0, 0.0, 0.0]), underline: None, ..underline_less() };
+    text::rewrite_block(&mut doc, 0, 0, None, &text::BlockStyle { ranges: vec![colour], ..Default::default() }).unwrap();
+    let doc = reopen(&doc);
+    let after = rule_y(&doc);
+    assert_eq!(after.len(), 1, "one underline still: {after:?}");
+    assert!(under_text(after[0]), "the underline stays under its text: {after:?}");
+    assert!(base(&doc).iter().all(|b| lines_before.contains(b)), "the text stays on its line: {:?}", base(&doc));
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let base_rise = blocks[0].base_rise(&lines);
+    assert!(blocks[0].lines.iter().filter_map(|i| lines.get(*i)).all(|l| (l.rise() - base_rise).abs() < 0.05), "nothing raised");
+}
+
+/// A range style that changes nothing, to fill in.
+fn underline_less() -> text::RangeStyle {
+    text::RangeStyle {
+        range: 0..0,
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    }
+}
+
 /// Thai edition: Thai raised in a TH Sarabun paragraph (the owner's case: "25 ตร.ม." and "ข้อ ๒"
 /// could not be raised at all), its marks with their letters.
 #[test]

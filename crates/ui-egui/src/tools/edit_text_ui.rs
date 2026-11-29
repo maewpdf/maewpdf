@@ -590,12 +590,14 @@ impl LineEditor {
         if let Some(asked) = self.rise_change {
             return asked;
         }
+        // Measured from the paragraph's own rise: one all of it shares is its line.
+        let base = block.base_rise(lines);
         let rises: Vec<f64> = block
             .edited_spans(&self.text)
             .into_iter()
             .filter(|(span, _)| span.start < range.end && range.start < span.end)
             .filter(|(span, _)| self.text.get(span.clone()).is_some_and(|s| !s.trim().is_empty()))
-            .filter_map(|(_, index)| lines.get(index).map(pdfcraft_engine::TextLine::rise))
+            .filter_map(|(_, index)| lines.get(index).map(|l| l.rise() - base))
             .collect();
         if rises.is_empty() {
             None
@@ -630,10 +632,9 @@ impl LineEditor {
             return;
         }
         if !self.selection.as_ref().is_some_and(|r| r.start < r.end) {
-            let raised = self
-                .source
-                .as_ref()
-                .is_some_and(|(block, lines)| block.lines.iter().filter_map(|i| lines.get(*i)).any(|l| l.rise().abs() > RISE_SEEN));
+            let raised = self.source.as_ref().is_some_and(|(block, lines)| {
+                block.lines.iter().filter_map(|i| lines.get(*i)).any(|l| (l.rise() - block.base_rise(lines)).abs() > RISE_SEEN)
+            });
             if !raised {
                 return;
             }
@@ -645,7 +646,8 @@ impl LineEditor {
     /// The paragraph's own size: that of its lines on the line, not raised or lowered.
     fn line_size(&self) -> f64 {
         let own = self.source.as_ref().and_then(|(block, lines)| {
-            block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| l.rise().abs() <= RISE_SEEN).map(|l| l.size).reduce(f64::max)
+            let base = block.base_rise(lines);
+            block.lines.iter().filter_map(|i| lines.get(*i)).filter(|l| (l.rise() - base).abs() <= RISE_SEEN).map(|l| l.size).reduce(f64::max)
         });
         own.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(self.look0.size)
     }

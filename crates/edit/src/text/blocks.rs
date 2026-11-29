@@ -67,6 +67,20 @@ impl TextBlock {
     /// source run. The texts are aligned word by word, so words left untouched between two edits
     /// keep their own runs (#2198); past [`MAX_CHANGED_WORDS`] the draft counts as one change.
     /// Byte ranges are always UTF-8 boundaries. Linear time, including large edits.
+    /// The text rise of the paragraph's own line, in points (Thai edition): that of its largest
+    /// text. A rise the whole paragraph shares is where its line is (a paste may write one), not
+    /// a superscript; a part raised or lowered is one whose rise differs from it.
+    pub fn base_rise(&self, lines: &[TextLine]) -> f64 {
+        self.lines
+            .iter()
+            .filter_map(|i| lines.get(*i))
+            .fold(None::<&TextLine>, |best, l| match best {
+                Some(b) if b.size >= l.size => Some(b),
+                _ => Some(l),
+            })
+            .map_or(0.0, TextLine::rise)
+    }
+
     pub fn edited_spans(&self, draft: &str) -> Vec<(std::ops::Range<usize>, usize)> {
         if self.editor_text.len() > 4_000_000 || draft.len() > 4_000_000 {
             return vec![(0..draft.len(), self.lines.first().copied().unwrap_or(0))];

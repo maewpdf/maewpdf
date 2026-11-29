@@ -687,6 +687,16 @@ fn apply_range_styles<'a>(
 ) -> StyledLines<'a> {
     let mut styled_lines = lines.to_vec();
     let mut styled_spans = Vec::new();
+    // The paragraph's own rise (Thai edition, see `TextBlock::base_rise`): that of its largest
+    // text. A range's rise is measured from it.
+    let base_rise = sources
+        .iter()
+        .filter_map(|(_, i)| lines.get(*i))
+        .fold(None::<&TextLine>, |best, l| match best {
+            Some(b) if b.size >= l.size => Some(b),
+            _ => Some(l),
+        })
+        .map_or(0.0, TextLine::rise);
     let mut underlines = HashMap::new();
     let mut overrides = HashMap::new();
     // Styled runs set in a craft-fonts or installed family (TH Sarabun, a font on this machine):
@@ -766,6 +776,7 @@ fn apply_range_styles<'a>(
                 // Raised or lowered (Thai edition: superscript, subscript), in the line's own
                 // text space as `Ts` takes it.
                 if let Some(rise) = range.rise.filter(|r| r.is_finite() && r.abs() <= 1000.0) {
+                    let rise = base_rise + rise;
                     // Its baseline as read moves with it, which holds the rise (see `own_baseline`).
                     line.origin.baseline += rise - line.rise();
                     line.origin.state.rise = rise / line.origin.k.max(1e-6);
@@ -1415,7 +1426,10 @@ pub(crate) fn rewrite_styled_block(
     // baseline, and is drawn again from its text matrix with the rise of the state it is given, so
     // the rise comes off here. Taken with it, a superscript part fell back to the line on the
     // next rewrite, and one put back on the line went as far below it.
-    let own_baseline = |l: &TextLine| l.origin.baseline - l.rise();
+    // Only a rise apart from the paragraph's own counts: one every part shares is its line (a
+    // paste may write one), and taken off it drew the underlines that far below the text.
+    let base_rise = block.base_rise(lines);
+    let own_baseline = |l: &TextLine| l.origin.baseline - (l.rise() - base_rise);
     let mut baseline = own_baseline(first);
     for (row_index, row) in rows.iter().enumerate() {
         let anchor = block.rows.get(row_index).and_then(|r| r.first()).and_then(|i| lines.get(*i));
