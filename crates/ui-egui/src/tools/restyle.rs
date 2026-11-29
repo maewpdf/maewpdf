@@ -114,6 +114,9 @@ pub(crate) fn change_between(before: &AddedText, after: &AddedText, underline: O
         direction: (after.direction != before.direction).then_some(after.direction),
         align: (after.align != before.align || after.aligns != before.aligns).then_some(after.align),
         clear: false,
+        line_spacing: (after.line_spacing != before.line_spacing).then_some(after.line_spacing),
+        char_spacing: (after.char_spacing != before.char_spacing).then_some(after.char_spacing),
+        scale: None,
     }
 }
 
@@ -130,6 +133,9 @@ pub(crate) fn all_of(look: &AddedText, underline: Option<bool>) -> LookPreview {
         direction: None,
         align: None,
         clear: false,
+        line_spacing: None,
+        char_spacing: None,
+        scale: None,
     }
 }
 
@@ -338,6 +344,10 @@ fn paragraph_style(look0: &AddedText, change: &LookPreview) -> BlockStyle {
         color: (look.color != look0.color).then_some(look.color),
         underline: change.underline,
         align: change.align,
+        // Spacing picked for selected paragraphs (Thai edition); "Auto" keeps the paragraph's own.
+        line_spacing: change.line_spacing.filter(|v| *v > 0.0),
+        char_spacing: change.char_spacing,
+        scale: change.scale,
         ..Default::default()
     }
 }

@@ -380,7 +380,7 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             t,
             &mut ed.look,
             Some(&mut ed.extras),
-            Fonts { sources: Some(&menu), shown, mixed_size, directions: false },
+            Fonts { sources: Some(&menu), shown, mixed_size, directions: false, scale: true },
             Some(paragraphs),
         );
         if out.size_committed {
@@ -593,7 +593,13 @@ fn selected_boxes_format(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) -
     }
     let mut look = first.text.clone();
     // Its underline shows as it is, so it can be turned off here too (Thai edition).
-    let extras0 = crate::edit_text_ui::Extras { underline: first.text.underline, ..Default::default() };
+    // Its spacing too, so what is picked there reaches the boxes (Thai edition): it was dropped.
+    let extras0 = crate::edit_text_ui::Extras {
+        underline: first.text.underline,
+        line_spacing: first.text.line_spacing,
+        char_spacing: first.text.char_spacing,
+        ..Default::default()
+    };
     let mut extras = extras0;
     let mut shown = match &first.source_font {
         // An OCR layer's font is nobody's choice: the box shows as what draws it.
@@ -603,12 +609,14 @@ fn selected_boxes_format(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) -
     if first.source_font.as_deref().is_some_and(|f| !crate::restyle::font_available(f)) {
         shown = format!("{shown} ({})", tl!("not on this computer"));
     }
+    // Scale for paragraphs among them; added text has none of its own (Thai edition).
+    let scale = targets.iter().any(|t| t.kind == pdfcraft_engine::ObjectKind::Text);
     let out = crate::format_text_ui::panel(
         ui,
         t,
         &mut look,
         Some(&mut extras),
-        crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, directions: true },
+        crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, directions: true, scale },
         None,
     );
     if let Some(crate::format_text_ui::FontChoice::Family(family)) = out.font {
@@ -616,6 +624,9 @@ fn selected_boxes_format(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) -
     }
     let underline = (extras.underline != extras0.underline).then_some(extras.underline);
     let mut change = crate::restyle::change_between(&first.text, &look, underline);
+    change.line_spacing = (extras.line_spacing != extras0.line_spacing).then_some(extras.line_spacing);
+    change.char_spacing = (extras.char_spacing != extras0.char_spacing).then_some(extras.char_spacing);
+    change.scale = (extras.scale != extras0.scale && scale).then_some(extras.scale);
     // Thai edition: the colour shown for a paragraph of several colours is its first part's, so
     // a swatch of that colour clicked still colours all of it. An OCR row's invisible text reads
     // as black, and black picked for it draws it in black: it changed nothing, and another colour
@@ -724,7 +735,7 @@ fn added_text_format(
         t,
         style,
         None,
-        crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, directions: true },
+        crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, directions: true, scale: false },
         paragraphs,
     );
     if let Some(crate::format_text_ui::FontChoice::Family(family)) = out.font {

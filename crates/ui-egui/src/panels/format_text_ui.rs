@@ -43,6 +43,9 @@ pub(crate) struct Fonts<'a> {
     pub mixed_size: bool,
     /// The text's direction can be chosen (Thai edition): added text, and selected boxes.
     pub directions: bool,
+    /// Its horizontal scale can be set (Thai edition): a paragraph of the page, open or selected.
+    /// Added text has no scale of its own.
+    pub scale: bool,
 }
 
 /// Text being typed in, for the alignment buttons: with some of it selected, they show and set the
@@ -106,7 +109,9 @@ pub(crate) struct Outcome {
     pub align_picked: bool,
 }
 
-const LINE_SPACINGS: [f64; 7] = [1.0, 1.15, 1.2, 1.5, 2.0, 2.5, 3.0];
+// Thai edition: tighter than single too, down to the engine's least (0.5): the owner could only
+// spread lines apart.
+const LINE_SPACINGS: [f64; 11] = [0.5, 0.7, 0.8, 0.9, 1.0, 1.15, 1.2, 1.5, 2.0, 2.5, 3.0];
 const SCALES: [f64; 8] = [50.0, 75.0, 90.0, 100.0, 110.0, 125.0, 150.0, 200.0];
 const CHAR_SPACINGS: [f64; 8] = [-1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0, 5.0];
 /// A row's height: the tallest control in it (the 30 pt icon buttons). Every control is centred
@@ -481,7 +486,7 @@ pub(crate) fn panel(
     // Any value the engine takes can be typed; the lists hold the common ones. Added text has
     // character spacing of its own (#4245), but no scale yet.
     row(ui, |ui| {
-        ui.add_enabled_ui(editing, |ui| {
+        ui.add_enabled_ui(editing && fonts.scale, |ui| {
             let label = labelled_icon(ui, t, "move-horizontal", tl!("Horizontal scale"));
             let scale = Number { value: &mut e.scale, range: SCALE_RANGE, speed: 1.0, suffix: " %" };
             number_with_presets(ui, scale, &SCALES, half, (label.id, tl!("Horizontal scale")));

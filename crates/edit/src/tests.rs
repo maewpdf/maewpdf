@@ -17349,3 +17349,29 @@ fn one_piece_or_turned_text_does_not_split() {
     let nan = AddedText { text: "a\nb".into(), rect: [f64::NAN, 0.0, 1.0, 1.0], ..one };
     assert!(added::split_text(&nan, false).is_empty());
 }
+
+/// Owner's report (Thai edition): a paragraph set tighter than 0.8 came back as paragraphs of its
+/// own rows, so the next change reached one row. Rows a rewrite marks as its own stay one
+/// paragraph down to 0.5, wrapped or broken on purpose; rows of anyone else's that close stay apart.
+#[test]
+fn a_paragraph_set_tight_stays_one_paragraph() {
+    let src = "BT /F1 12 Tf 14.4 TL 72 700 Td (The quick brown fox jumps) Tj T* (over the lazy dog.) Tj ET";
+    for spacing in [0.5, 0.6, 0.8] {
+        for text in [
+            None,
+            Some(
+                "The quick brown fox
+over the lazy dog.",
+            ),
+        ] {
+            let mut doc = text_page(src);
+            text::rewrite_block(&mut doc, 0, 0, text, &text::BlockStyle { line_spacing: Some(spacing), ..Default::default() }).unwrap();
+            let blocks = text::text_blocks(&doc, 0).unwrap();
+            assert_eq!(blocks.len(), 1, "{spacing} {text:?}: {:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+            let lines = text::text_lines(&doc, 0).unwrap();
+            assert!((lines[0].origin_baseline() - lines[1].origin_baseline() - spacing * 12.0).abs() < 0.05, "{spacing}");
+        }
+    }
+    let close = text_page("BT /F1 12 Tf 6 TL 72 700 Td (The quick brown fox jumps) Tj T* (over the lazy dog.) Tj ET");
+    assert_eq!(text::text_blocks(&close, 0).unwrap().len(), 2, "rows of anyone else's 0.5 apart stay apart");
+}

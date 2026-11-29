@@ -461,6 +461,124 @@ fn clear_formatting_makes_a_selected_paragraph_plain() {
     assert_eq!(doc.can_undo(), Some("Edit text"));
 }
 
+/// Owner's report (Thai edition): line spacing, horizontal scale and character spacing picked in
+/// Format text for a selected paragraph did nothing, and lines could only be spread apart. They
+/// reach it now, tighter than single and with negative character spacing too.
+#[test]
+fn spacing_picked_for_a_selected_paragraph_reaches_it() {
+    use egui::accesskit::Role;
+    let mut h = harness_with(page_with("BT /F1 12 Tf 14.4 TL 20 220 Td (The quick brown fox jumps) Tj T* (over the lazy dog.) Tj ET"));
+    let lines = |h: &Harness<'static, PdfCraftApp>| {
+        let app = h.state();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        let blocks = doc.text_blocks(0);
+        assert_eq!(blocks.len(), 1, "{:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+        let all = doc.text_lines(0);
+        let mut rects: Vec<[f64; 4]> = blocks[0].lines.iter().filter_map(|i| all.get(*i)).map(|l| l.rect).collect();
+        rects.sort_by(|a, b| b[1].total_cmp(&a[1]));
+        rects
+    };
+    let before = lines(&h);
+    assert_eq!(before.len(), 2);
+    let gap = |r: &[[f64; 4]]| r[0][1] - r[1][1];
+    let width = |r: &[[f64; 4]]| r[0][2] - r[0][0];
+    assert!((gap(&before) - 14.4).abs() < 0.5, "{before:?}");
+    let first = at(&h, 220.0);
+    click(&mut h, first, Modifiers::NONE);
+    h.get_by_role_and_label(Role::ComboBox, "Line spacing").click();
+    h.run_steps(2);
+    h.get_by_label("0.8").click();
+    h.run_steps(5);
+    let tight = lines(&h);
+    assert!((gap(&tight) - 9.6).abs() < 0.5, "lines 0.8 apart: {tight:?}");
+    let typed = |h: &mut Harness<'static, PdfCraftApp>, label: &str, value: &str| {
+        h.get_by_role_and_label(Role::SpinButton, label).click();
+        h.run_steps(2);
+        h.event(egui::Event::Text(value.into()));
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(5);
+    };
+    typed(&mut h, "Horizontal scale", "80");
+    let narrow = lines(&h);
+    assert!(width(&narrow) < width(&tight) * 0.9, "scaled to 80 %: {narrow:?} from {tight:?}");
+    typed(&mut h, "Character spacing", "-1");
+    let closer = lines(&h);
+    assert!(width(&closer) < width(&narrow) - 5.0, "letters 1 pt closer: {closer:?} from {narrow:?}");
+    let app = h.state();
+    assert_eq!(app.session.get(app.views[0].id).unwrap().can_undo(), Some("Edit text"));
+}
+
+/// The same for selected text boxes (Thai edition): their line spacing (tighter than single too)
+/// and their character spacing, below zero, in every box; they have no scale of their own, so
+/// that stays disabled.
+#[test]
+fn spacing_picked_for_selected_text_boxes_reaches_them() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let mut h = harness_with(page_with(""));
+    for (rect, text) in [
+        (
+            [20.0, 200.0, 120.0, 240.0],
+            "One
+Two",
+        ),
+        (
+            [20.0, 120.0, 120.0, 160.0],
+            "Three
+Four",
+        ),
+    ] {
+        let text = pdfcraft_engine::AddedText { rect, text: text.into(), size: 12.0, ..Default::default() };
+        h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText { page: 0, text });
+        h.run_steps(3);
+    }
+    let (one, three) = (at(&h, 228.0), at(&h, 148.0));
+    click(&mut h, one, Modifiers::NONE);
+    click(&mut h, three, Modifiers::SHIFT);
+    let added = |h: &Harness<'static, PdfCraftApp>| {
+        let app = h.state();
+        app.session
+            .get(app.views[0].id)
+            .unwrap()
+            .added()
+            .iter()
+            .filter_map(|a| match &a.content {
+                pdfcraft_engine::AddedContent::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(h.query_by_label("2 text boxes").is_some(), "both selected");
+    assert!(h.get_by_role_and_label(Role::SpinButton, "Horizontal scale").accesskit_node().is_disabled(), "no scale for added text");
+    h.get_by_role_and_label(Role::ComboBox, "Line spacing").click();
+    h.run_steps(2);
+    h.get_by_label("0.8").click();
+    h.run_steps(5);
+    assert!(added(&h).iter().all(|t| t.line_spacing == 0.8), "{:?}", added(&h).iter().map(|t| t.line_spacing).collect::<Vec<_>>());
+    h.get_by_role_and_label(Role::SpinButton, "Character spacing").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("-1".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    let boxes = added(&h);
+    assert_eq!(boxes.len(), 2);
+    for t in &boxes {
+        assert_eq!(t.char_spacing, -1.0, "{:?}", t.text);
+        assert_eq!(t.line_spacing, 0.8, "the line spacing stays");
+    }
+    assert_eq!(
+        boxes.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+        [
+            "One
+Two",
+            "Three
+Four"
+        ]
+    );
+}
+
 /// Clear formatting brings a raised part of a selected paragraph back on the line at the
 /// paragraph's size (Thai edition).
 #[test]

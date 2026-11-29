@@ -2127,6 +2127,12 @@ pub(crate) struct LookPreview {
     /// Clear formatting (Thai edition): parts of their own look go too, and raised or lowered
     /// text goes back on the line.
     pub clear: bool,
+    /// Line spacing as a multiple of the size (0: the text's own), character spacing in points and
+    /// horizontal scale in percent (Thai edition: picked for selected boxes, they were dropped).
+    /// Added text has no scale: it keeps its own.
+    pub line_spacing: Option<f64>,
+    pub char_spacing: Option<f64>,
+    pub scale: Option<f64>,
 }
 
 impl LookPreview {
@@ -2163,6 +2169,12 @@ impl LookPreview {
         }
         if self.clear {
             look.runs.clear();
+        }
+        if let Some(v) = self.line_spacing {
+            look.line_spacing = v;
+        }
+        if let Some(v) = self.char_spacing {
+            look.char_spacing = v;
         }
         // A box of several looks (Thai edition) takes what is picked for all of it in every part,
         // as a paragraph of several colours or sizes does; the rest of each part's look stays.

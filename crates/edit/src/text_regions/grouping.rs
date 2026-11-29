@@ -381,6 +381,11 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 .or(stated)
                 .or(repeated)
                 .map_or_else(|| following.map_or(tol * 2.05, |lead| (lead * 1.35).min(tol * 2.05)), |lead| lead * 1.5);
+            // A row a rewrite marked as the next of its rows (`/PCSoft`, `/PCHard`) is that
+            // paragraph's at any line spacing it takes (Thai edition: down to 0.5): set tighter
+            // than 0.8, its rows came back as paragraphs of their own. Rows of anyone else's
+            // still need the gap of a line apart.
+            let least_gap = if first.soft_break || first.hard_break { 0.4 } else { 0.8 };
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
             (!mixed || !(invisible(prev) || invisible(first)))
                 // Rows of a merged group stay paragraphs of their own (Thai edition): the group
@@ -392,7 +397,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 && (prev.origin.state.scale - first.origin.state.scale).abs() < 1e-6
                 && aligned
                 && first.size.min(prev.size) >= first.size.max(prev.size) * 0.4
-                && gap > first.size.min(prev.size) * 0.8
+                && gap > first.size.min(prev.size) * least_gap
                 && gap < max_gap
         });
         if !joins {
