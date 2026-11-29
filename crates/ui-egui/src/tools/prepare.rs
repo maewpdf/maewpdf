@@ -5,6 +5,7 @@
 //! While the Prepare a form panel is open the page shows every field with a light-blue fill and
 //! its name; clicks select fields instead of filling them in, as in Acrobat.
 
+use crate::widgets::Tip as _;
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, vec2};
 use pdfcraft_engine::form_scripts::{CalcOp, Calculate, DATE_PRESETS, Format, TIME_PRESETS, Validate, format_value};
 use pdfcraft_engine::{BorderStyle, Document, Edit, FieldLook, FieldProps, FormField, FormFieldKind, NewField};
@@ -174,6 +175,36 @@ pub struct PrepareView {
     pub defaults: Option<(FieldLook, f64)>,
     /// Escape ends egui's drag too; ignore its release until the mouse is up.
     ignore_release: bool,
+    /// Thai edition: the format painter, holding the look a click on a field gives it.
+    pub painter: Option<FieldPainter>,
+}
+
+/// The format painter of Prepare a form (Thai edition), as Word's: a field's look taken, given to
+/// the next field clicked (with `keep`, to every field clicked until Esc).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldPainter {
+    /// The field it was taken from.
+    pub from: String,
+    /// Its border, fill, line, text colour and font.
+    pub look: FieldLook,
+    /// Its font size (0: auto) and alignment, for fields that show text.
+    pub size: f64,
+    pub quadding: i64,
+    pub keep: bool,
+}
+
+impl FieldPainter {
+    /// The edit that gives `field` this look: its appearance, and the text's size and alignment
+    /// where it shows text. `None` for the field it was taken from.
+    pub(crate) fn edit_for(&self, field: &FormField) -> Option<Edit> {
+        if field.name == self.from {
+            return None;
+        }
+        let text = takes_defaults(field.kind);
+        let props =
+            FieldProps { look: Some(self.look), font_size: text.then_some(self.size), quadding: text.then_some(self.quadding), ..Default::default() };
+        Some(Edit::SetFieldProps { name: field.name.clone(), props: Box::new(props) })
+    }
 }
 
 impl PrepareView {
@@ -534,6 +565,12 @@ pub(crate) fn page_input(
         }
         return out;
     }
+    // The format painter (Thai edition).
+    if painter_input(ui, resp, keys, hit.map(|(f, _)| f), view) {
+        out.consumed = true;
+        return out;
+    }
+    let prep = &mut view.prepare;
     if resp.double_clicked() && hit.is_some() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
         out.consumed = true;
         out.properties = true;
@@ -849,6 +886,61 @@ fn add_field(defaults: Option<(FieldLook, f64)>, page: usize, rect: [f64; 4], ki
     }
 }
 
+/// The format painter over a page (Thai edition): a click on a field (`hit`) gives it the look
+/// taken; Esc puts the painter down. Over a field, the pointer says it will paint. `true` when it
+/// took the input.
+fn painter_input(ui: &egui::Ui, resp: &egui::Response, keys: PageKeys, hit: Option<&FormField>, view: &mut DocView) -> bool {
+    let Some(painter) = view.prepare.painter.clone() else { return false };
+    if keys.take(ui.ctx(), egui::Key::Escape) {
+        view.prepare.painter = None;
+        return true;
+    }
+    let Some(field) = hit else { return false };
+    view.cursor.claim(Layer::Drag, egui::CursorIcon::Copy);
+    if !resp.clicked() {
+        return false;
+    }
+    if let Some(edit) = painter.edit_for(field)
+        && view.pending_edit.is_none()
+    {
+        view.pending_edit = Some(edit);
+    }
+    if !painter.keep {
+        view.prepare.painter = None;
+    }
+    true
+}
+
+/// Thai edition: the format painter's button, for the field selected first: a click takes its look
+/// for the next field clicked, a double click for every field clicked until Esc; a click while it
+/// is on puts it down.
+fn painter_button(app: &mut crate::PdfCraftApp, ui: &mut egui::Ui) {
+    let Some((i, id)) = app.active_ids() else { return };
+    let Some(doc) = app.session.get(id) else { return };
+    let Some(view) = app.views.get(i) else { return };
+    let on = view.prepare.painter.is_some();
+    let source = view.prepare.selected.as_ref().and_then(|(n, _)| doc.form.iter().find(|f| &f.name == n));
+    if source.is_none() && !on {
+        return;
+    }
+    let taken = source.and_then(|f| Some((f.name.clone(), doc.field_look(&f.name)?, draft::da_size(&f.da), f.quadding)));
+    let can = doc.allows_modification();
+    let resp = ui
+        .add_enabled_ui(can, |ui| ui.horizontal(|ui| crate::widgets::icon_pill(ui, "brush", tl!("Format painter"), on)).inner)
+        .inner
+        .tip(tl!("Click, then click a field to give it this field's look: font, size, colours, border and alignment. Double-click to format several fields; Esc stops."));
+    let keep = resp.double_clicked();
+    if let Some(view) = app.views.get_mut(i)
+        && (resp.clicked() || keep)
+    {
+        view.prepare.painter = match taken {
+            Some((from, look, size, quadding)) if !on || keep => Some(FieldPainter { from, look, size, quadding, keep }),
+            _ => None,
+        };
+    }
+    ui.add_space(4.0);
+}
+
 /// Thai edition: whether a field of `kind` takes the look last given one when it is drawn.
 pub(crate) fn takes_defaults(kind: FormFieldKind) -> bool {
     matches!(kind, FormFieldKind::Text | FormFieldKind::Combo | FormFieldKind::List)
@@ -857,6 +949,7 @@ pub(crate) fn takes_defaults(kind: FormFieldKind) -> bool {
 /// Thai edition: Prepare a form's Format text, for the selected text, drop-down and list fields:
 /// a change applies to each of them in one undo step, and becomes the look new fields take.
 pub(crate) fn format_selected(app: &mut crate::PdfCraftApp, ui: &mut egui::Ui, t: &theme::Tokens) {
+    painter_button(app, ui);
     let Some((i, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     let Some(view) = app.views.get(i) else { return };

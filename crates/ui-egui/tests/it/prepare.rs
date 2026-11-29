@@ -128,6 +128,73 @@ fn shift_selected_small_widgets_have_blue_tags_and_visible_outlines() {
     );
 }
 
+/// Owner's request (Thai edition): a format painter in Prepare a form. A field's font, size,
+/// colours, border and alignment taken with a click, given to the next field clicked in one undo
+/// step; its name and value stay its own, and the painter is put down after one field.
+#[test]
+fn the_format_painter_gives_a_fields_look_to_the_next_field_clicked() {
+    let mut h = harness();
+    let add = |h: &mut Harness<'static, PdfCraftApp>, rect: [f64; 4]| {
+        h.state_mut().apply_edit(pdfcraft_engine::Edit::AddField {
+            page: 0,
+            rect,
+            kind: pdfcraft_engine::NewField::Text { multiline: false },
+            name: None,
+        });
+        h.run_steps(2);
+        names(h).last().cloned().unwrap()
+    };
+    let source = add(&mut h, [30.0, 60.0, 150.0, 80.0]);
+    let target = add(&mut h, [160.0, 60.0, 280.0, 80.0]);
+    let look = |h: &Harness<'static, PdfCraftApp>, name: &str| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().field_look(name).unwrap()
+    };
+    let field = |h: &Harness<'static, PdfCraftApp>, name: &str| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().form.iter().find(|f| f.name == name).cloned().unwrap()
+    };
+    let mut own = look(&h, &source);
+    own.text = [1.0, 0.0, 0.0];
+    own.fill = Some([1.0, 1.0, 0.6]);
+    own.border = Some([0.0, 0.0, 1.0]);
+    own.width = 2.0;
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::SetFieldProps {
+        name: source.clone(),
+        props: Box::new(pdfcraft_engine::FieldProps { look: Some(own), font_size: Some(18.0), quadding: Some(1), ..Default::default() }),
+    });
+    h.run_steps(2);
+    assert!(h.state_mut().execute("form.prepare"));
+    h.run_steps(2);
+    h.state_mut().views[0].prepare.selected = Some((source.clone(), 0));
+    h.run_steps(2);
+    h.get_by_label("Format painter").click();
+    h.run_steps(2);
+    assert!(h.state().views[0].prepare.painter.is_some(), "the painter is on");
+    let rect = rect_of(&h, &target);
+    let page_height = {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().info.pages[0].height as f64
+    };
+    let on_target = at(&h, ((rect[0] + rect[2]) / 2.0) as f32, (page_height - (rect[1] + rect[3]) / 2.0) as f32);
+    h.hover_at(on_target);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: on_target, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    let given = look(&h, &target);
+    assert_eq!(given, look(&h, &source), "the look was given");
+    let (from, to) = (field(&h, &source), field(&h, &target));
+    assert_eq!(to.quadding, 1, "centred too");
+    assert!(to.da.contains("18 Tf"), "the size too: {}", to.da);
+    assert_ne!(to.name, from.name, "its own name stays");
+    assert!(h.state().views[0].prepare.painter.is_none(), "put down after one field");
+    let s = h.state();
+    assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), Some("Change field properties"));
+}
+
 #[test]
 fn placing_moving_editing_and_deleting_a_field() {
     let mut h = harness();

@@ -2006,6 +2006,18 @@ evidence = ["crates/ui-egui/tests/it/restyle.rs::clear_formatting_makes_a_select
 notes = "Thai edition: a button beside the format painter puts the selected boxes, the selection being edited or the box being typed back to TH Sarabun PSK (Helvetica without craft-fonts) in black, not bold, italic or underlined, and raised or lowered text back on the line; sizes stay. Headless: text_edit (font, color, bold, italic, underline) and content_update (the same, and runs: [] for a box's parts) set the same look."
 
 [[feature]]
+id = "form.format-painter"
+title = "Format painter for form fields"
+area = "D"
+tier = "P2"
+milestone = "M6"
+status = "shipped"
+commands = ["form.prepare"]
+tools = ["form_set_props"]
+evidence = ["crates/ui-egui/tests/it/prepare.rs::the_format_painter_gives_a_fields_look_to_the_next_field_clicked"]
+notes = "Thai edition: in Prepare a form, the Format painter beside Format text takes the selected field's look (font, bold, italic, text colour, border colour, fill, line width and style; for text, drop-down and list fields its font size, auto included, and alignment) and gives it to the next field clicked, in one undo step; a double click keeps it for every field clicked until Esc. Names, values, kinds, places and display stay each field's own. Headless: form_set_props sets the same look."
+
+[[feature]]
 id = "edit.text-super-subscript"
 title = "Superscript and subscript"
 area = "C"
