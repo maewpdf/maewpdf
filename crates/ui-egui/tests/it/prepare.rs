@@ -2304,6 +2304,43 @@ fn command_c_and_v_paste_a_copy_of_a_field() {
     assert_eq!(rect_of(&h, "city3")[0], before[0] + 24.0);
 }
 
+/// Thai edition: dragging one of several selected fields moves them all, keeping their places to
+/// each other, as one undo step; dragging a field not selected moves it alone.
+#[test]
+fn dragging_one_of_several_selected_fields_moves_them_all() {
+    use pdfcraft_engine::{Edit, NewField, Session};
+
+    let mut session = Session::new();
+    let bytes = session.create_blank(300.0, 400.0, 1).unwrap();
+    let id = session.open("group.pdf", None, bytes, None).unwrap();
+    for (name, rect) in [("a", [40.0, 300.0, 120.0, 320.0]), ("b", [40.0, 250.0, 120.0, 270.0]), ("c", [180.0, 200.0, 260.0, 220.0])] {
+        session.apply(id, Edit::AddField { name: Some(name.into()), page: 0, rect, kind: NewField::Text { multiline: false } }).unwrap();
+    }
+    let mut h = harness_with("group.pdf", session.save_bytes(id).unwrap().as_ref().clone());
+    h.state_mut().execute("form.prepare");
+    h.run_steps(2);
+    let (a, b, c) = (rect_of(&h, "a"), rect_of(&h, "b"), rect_of(&h, "c"));
+    h.state_mut().views[0].prepare.selected = Some(("a".into(), 0));
+    h.state_mut().views[0].prepare.also = vec![("b".into(), 0)];
+    h.run_steps(2);
+    // Drag b (top-left (40, 130)) 30 points right and 20 down.
+    let (from, to) = (at(&h, 60.0, 140.0), at(&h, 90.0, 160.0));
+    drag(&mut h, from, to);
+    let moved = |r: [f64; 4]| [r[0] + 30.0, r[1] - 20.0, r[2] + 30.0, r[3] - 20.0];
+    let near = |x: [f64; 4], y: [f64; 4]| x.iter().zip(y).all(|(p, q)| (p - q).abs() < 1.0);
+    assert!(near(rect_of(&h, "a"), moved(a)), "a goes with b: {:?}", rect_of(&h, "a"));
+    assert!(near(rect_of(&h, "b"), moved(b)), "b moves: {:?}", rect_of(&h, "b"));
+    assert_eq!(rect_of(&h, "c"), c, "c wasn't selected and stays");
+    h.state_mut().execute("edit.undo");
+    h.run_steps(3);
+    assert_eq!((rect_of(&h, "a"), rect_of(&h, "b")), (a, b), "one undo puts both back");
+    // A drag on c, not selected, moves c alone.
+    let (from, to) = (at(&h, 200.0, 190.0), at(&h, 210.0, 190.0));
+    drag(&mut h, from, to);
+    assert!(near(rect_of(&h, "c"), [c[0] + 10.0, c[1], c[2] + 10.0, c[3]]), "c moves: {:?}", rect_of(&h, "c"));
+    assert_eq!((rect_of(&h, "a"), rect_of(&h, "b")), (a, b), "a and b stay");
+}
+
 /// Thai edition: a field's row in the Fields panel has a right-click menu while preparing a form:
 /// Properties…, Duplicate…, Copy and Delete, acting on the row's field.
 #[test]

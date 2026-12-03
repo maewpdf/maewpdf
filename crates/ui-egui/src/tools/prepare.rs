@@ -169,6 +169,9 @@ pub struct PrepareView {
     pastes: u32,
     /// The page (0-based) those pastes went onto: a paste on another page starts its steps again.
     pasted_on: Option<usize>,
+    /// Thai edition: where the pages' pointer (`PagePointer::pos`) was this frame, so ⌘V, read
+    /// with the keys, pastes on the page under it.
+    pub(crate) pointer: Option<Pos2>,
     /// The form's names before a paste or a ⌘-drag copy: the fields after it that aren't among
     /// them are the copies, selected once the form is read again.
     select_new: Option<Vec<String>>,
@@ -240,6 +243,45 @@ impl PrepareView {
             self.also.push(key);
         }
     }
+}
+
+impl PrepareView {
+    /// Thai edition: a drag starting on `key` moves it with the fields selected with it when it is
+    /// one of them, as its anchor; a drag starting on a field not selected moves it alone.
+    fn grab_for_move(&mut self, key: (String, usize)) {
+        if self.selected.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(index) = self.also.iter().position(|k| *k == key) {
+            self.also.remove(index);
+            if let Some(old) = self.selected.replace(key) {
+                self.also.insert(0, old);
+            }
+        } else {
+            self.selected = Some(key);
+            self.also.clear();
+        }
+    }
+
+    /// Thai edition: the selected widgets on `page` that a move of the anchor takes along, the
+    /// anchor first, with their rects in user space.
+    fn moving_on(&self, form: &[FormField], page: usize) -> Vec<(String, usize, [f64; 4])> {
+        self.selected
+            .iter()
+            .chain(self.also.iter())
+            .filter_map(|(name, wi)| {
+                let w = form.iter().find(|f| &f.name == name)?.widgets.get(*wi)?;
+                (w.page == Some(page)).then(|| (name.clone(), *wi, w.rect))
+            })
+            .collect()
+    }
+}
+
+/// Thai edition: how far, on screen, fields at `rects` moved together by `delta` go, kept on the
+/// page at `onto` as one group, so they keep their places to each other.
+fn group_moved(rects: &[Rect], grab: Grab, delta: egui::Vec2, shift: bool, onto: Rect) -> egui::Vec2 {
+    let Some(all) = rects.iter().copied().reduce(|a, b| a.union(b)) else { return egui::Vec2::ZERO };
+    kept_on_page(dragged(all, grab, delta, shift), onto, grab).min - all.min
 }
 
 fn screen_rect(xf: &PageXform, info: &DocInfo, page: usize, r: [f64; 4]) -> Rect {
@@ -501,32 +543,56 @@ pub(crate) fn page_input(
                     view.pending_edit = Some(add_field(prep.defaults, page, rect, tool.new_field(join)));
                     out.placed = true;
                 }
-                Grab::Move(_) | Grab::Corner(..) => {
+                Grab::Move(_) => {
+                    // Every selected field on the page goes with the one dragged (Thai edition).
+                    let group = prep.moving_on(form, page);
+                    let delta = end - start;
+                    if group.is_empty() || delta.length() < 1.0 {
+                        return out;
+                    }
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    let rects: Vec<Rect> = group.iter().map(|(_, _, r)| screen_rect(xf, info, page, *r)).collect();
+                    // Let go over another page (Thai edition): the fields go to that page, kept on
+                    // it; otherwise they stay on their own.
+                    let (to, txf) = view.other_page_at(page, end).filter(|_| !xf.rect.contains(end)).unwrap_or((page, *xf));
+                    let by = group_moved(&rects, grab, delta, shift, txf.rect);
+                    let moved: Vec<(String, usize, [f64; 4])> =
+                        group.into_iter().zip(rects).map(|((name, wi, _), r)| (name, wi, user_rect(&txf, info, to, r.translate(by)))).collect();
+                    // ⌘/Ctrl held as they are let go: copies land there, the fields stay (Thai
+                    // edition).
+                    let copies: Vec<(String, usize, usize, [f64; 4])> = if ui.input(|i| i.modifiers.command) {
+                        moved.iter().filter(|(name, ..)| copyable(form, name)).map(|(name, wi, rect)| (name.clone(), *wi, to, *rect)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    if !copies.is_empty() {
+                        view.prepare.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
+                        view.pending_edit = Some(Edit::CopyFields { copies });
+                        return out;
+                    }
+                    let mut edits: Vec<Edit> = moved
+                        .into_iter()
+                        .map(|(name, wi, rect)| {
+                            if to != page {
+                                Edit::MoveFieldToPage { name, widget: wi, page: to, rect }
+                            } else {
+                                Edit::SetFieldProps { name, props: Box::new(FieldProps { rect: Some((wi, rect)), ..Default::default() }) }
+                            }
+                        })
+                        .collect();
+                    view.pending_edit =
+                        if edits.len() == 1 { edits.pop() } else { Some(Edit::Batch { label: tl!("Move fields").to_string(), edits }) };
+                }
+                Grab::Corner(..) => {
                     let Some((name, wi)) = prep.selected.clone() else { return out };
                     let Some(w) = form.iter().find(|f| f.name == name).and_then(|f| f.widgets.get(wi)) else { return out };
                     let delta = end - start;
                     if delta.length() >= 1.0 {
                         let shift = ui.input(|i| i.modifiers.shift);
-                        let moved = dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift);
-                        // Let go over another page (Thai edition): the field goes to that page, kept
-                        // on it; otherwise it stays on its own.
-                        let onto = matches!(grab, Grab::Move(_)).then(|| view.other_page_at(page, end)).flatten().filter(|_| !xf.rect.contains(end));
-                        let (to, rect) = match onto {
-                            Some((to, txf)) => (to, user_rect(&txf, info, to, kept_on_page(moved, txf.rect, grab))),
-                            None => (page, user_rect(xf, info, page, kept_on_page(moved, xf.rect, grab))),
-                        };
-                        // ⌘/Ctrl held as the field is let go: a copy lands there, the field stays
-                        // (Thai edition).
-                        let copy = matches!(grab, Grab::Move(_)) && ui.input(|i| i.modifiers.command);
-                        if copy && copyable(form, &name) {
-                            view.prepare.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
-                            view.pending_edit = Some(Edit::CopyFields { copies: vec![(name, wi, to, rect)] });
-                        } else if to != page {
-                            view.pending_edit = Some(Edit::MoveFieldToPage { name, widget: wi, page: to, rect });
-                        } else {
-                            view.pending_edit =
-                                Some(Edit::SetFieldProps { name, props: Box::new(FieldProps { rect: Some((wi, rect)), ..Default::default() }) });
-                        }
+                        let resized = dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift);
+                        let rect = user_rect(xf, info, page, kept_on_page(resized, xf.rect, grab));
+                        view.pending_edit =
+                            Some(Edit::SetFieldProps { name, props: Box::new(FieldProps { rect: Some((wi, rect)), ..Default::default() }) });
                     }
                 }
             }
@@ -557,7 +623,7 @@ pub(crate) fn page_input(
         } else if let PagePress::Mine(Owner::PrepareCorner { left, top }) = press {
             prep.grab = Some((page, Grab::Corner(left, top), origin));
         } else if let Some((f, wi)) = hit {
-            prep.selected = Some((f.name.clone(), wi));
+            prep.grab_for_move((f.name.clone(), wi));
             prep.grab = Some((page, Grab::Move(None), origin));
         } else {
             prep.marquee_before = Some(prep.selected.iter().chain(prep.also.iter()).cloned().collect());
@@ -748,19 +814,27 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
     let prep = &view.prepare;
     let grab = prep.grab.filter(|(gp, ..)| *gp == page);
     let zoom = xf.zoom().clamp(0.5, 3.0);
+    let shift = ui.input(|i| i.modifiers.shift);
+    // How far the selected fields on this page are being moved, together (Thai edition). Over
+    // another page they are kept on that one, where they will land.
+    let moving = match (grab, pointer) {
+        (Some((_, g @ Grab::Move(_), start)), Some(p)) => {
+            let on = if xf.rect.contains(p) { xf.rect } else { view.other_page_at(page, p).map_or(xf.rect, |(_, other)| other.rect) };
+            let rects: Vec<Rect> = prep.moving_on(form, page).iter().map(|(_, _, r)| screen_rect(xf, info, page, *r)).collect();
+            Some(group_moved(&rects, g, p - start, shift, on))
+        }
+        _ => None,
+    };
     for f in form {
         for (wi, w) in f.widgets.iter().enumerate().filter(|(_, w)| w.page == Some(page)) {
             let mut r = screen_rect(xf, info, page, w.rect);
             let primary = prep.selected.as_ref().is_some_and(|(n, i)| n == &f.name && *i == wi);
             let also = prep.also.iter().any(|(n, i)| n == &f.name && *i == wi);
             let selected = primary || also;
-            if primary && let (Some((_, g, start)), Some(p)) = (grab, pointer) {
-                // Over another page a move is kept on that one, where it will land.
-                let on = match g {
-                    Grab::Move(_) if !xf.rect.contains(p) => view.other_page_at(page, p).map_or(xf.rect, |(_, other)| other.rect),
-                    _ => xf.rect,
-                };
-                r = kept_on_page(dragged(r, g, p - start, ui.input(|i| i.modifiers.shift)), on, g);
+            if selected && let Some(by) = moving {
+                r = r.translate(by);
+            } else if primary && let (Some((_, g @ Grab::Corner(..), start)), Some(p)) = (grab, pointer) {
+                r = kept_on_page(dragged(r, g, p - start, shift), xf.rect, g);
             }
             painter.rect_filled(r, CornerRadius::ZERO, FIELD_FILL);
             painter.rect_stroke(
@@ -799,9 +873,12 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
                 continue;
             }
             let mut r = screen_rect(xf, info, page, widget.rect);
-            let selected = prep.selected.as_ref().is_some_and(|(name, index)| name == &field.name && *index == wi);
-            if selected && let (Some((_, grab, start)), Some(pointer)) = (grab, pointer) {
-                r = kept_on_page(dragged(r, grab, pointer - start, ui.input(|i| i.modifiers.shift)), xf.rect, grab);
+            let primary = prep.selected.as_ref().is_some_and(|(name, index)| name == &field.name && *index == wi);
+            let selected = primary || prep.also.iter().any(|(name, index)| name == &field.name && *index == wi);
+            if selected && let Some(by) = moving {
+                r = r.translate(by);
+            } else if primary && let (Some((_, g @ Grab::Corner(..), start)), Some(pointer)) = (grab, pointer) {
+                r = kept_on_page(dragged(r, g, pointer - start, shift), xf.rect, g);
             }
             let label = number.saturating_add(1).to_string();
             let font = theme::semibold((10.0 * zoom).clamp(8.0, 14.0));
@@ -1177,8 +1254,8 @@ pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut Doc
         // The page under the pointer, or else the page in view. The current page alone isn't
         // enough: clicking a field to copy it makes its page current, and a page wholly on screen
         // stays current, so with two pages showing the copies went back to the first one.
-        let pointer = ctx.input(|i| i.pointer.latest_pos());
-        let page = pointer.and_then(|p| view.page_xforms().into_iter().find(|(_, xf)| xf.rect.contains(p))).map_or(view.current, |(i, _)| i);
+        let page =
+            view.prepare.pointer.and_then(|p| view.page_xforms().into_iter().find(|(_, xf)| xf.rect.contains(p))).map_or(view.current, |(i, _)| i);
         paste_copied(view, form, info, page);
     }
 }

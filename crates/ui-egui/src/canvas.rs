@@ -2184,6 +2184,7 @@ fn draw_pages(
         }
     }
     let pointer = ptr.pos;
+    view.prepare.pointer = pointer;
     // A press on a page makes it the current one (as in Acrobat), so a page command with
     // no selection (Rotate, Delete) acts on the page the reader pointed at, not on a page
     // gone to earlier that still shows whole beside it.
