@@ -1118,11 +1118,10 @@ fn into_view(rects: &[Rect], visible: Rect, page: Rect) -> egui::Vec2 {
     kept_on_page(centred, page, Grab::Move(None)).min - all.min
 }
 
-/// Thai edition: paste the copied fields as new fields (Paste in the menu, ⌘V) on the page in
-/// view, each a step further right and down than the last paste there; the copies are selected.
-/// Fields copied on one page paste onto another at the same place.
-pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField], info: &DocInfo) -> bool {
-    let page = view.current;
+/// Thai edition: paste the copied fields as new fields (Paste in the menu, ⌘V) on `page`, each a
+/// step further right and down than the last paste there; the copies are selected. Fields copied
+/// on one page paste onto another at the same place.
+pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField], info: &DocInfo, page: usize) -> bool {
     let (xf, viewport) = (view.page_xform(page), view.viewport_screen);
     let prep = &mut view.prepare;
     if prep.pasted_on != Some(page) {
@@ -1176,7 +1175,12 @@ pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut Doc
     if copy {
         copy_selected(ctx, view, form);
     } else if paste {
-        paste_copied(view, form, info);
+        // The page under the pointer, or else the page in view. The current page alone isn't
+        // enough: clicking a field to copy it makes its page current, and a page wholly on screen
+        // stays current, so with two pages showing the copies went back to the first one.
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let page = pointer.and_then(|p| view.page_xforms().into_iter().find(|(_, xf)| xf.rect.contains(p))).map_or(view.current, |(i, _)| i);
+        paste_copied(view, form, info, page);
     }
 }
 

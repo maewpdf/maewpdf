@@ -2304,6 +2304,46 @@ fn command_c_and_v_paste_a_copy_of_a_field() {
     assert_eq!(rect_of(&h, "city3")[0], before[0] + 24.0);
 }
 
+/// Thai edition: ⌘V pastes on the page under the pointer. With two whole pages on screen the page
+/// of the copied field stayed current, and the copy went back onto it.
+#[test]
+fn command_v_pastes_on_the_page_under_the_pointer() {
+    use pdfcraft_engine::{Edit, NewField, Session};
+
+    let mut session = Session::new();
+    let bytes = session.create_blank(300.0, 400.0, 2).unwrap();
+    let id = session.open("two.pdf", None, bytes, None).unwrap();
+    session
+        .apply(id, Edit::AddField { name: Some("a".into()), page: 0, rect: [40.0, 300.0, 200.0, 324.0], kind: NewField::Text { multiline: false } })
+        .unwrap();
+    let mut h = harness_with("two.pdf", session.save_bytes(id).unwrap().as_ref().clone());
+    h.state_mut().set_option("zoom", "50").unwrap();
+    crate::support::settle(&mut h);
+    h.state_mut().execute("form.prepare");
+    h.run_steps(2);
+    let first = h.state().views[0].page_screen_rect(0).expect("page 1 on screen");
+    let second = h.state().views[0].page_screen_rect(1).expect("page 2 on screen");
+    // Click the field on page 1 to select it, as a person would, then copy it.
+    let field = first.min + (first.size() * egui::vec2(120.0 / 300.0, 88.0 / 400.0));
+    h.hover_at(field);
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.run_steps(3);
+    assert_eq!(h.state().views[0].prepare.selected, Some(("a".into(), 0)));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::C);
+    h.run_steps(2);
+    h.hover_at(second.center());
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+    h.run_steps(4);
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    let copy = doc.form.iter().find(|f| f.name == "a2").expect("pasted");
+    assert_eq!(copy.widgets[0].page, Some(1), "the copy is on the page under the pointer");
+}
+
 /// Thai edition: copied fields paste where the page was right-clicked, from the page's own menu,
 /// so a page with no field to right-click (a new blank page) can take them too.
 #[test]

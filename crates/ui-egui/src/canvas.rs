@@ -2429,7 +2429,9 @@ fn draw_pages(
                 ui.close();
             }
             if ui.add_enabled(can_modify && !view.prepare.clipboard.is_empty(), egui::Button::new(tl!("Paste"))).clicked() {
-                crate::prepare::paste_copied(view, form, info);
+                // The page the menu was opened on.
+                let page = view.comments.context_at.map_or(view.current, |(page, _)| page);
+                crate::prepare::paste_copied(view, form, info, page);
                 ui.close();
             }
             ui.separator();
