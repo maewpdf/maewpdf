@@ -1529,6 +1529,47 @@ pub fn set_hatch(doc: &mut Document, page: usize, index: usize, hatch: Option<cr
     redraw_or_restore(doc, r, before)
 }
 
+/// Thai edition: fill a rectangle, oval or polygon comment with `picture` (an image or form
+/// XObject already in `doc`, covering the shape and clipped to it), or remove its picture
+/// (`None`), and redraw its appearance. The picture is kept in `/PCFillPicture` with its size in
+/// `/PCFillPictureSize`.
+pub fn set_fill_picture(doc: &mut Document, page: usize, index: usize, picture: Option<crate::FillPicture>, meta: &Meta) -> Result<(), AnnotError> {
+    let (_, r) = annot_ref(doc, page, index)?;
+    unlocked(doc, r)?;
+    let d = annot_dict(doc, r);
+    let subtype = String::from_utf8_lossy(d.name(b"Subtype").unwrap_or_default()).into_owned();
+    if !crate::hatchable(&subtype) {
+        return Err(AnnotError::Invalid("only rectangles, ovals and polygons can be filled with a picture".into()));
+    }
+    if let Some(p) = &picture {
+        let usable = |v: f64| v.is_finite() && v > 0.0;
+        if !(usable(p.size.0) && usable(p.size.1)) {
+            return Err(AnnotError::Invalid("the picture has no size".into()));
+        }
+    }
+    // Check before changing anything: a stale appearance would contradict the new picture.
+    if !crate::draw::can_draw(doc, &d) {
+        return Err(AnnotError::Unsupported(subtype));
+    }
+    let before = d;
+    doc.update_dict(r, |d| {
+        match picture {
+            Some(p) => {
+                d.set(b"PCFillPicture".to_vec(), Object::Ref(p.xobject));
+                d.set(b"PCFillPictureSize".to_vec(), Object::Array(vec![Object::Real(p.size.0), Object::Real(p.size.1)]));
+                d.set(b"PCFillPictureImage".to_vec(), Object::Bool(p.image));
+            }
+            None => {
+                for key in [&b"PCFillPicture"[..], b"PCFillPictureSize", b"PCFillPictureImage"] {
+                    d.remove(key);
+                }
+            }
+        }
+        touch(d, meta);
+    })?;
+    redraw_or_restore(doc, r, before)
+}
+
 /// Draw a rectangle's, oval's, polygon's or text box's fill, or a text box's text, at an
 /// opacity of its own (0–1), its line or border keeping the comment's (`/CA`), and redraw it.
 /// `None` leaves that part as it is drawn now. The fill goes in `/ca` (PDF 2.0's opacity for

@@ -71,6 +71,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::StyleAnnotation { .. }
         | Edit::FillAnnotation { .. }
         | Edit::HatchAnnotation { .. }
+        | Edit::FillPictureAnnotation { .. }
         | Edit::PartOpacity { .. }
         | Edit::FontSizeAnnotation { .. }
         | Edit::FontAnnotation { .. }
@@ -826,6 +827,16 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         }
         Edit::FillAnnotation { page, index, fill } => pdfcraft_annot::set_fill(doc, *page, *index, *fill, &cx.meta())?,
         Edit::HatchAnnotation { page, index, hatch } => pdfcraft_annot::set_hatch(doc, *page, *index, *hatch, &cx.meta())?,
+        Edit::FillPictureAnnotation { page, index, picture } => {
+            let picture = match picture {
+                Some(f) => {
+                    let s = crate::pictures::mark_source(doc, f)?;
+                    Some(pdfcraft_annot::FillPicture { xobject: s.xobject, size: s.size, image: s.image })
+                }
+                None => None,
+            };
+            pdfcraft_annot::set_fill_picture(doc, *page, *index, picture, &cx.meta())?
+        }
         Edit::PartOpacity { page, index, fill, text } => pdfcraft_annot::set_part_opacity(doc, *page, *index, *fill, *text, &cx.meta())?,
         Edit::FontSizeAnnotation { page, index, size } => pdfcraft_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
         Edit::FontAnnotation { page, index, font } => pdfcraft_annot::set_text_font(doc, *page, *index, font, &cx.meta())?,

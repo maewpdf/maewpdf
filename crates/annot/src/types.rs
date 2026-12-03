@@ -719,6 +719,17 @@ impl Hatch {
     }
 }
 
+/// Thai edition: a picture a rectangle, oval or polygon comment is filled with
+/// ([`crate::set_fill_picture`]): an image or a form XObject in the document, and its size in
+/// points, whose shape it keeps as it covers the comment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillPicture {
+    pub xobject: pdfcraft_cos::ObjRef,
+    pub size: (f64, f64),
+    /// An image XObject (drawn into its unit square), not a form.
+    pub image: bool,
+}
+
 /// Whether a comment of `subtype` can be hatched: a rectangle, an oval or a polygon (an area
 /// measurement is one).
 pub fn hatchable(subtype: &str) -> bool {

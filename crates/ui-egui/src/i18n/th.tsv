@@ -3321,6 +3321,9 @@ error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟ
 	Back to TH Sarabun PSK in black: not bold, italic or underlined, nor raised or lowered. The size stays.	กลับเป็น TH Sarabun PSK สีดำ ไม่หนา ไม่เอียง ไม่มีเส้นใต้ และไม่เป็นตัวยกหรือตัวห้อย ขนาดตัวอักษรคงเดิม
 	Click, then click a field to give it this field's look: font, size, colours, border and alignment. Double-click to format several fields; Esc stops.	คลิก แล้วคลิกช่องอื่นเพื่อให้ได้รูปแบบเดียวกับช่องนี้ ทั้งฟอนต์ ขนาด สี เส้นขอบ และการจัดชิด ดับเบิลคลิกเพื่อใช้กับหลายช่อง กด Esc เพื่อหยุด
 	Hatch	ลายเส้น
+	Picture fill	รูปพื้นหลัง
+	Picture	รูปภาพ
+	Choose picture…	เลือกรูป…
 	Diagonal lines	เส้นเฉียง
 	Back diagonal lines	เส้นเฉียงกลับ
 	Diagonal crosshatch	เส้นเฉียงไขว้

@@ -3199,7 +3199,7 @@ licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 kind = "translation"
 usage = "The Thai edition's own Thai UI strings, laid over craft-i18n's Thai catalog by crates/ui-egui/build.rs (thai_edition)"
-sha256 = "dcc381845f37ef7ccc26c526b8bd4d7131f7aa145a5c310055f103dfd5ee0922"
+sha256 = "12a662fd317fd8a500fc8f2e6f9767f46ece5e79288abea8f63885aac23f117c"
 
 [[asset]]
 path = "thai/fonts/th-sarabun-psk/THSarabunPSK-Regular.ttf"

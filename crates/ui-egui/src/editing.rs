@@ -1274,6 +1274,7 @@ fn comment_page(edit: &Edit) -> Option<usize> {
         | Edit::StyleAnnotation { page, .. }
         | Edit::FillAnnotation { page, .. }
         | Edit::HatchAnnotation { page, .. }
+        | Edit::FillPictureAnnotation { page, .. }
         | Edit::PartOpacity { page, .. }
         | Edit::FontSizeAnnotation { page, .. }
         | Edit::FontAnnotation { page, .. }

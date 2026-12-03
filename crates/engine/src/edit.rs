@@ -319,6 +319,13 @@ pub enum Edit {
         index: usize,
         hatch: Option<pdfcraft_annot::Hatch>,
     },
+    /// Thai edition: fill a rectangle, oval or polygon comment with a picture (an image file, or a
+    /// page of a PDF) covering it, or remove its picture (`None`).
+    FillPictureAnnotation {
+        page: usize,
+        index: usize,
+        picture: Option<MarkFile>,
+    },
     /// Draw a rectangle's, oval's, polygon's or text box's fill, or a text box's text, at an
     /// opacity of its own (0–1), the line or border keeping the comment's; `None` leaves that
     /// part as it is. `StyleAnnotation`'s opacity sets the whole comment's.

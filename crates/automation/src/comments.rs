@@ -246,6 +246,9 @@ impl Automation {
                 if let Some(h) = p.hatch {
                     v["hatch"] = json!(hatch_name(h));
                 }
+                if p.fill_picture {
+                    v["fill_picture"] = json!(true);
+                }
             }
             // A line's ends, the corners of connected lines, a polygon or a cloud, or a callout's
             // arrow point and knee, as comment_edit's `points` takes them.
@@ -795,6 +798,22 @@ impl Automation {
                 )
             };
             edits.push(Edit::HatchAnnotation { page, index, hatch });
+        }
+        // Thai edition: a picture covering a rectangle, oval or polygon (an image file or a PDF
+        // page, `fill_picture_page` 1-based), or "none".
+        if let Some(p) = a.opt_str("fill_picture")? {
+            let picture = if p.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                let path = self.resolve(p, false)?;
+                let bytes = crate::read_input(&path)?;
+                Some(pdfcraft_engine::MarkFile {
+                    name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    bytes: std::sync::Arc::new(bytes),
+                    page: a.opt_int("fill_picture_page")?.unwrap_or(1).max(1) as usize - 1,
+                })
+            };
+            edits.push(Edit::FillPictureAnnotation { page, index, picture });
         }
         if let Some(c) = a.opt_str("border_color")? {
             let color = if c.eq_ignore_ascii_case("text") { None } else { Some(parse_color(c)?) };

@@ -268,6 +268,7 @@ impl Edit {
             Edit::StyleAnnotation { .. }
             | Edit::FillAnnotation { .. }
             | Edit::HatchAnnotation { .. }
+            | Edit::FillPictureAnnotation { .. }
             | Edit::PartOpacity { .. }
             | Edit::FontSizeAnnotation { .. }
             | Edit::FontAnnotation { .. }

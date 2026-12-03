@@ -4088,6 +4088,19 @@ tools = ["comment_edit", "comment_list"]
 evidence = ["crates/annot/src/tests.rs::shapes_can_be_hatched_and_unhatched", "crates/annot/src/tests.rs::a_huge_hatch_stays_bounded", "crates/automation/tests/it/automation.rs::a_rectangle_is_hatched_through_the_tools"]
 notes = "Comment Properties ▸ Hatch draws lines across a rectangle, oval or polygon (an area measurement is one), as plans mark an area: diagonal, back diagonal, diagonal crosshatch, grid, horizontal or vertical, 6 pt apart in the comment's line colour over its fill, clipped to its outline. Stored as /PCHatch (PdfCraft's own) and drawn in the appearance, so every viewer shows it; an app that redraws the comment from its keys leaves it out. Headless: comment_edit `hatch`; comment_list reports it. Missing: a hatch for new shapes from the quick bar, a chosen gap or angle, dots. Acrobat has no hatch for comments."
 
+
+[[feature]]
+id = "comment.picture-fill"
+title = "Fill a rectangle, oval or polygon comment with a picture (Thai edition)"
+area = "E"
+tier = "P2"
+milestone = "M5"
+status = "shipped"
+commands = []
+tools = ["comment_edit", "comment_list"]
+evidence = ["crates/annot/src/tests.rs::shapes_can_be_filled_with_a_picture", "crates/automation/tests/it/automation.rs::a_rectangle_is_filled_with_a_picture_through_the_tools", "crates/ui-egui/tests/it/comments.rs::comment_properties_fill_a_rectangle_with_a_picture"]
+notes = "Comment Properties ▸ Picture fill ▸ Choose picture… fills a rectangle, oval or polygon with an image: it covers the shape keeping its own proportions, centred, clipped to the outline, under any hatch, and the outline is drawn again over it; the fill opacity applies to it; Remove takes it off. The picture is embedded and kept as /PCFillPicture (PdfCraft's own) and drawn in the appearance, so every viewer shows it; an app that redraws the comment from its keys leaves it out. Headless: comment_edit `fill_picture` (an image or a PDF page, or \"none\"); comment_list reports it. Missing: tiling the picture as a pattern instead of covering, a picture for new shapes from the quick bar. Acrobat has no picture fill for comments."
+
 [[feature]]
 id = "comment.properties-bar"
 title = "Comment properties bar"

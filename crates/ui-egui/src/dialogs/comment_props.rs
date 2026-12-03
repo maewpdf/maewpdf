@@ -29,6 +29,9 @@ pub struct PropsDraft {
     /// The other selected comments, each with its own properties: OK makes the same changes to
     /// them where they apply (a colour to every one, a font size to text boxes, …).
     pub others: Vec<(usize, usize, CommentProps)>,
+    /// Thai edition: a new picture fill for rectangles, ovals and polygons (`Some(Some(file))`),
+    /// its removal (`Some(None)`), or no change (`None`).
+    pub picture: Option<Option<pdfcraft_engine::MarkFile>>,
 }
 
 const ICONS: [NoteIcon; 14] = NoteIcon::ALL;
@@ -68,6 +71,28 @@ impl PdfCraftApp {
             }
             #[cfg(target_arch = "wasm32")]
             None => {}
+        }
+    }
+
+    /// Thai edition: ask for a picture to fill the comment Comment Properties is open for; it
+    /// goes on with OK.
+    fn pick_fill_picture(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::file_filter::AddFilterAnyCase as _;
+            let target = self.active_ids().map(|(_, id)| id);
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title(tl!("Choose picture…").trim_end_matches('…'))
+                .add_filter_any_case(tl!("Images"), &pdfcraft_engine::IMAGE_EXTENSIONS);
+            self.ask_one(crate::pickers::Ask::File(dialog), target, move |app, p| match std::fs::read(&p) {
+                Ok(bytes) => {
+                    if let Some(d) = app.comment_props.as_mut() {
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        d.picture = Some(Some(pdfcraft_engine::MarkFile { name, bytes: std::sync::Arc::new(bytes), page: 0 }));
+                    }
+                }
+                Err(e) => app.notify_fmt("Couldn't read {name}: {e}", &[("name", &p.display().to_string()), ("e", &e.to_string())]),
+            });
         }
     }
 
@@ -189,7 +214,8 @@ impl PdfCraftApp {
         let selection = self.views.get(i).map(|v| &v.comments).filter(|c| c.is_selected((page, index))).map(|c| c.selection()).unwrap_or_default();
         let others =
             selection.into_iter().filter(|k| *k != (page, index)).filter_map(|(pg, ix)| doc.comment_props(pg, ix).map(|c| (pg, ix, c))).collect();
-        self.comment_props = Some(PropsDraft { page, index, tab: PropsTab::Appearance, original: p.clone(), edited: p, make_default: false, others });
+        self.comment_props =
+            Some(PropsDraft { page, index, tab: PropsTab::Appearance, original: p.clone(), edited: p, make_default: false, others, picture: None });
         self.dialog = Some(crate::Dialog::CommentProps);
     }
 }
@@ -235,6 +261,10 @@ pub fn edits(d: &PropsDraft) -> Vec<Edit> {
             continue;
         }
         changes(o, e, page, index, t, &mut out);
+        // Thai edition: the picture fill, for each rectangle, oval or polygon.
+        if let Some(picture) = d.picture.as_ref().filter(|_| t.restylable && t.hatchable) {
+            out.push(Edit::FillPictureAnnotation { page, index, picture: picture.clone() });
+        }
     }
     for &(page, index, t) in &targets {
         if !o.locked && e.locked && !t.locked {
@@ -359,6 +389,8 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
     ui.separator();
     ui.add_space(6.0);
     let e = &mut d.edited;
+    let picture = &mut d.picture;
+    let mut pick_picture = false;
     match d.tab {
         PropsTab::Appearance => {
             if !e.restylable {
@@ -426,6 +458,24 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                             })
                             .response
                             .labelled_by(label.id);
+                        ui.end_row();
+                        // Thai edition: a picture covering the shape, clipped to its outline.
+                        ui.label(tl!("Picture fill"));
+                        ui.horizontal(|ui| {
+                            let has = picture.as_ref().map_or(e.fill_picture, Option::is_some);
+                            let shown = match picture {
+                                Some(Some(f)) => f.name.clone(),
+                                _ if has => tl!("Picture").to_string(),
+                                _ => tl!("None").to_string(),
+                            };
+                            ui.label(shown);
+                            if ui.button(tl!("Choose picture…")).clicked() {
+                                pick_picture = true;
+                            }
+                            if has && ui.button(tl!("Remove")).clicked() {
+                                *picture = Some(None);
+                            }
+                        });
                         ui.end_row();
                     }
                     if let Some(size) = e.font_size.as_mut() {
@@ -548,5 +598,8 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
             cancel = true;
         }
     });
+    if pick_picture {
+        app.pick_fill_picture();
+    }
     (apply, cancel)
 }

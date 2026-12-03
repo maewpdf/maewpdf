@@ -1099,7 +1099,7 @@ fn draw_box(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) ->
     let w = context.width;
     let c = &mut drawing.content;
     let fill = interior_color(d, None);
-    if stroke.is_none() && fill.is_none() && crate::Hatch::of(d).is_none() {
+    if stroke.is_none() && fill.is_none() && crate::Hatch::of(d).is_none() && !d.contains(b"PCFillPicture") {
         return Some(());
     }
     // A plain square or circle lies within /Rect less /RD (Table 180), its stroke centred
@@ -1135,8 +1135,44 @@ fn draw_box(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) ->
         (false, true) => "S\n",
         (false, false) => "n\n",
     });
+    let pictured = fill_picture_ops(d, &path, [x0, y0, x1, y1], &mut drawing.resources);
+    let c = &mut drawing.content;
+    c.push_str(&pictured);
     c.push_str(&hatch_ops(d, &path, rect, stroke));
+    // The outline again, over the picture, which covered its inner half.
+    if !pictured.is_empty() && stroke.is_some() && w > 0.0 {
+        c.push_str(&format!("{path}S\n"));
+    }
     Some(())
+}
+
+/// Thai edition: comment `d`'s picture fill (`/PCFillPicture`, an image or a form XObject of
+/// `/PCFillPictureSize` points), drawn to cover `bounds` keeping its shape, centred, and clipped to
+/// `path` (the outline as drawn); the picture goes into `resources` as `/FillPic`. Nothing without
+/// one, or without a size or a box to draw in.
+fn fill_picture_ops(d: &Dict, path: &str, bounds: [f64; 4], resources: &mut Dict) -> String {
+    let Some(pic) = d.get(b"PCFillPicture").and_then(Object::as_ref) else { return String::new() };
+    let image = matches!(d.get(b"PCFillPictureImage"), Some(Object::Bool(true)));
+    let usable = |v: f64| v.is_finite() && v > 0.0;
+    let Some((w, h)) = nums(d, b"PCFillPictureSize").and_then(|s| match s.as_slice() {
+        [w, h] if usable(*w) && usable(*h) => Some((*w, *h)),
+        _ => None,
+    }) else {
+        return String::new();
+    };
+    let [x0, y0, x1, y1] = bounds;
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    if !(usable(bw) && usable(bh)) {
+        return String::new();
+    }
+    let k = (bw / w).max(bh / h);
+    let (pw, ph) = (w * k, h * k);
+    let (px, py) = (x0 + (bw - pw) / 2.0, y0 + (bh - ph) / 2.0);
+    let Some(place) = picture_place([px, py, px + pw, py + ph], image, Some((w, h))) else { return String::new() };
+    let mut xo = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap_or_else(Dict::new);
+    xo.set(b"FillPic".to_vec(), Object::Ref(pic));
+    resources.set(b"XObject".to_vec(), Object::Dict(xo));
+    format!("q\n{path}W n\n{place}\n/FillPic Do\nQ\n")
 }
 
 /// Thai edition: how far apart a hatch's lines are, in points.
@@ -1270,8 +1306,16 @@ fn draw_polygon(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing
         let bounds = pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
             [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
         });
+        let pictured = fill_picture_ops(d, &path, bounds, &mut drawing.resources);
+        let c = &mut drawing.content;
+        c.push_str(&pictured);
         c.push_str(&hatch_ops(d, &path, bounds, col));
+        // The outline again, over the picture, which covered its inner half.
+        if !pictured.is_empty() && col.is_some() && w > 0.0 {
+            c.push_str(&format!("{path}S\n"));
+        }
     }
+    let c = &mut drawing.content;
     if let Some(ends) = ends {
         let col = col?;
         let (Some(start), Some(end)) = (ends.first(), ends.get(1)) else { return None };

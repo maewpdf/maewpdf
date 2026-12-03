@@ -334,6 +334,8 @@ pub struct Props {
     pub hatchable: bool,
     /// Thai edition: its hatch (`/PCHatch`), `None` for none.
     pub hatch: Option<crate::Hatch>,
+    /// Thai edition: whether it is filled with a picture (`/PCFillPicture`).
+    pub fill_picture: bool,
 }
 
 /// The current properties of the comment at `(page, index)`.
@@ -382,6 +384,7 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
         text_opacity: (subtype == "FreeText").then(|| appearance::part_opacity(d).text),
         hatchable: crate::hatchable(&subtype),
         hatch: crate::Hatch::of(d),
+        fill_picture: d.contains(b"PCFillPicture"),
         subtype,
         endings: line_endings_of(d),
     })

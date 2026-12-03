@@ -47,14 +47,14 @@ pub(crate) use modify::n;
 pub use modify::{
     Arrange, add_reply, add_text_replacement, arrange_annotation, arranged_comment, arranged_position, copyable_comment, deletable,
     delete_annotation, duplicate_annotation, erase_ink, fillable, goes_with, lift_annotation, move_annotation, release_members, set_border_color,
-    set_border_shape, set_contents, set_fill, set_font_size, set_hatch, set_locked, set_marked, set_part_opacity, set_points, set_popup, set_rect,
-    set_review_state, set_style, set_text_font, with_replies_and_popups,
+    set_border_shape, set_contents, set_fill, set_fill_picture, set_font_size, set_hatch, set_locked, set_marked, set_part_opacity, set_points,
+    set_popup, set_rect, set_review_state, set_style, set_text_font, with_replies_and_popups,
 };
 pub use text_font::TextFont;
 pub use threed::{Activation as Activation3d, MAX_MODEL_BYTES, ModelFormat, NewModel3d, PosterPicture, add_3d_model, check_model};
 pub use types::{
-    AttachIcon, BorderShape, FillMark, Hatch, LineEnding, Markup, Meta, NOTE_SIZE, NewAnnotation, NoteIcon, OverlayFont, OverlayLook, ReviewState,
-    Rgb, Shape, StampGroup, StampKind, Style, StyleChange, TextReplacement, hatchable, rect_quad,
+    AttachIcon, BorderShape, FillMark, FillPicture, Hatch, LineEnding, Markup, Meta, NOTE_SIZE, NewAnnotation, NoteIcon, OverlayFont, OverlayLook,
+    ReviewState, Rgb, Shape, StampGroup, StampKind, Style, StyleChange, TextReplacement, hatchable, rect_quad,
 };
 
 pub mod appearance;

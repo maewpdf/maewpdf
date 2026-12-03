@@ -2624,6 +2624,41 @@ fn dark_pixels(a: &mut Automation, doc: u64, r: [u32; 4]) -> usize {
     dark
 }
 
+/// Thai edition: comment_edit fills a rectangle with a picture (drawn over its whole inside and
+/// nowhere else), comment_list reports it, it undoes as one step, and `none` removes it.
+#[test]
+fn a_rectangle_is_filled_with_a_picture_through_the_tools() {
+    let dir = workdir("fill-picture");
+    let mut a = auto(&dir);
+    // A dark 4 × 2 picture.
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 4, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().unwrap().write_image_data(&[20; 4 * 2 * 3]).unwrap();
+    std::fs::write(dir.join("dark.png"), bytes).unwrap();
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "comment_add", json!({ "doc": doc, "page": 1, "type": "rectangle", "rect": [20, 20, 120, 80], "color": "black" }));
+    let find = |a: &mut Automation| {
+        let list = ok(a, "comment_list", json!({ "doc": doc, "page": 1 }));
+        list["comments"].as_array().unwrap().iter().find(|c| c["type"] == "Square").unwrap().clone()
+    };
+    let rect = find(&mut a);
+    assert!(rect.get("fill_picture").is_none());
+    let inside = [30, 30, 110, 70];
+    assert_eq!(dark_pixels(&mut a, doc, inside), 0, "empty before");
+    ok(&mut a, "comment_edit", json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "fill_picture": "dark.png" }));
+    assert_eq!(find(&mut a)["fill_picture"], true);
+    assert_eq!(dark_pixels(&mut a, doc, inside), 80 * 40, "the picture covers the inside");
+    assert_eq!(dark_pixels(&mut a, doc, [130, 20, 190, 80]), 0, "and nothing outside");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change comment properties");
+    assert!(find(&mut a).get("fill_picture").is_none());
+    ok(&mut a, "edit_redo", json!({ "doc": doc }));
+    ok(&mut a, "comment_edit", json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "fill_picture": "none" }));
+    assert!(find(&mut a).get("fill_picture").is_none());
+    assert_eq!(dark_pixels(&mut a, doc, inside), 0, "removed");
+}
+
 /// Thai edition: comment_edit hatches a rectangle (drawn across its inside), comment_list reports
 /// it, `none` removes it, it undoes as one step, and unknown names are refused saying what is.
 #[test]

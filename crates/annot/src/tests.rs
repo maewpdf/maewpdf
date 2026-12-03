@@ -810,6 +810,82 @@ fn shapes_can_be_hatched_and_unhatched() {
     assert!(matches!(set_hatch(&mut doc, 0, l, Some(Hatch::Cross), &meta("")), Err(AnnotError::Invalid(_))));
 }
 
+/// Thai edition: a rectangle, oval or polygon takes a picture fill: drawn clipped to its outline,
+/// covering it and keeping the picture's shape, the outline stroked again over it, kept across a
+/// reopen, and removed again; a line takes none.
+#[test]
+fn shapes_can_be_filled_with_a_picture() {
+    let mut doc = fixture();
+    let mut img = Dict::new();
+    for (k, v) in [("Type", Object::name("XObject")), ("Subtype", Object::name("Image")), ("ColorSpace", Object::name("DeviceRGB"))] {
+        img.set(k.as_bytes().to_vec(), v);
+    }
+    img.set(b"Width".to_vec(), Object::Int(2));
+    img.set(b"Height".to_vec(), Object::Int(1));
+    img.set(b"BitsPerComponent".to_vec(), Object::Int(8));
+    let pic = doc.add(Object::Stream(pdfcraft_cos::Stream::flate(img, &[255, 0, 0, 0, 0, 255])));
+    let picture = FillPicture { xobject: pic, size: (20.0, 10.0), image: true };
+    let r = add_annotation(&mut doc, &new(0, Shape::Rectangle { rect: [10.0, 10.0, 110.0, 110.0] }), &meta("r")).unwrap();
+    assert!(!props(&doc, 0, r).unwrap().fill_picture);
+    set_fill_picture(&mut doc, 0, r, Some(picture), &meta("")).unwrap();
+    let doc2 = reopen(&doc);
+    let d = &list(&doc2, 0)[r];
+    assert!(d.get(b"PCFillPicture").is_some());
+    assert!(props(&doc2, 0, r).unwrap().fill_picture);
+    let ap = ap_content(&doc2, d);
+    assert!(
+        ap.contains(
+            " re
+W n
+"
+        ) && ap.contains("/FillPic Do"),
+        "clipped to the rectangle: {ap}"
+    );
+    // A 2:1 picture covering a square box is as tall as the box and twice as wide, centred.
+    let cm = ap.lines().find(|l| l.ends_with(" cm")).expect("placed");
+    let v: Vec<f64> = cm.split_whitespace().take(6).map(|x| x.parse().unwrap()).collect();
+    assert!((v[0] - 2.0 * v[3]).abs() < 0.01 && v[0] > 100.0, "keeps its shape and covers: {cm}");
+    assert!(((v[4] + v[0] / 2.0) - 60.0).abs() < 0.01, "centred: {cm}");
+    assert!(
+        ap.trim_end().ends_with(
+            "re
+S"
+        ),
+        "the outline is drawn again over it: {ap}"
+    );
+    // None takes it away again.
+    set_fill_picture(&mut doc, 0, r, None, &meta("")).unwrap();
+    assert!(list(&doc, 0)[r].get(b"PCFillPicture").is_none());
+    assert!(!ap_content(&doc, &list(&doc, 0)[r]).contains("FillPic"));
+    // Ovals and polygons are clipped to their own outline.
+    let o = add_annotation(&mut doc, &new(0, Shape::Oval { rect: [10.0, 10.0, 60.0, 60.0] }), &meta("o")).unwrap();
+    set_fill_picture(&mut doc, 0, o, Some(picture), &meta("")).unwrap();
+    assert!(ap_content(&doc, &list(&doc, 0)[o]).contains(
+        " c
+h
+W n
+"
+    ));
+    let vertices = vec![[0.0, 0.0], [50.0, 0.0], [25.0, 40.0]];
+    let g = add_annotation(&mut doc, &new(0, Shape::Polygon { vertices, cloud: false }), &meta("g")).unwrap();
+    set_fill_picture(&mut doc, 0, g, Some(picture), &meta("")).unwrap();
+    assert!(ap_content(&doc, &list(&doc, 0)[g]).contains(
+        "h
+W n
+"
+    ));
+    // Lines have no inside to fill, and a picture without a size is refused.
+    let l = add_annotation(
+        &mut doc,
+        &new(0, Shape::Line { from: [0.0, 0.0], to: [10.0, 10.0], start: LineEnding::None, end: LineEnding::None }),
+        &meta("l"),
+    )
+    .unwrap();
+    assert!(matches!(set_fill_picture(&mut doc, 0, l, Some(picture), &meta("")), Err(AnnotError::Invalid(_))));
+    let flat = FillPicture { size: (0.0, 10.0), ..picture };
+    assert!(matches!(set_fill_picture(&mut doc, 0, r, Some(flat), &meta("")), Err(AnnotError::Invalid(_))));
+}
+
 /// Thai edition: a huge hatched shape draws a bounded number of lines (further apart), not one
 /// every 6 pt across its whole size.
 #[test]
