@@ -388,6 +388,8 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
     });
     ui.separator();
     ui.add_space(6.0);
+    // Thai edition: the line a colour brings back after No line, the one it had or 1 pt.
+    let line_back = d.original.width.filter(|w| *w > 0.0).unwrap_or(1.0);
     let e = &mut d.edited;
     let picture = &mut d.picture;
     let mut pick_picture = false;
@@ -408,7 +410,24 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                         ui.end_row();
                     }
                     ui.label(tl!("Colour"));
-                    if let Some(c) = swatch_grid(ui, e.color) {
+                    // Thai edition: a rectangle, oval or polygon can go without its line (a
+                    // thickness of 0), as its fill can go without a colour.
+                    if e.hatchable && e.width.is_some() {
+                        ui.push_id("line-picker", |ui| {
+                            ui.vertical(|ui| {
+                                let none = e.width.is_some_and(|w| w <= 0.0);
+                                if ui.selectable_label(none, tl!("No line")).clicked() {
+                                    e.width = Some(0.0);
+                                }
+                                if let Some(c) = swatch_grid(ui, e.color) {
+                                    e.color = Some(c);
+                                    if none {
+                                        e.width = Some(line_back);
+                                    }
+                                }
+                            });
+                        });
+                    } else if let Some(c) = swatch_grid(ui, e.color) {
                         e.color = Some(c);
                     }
                     ui.end_row();
@@ -533,7 +552,8 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                     if let Some(f) = e.fill_opacity.as_mut() {
                         percent(ui, tl!("Fill opacity"), f, fill);
                     }
-                    let min_width = if e.font_size.is_some() { 0.0 } else { 0.5 };
+                    // A rectangle, oval or polygon goes to 0 too: No line (Thai edition).
+                    let min_width = if e.font_size.is_some() || e.hatchable { 0.0 } else { 0.5 };
                     if let Some(w) = e.width.as_mut() {
                         ui.label(tl!("Thickness"));
                         ui.add(egui::Slider::new(w, min_width..=crate::comments::MAX_LINE_WIDTH).step_by(0.5).suffix(" pt"));

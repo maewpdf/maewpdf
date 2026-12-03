@@ -1443,6 +1443,34 @@ fn comment_properties_fill_a_rectangle_with_a_picture() {
     assert!(!doc.comment_props(0, 0).unwrap().fill_picture, "removed");
 }
 
+/// Thai edition: Comment Properties' No line takes a rectangle's line away (a thickness of 0),
+/// and picking a line colour again brings the line back at the thickness it had.
+#[test]
+fn comment_properties_take_a_rectangles_line_away() {
+    let mut h = harness(|app| app.set_option("quick", "square").unwrap());
+    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
+    let width = |h: &Harness<'static, PdfCraftApp>| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().comment_props(0, 0).unwrap().width
+    };
+    assert_eq!(width(&h), Some(2.0));
+    h.state_mut().open_comment_props(0, 0);
+    h.run_steps(2);
+    h.get_by_label("No line").click();
+    h.run_steps(1);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(width(&h), Some(0.0), "no line");
+    h.state_mut().open_comment_props(0, 0);
+    h.run_steps(2);
+    // The first grid is the line's colour; the second, the fill's.
+    h.query_all_by_label("Red").next().expect("a line colour").click();
+    h.run_steps(1);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert!(width(&h).is_some_and(|w| w > 0.0), "the line is back: {:?}", width(&h));
+}
+
 #[test]
 fn comment_properties_change_appearance_and_author() {
     let mut h = harness(|app| app.set_option("quick", "square").unwrap());
