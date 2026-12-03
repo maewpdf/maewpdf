@@ -40,6 +40,21 @@ pub(crate) fn parse_color(s: &str) -> Result<Rgb> {
     Ok([c(0), c(2), c(4)])
 }
 
+/// Thai edition: each hatch and the name comment_edit and comment_list use for it.
+const HATCH_NAMES: [(pdfcraft_engine::Hatch, &str); 6] = [
+    (pdfcraft_engine::Hatch::Diagonal, "diagonal"),
+    (pdfcraft_engine::Hatch::BackDiagonal, "back_diagonal"),
+    (pdfcraft_engine::Hatch::DiagonalCross, "diagonal_cross"),
+    (pdfcraft_engine::Hatch::Cross, "cross"),
+    (pdfcraft_engine::Hatch::Horizontal, "horizontal"),
+    (pdfcraft_engine::Hatch::Vertical, "vertical"),
+];
+
+/// The tools' name for hatch `h`.
+fn hatch_name(h: pdfcraft_engine::Hatch) -> &'static str {
+    HATCH_NAMES.iter().find(|(k, _)| *k == h).map_or("diagonal", |(_, n)| n)
+}
+
 const ENDING_NAMES: &str = "None, Square, Circle, Diamond, OpenArrow, ClosedArrow, Butt, ROpenArrow, RClosedArrow, Slash";
 
 fn line_endings(a: &Args) -> Result<Option<Vec<LineEnding>>> {
@@ -226,6 +241,10 @@ impl Automation {
                 }
                 if let Some(t) = p.text_opacity {
                     v["text_opacity"] = json!(t);
+                }
+                // Thai edition: a rectangle's, oval's or polygon's hatch, as comment_edit takes it.
+                if let Some(h) = p.hatch {
+                    v["hatch"] = json!(hatch_name(h));
                 }
             }
             // A line's ends, the corners of connected lines, a polygon or a cloud, or a callout's
@@ -764,6 +783,18 @@ impl Automation {
         if let Some(f) = a.opt_str("fill")? {
             let fill = if f.eq_ignore_ascii_case("none") { None } else { Some(parse_color(f)?) };
             edits.push(Edit::FillAnnotation { page, index, fill });
+        }
+        if let Some(h) = a.opt_str("hatch")? {
+            let hatch = if h.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                let allowed: Vec<&str> = HATCH_NAMES.iter().map(|(_, n)| *n).collect();
+                Some(
+                    pdfcraft_engine::Hatch::parse(h)
+                        .ok_or_else(|| ToolError::InvalidArgs(format!("unknown hatch {h:?}: use none, {}", allowed.join(", "))))?,
+                )
+            };
+            edits.push(Edit::HatchAnnotation { page, index, hatch });
         }
         if let Some(c) = a.opt_str("border_color")? {
             let color = if c.eq_ignore_ascii_case("text") { None } else { Some(parse_color(c)?) };

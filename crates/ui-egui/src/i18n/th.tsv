@@ -3318,3 +3318,13 @@ error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟ
 	Clear formatting	ล้างรูปแบบ
 	Back to TH Sarabun PSK in black: not bold, italic or underlined, nor raised or lowered. The size stays.	กลับเป็น TH Sarabun PSK สีดำ ไม่หนา ไม่เอียง ไม่มีเส้นใต้ และไม่เป็นตัวยกหรือตัวห้อย ขนาดตัวอักษรคงเดิม
 	Click, then click a field to give it this field's look: font, size, colours, border and alignment. Double-click to format several fields; Esc stops.	คลิก แล้วคลิกช่องอื่นเพื่อให้ได้รูปแบบเดียวกับช่องนี้ ทั้งฟอนต์ ขนาด สี เส้นขอบ และการจัดชิด ดับเบิลคลิกเพื่อใช้กับหลายช่อง กด Esc เพื่อหยุด
+	Hatch	ลายเส้น
+	Diagonal lines	เส้นเฉียง
+	Back diagonal lines	เส้นเฉียงกลับ
+	Diagonal crosshatch	เส้นเฉียงไขว้
+	Horizontal lines	เส้นแนวนอน
+	Vertical lines	เส้นแนวตั้ง
+	In {all} › {tool}: click each corner, double-click to finish. Set the drawing scale first for real sizes.	อยู่ใน {all} › {tool} คลิกทีละมุม แล้วดับเบิลคลิกเพื่อจบ ตั้งมาตราส่วนแบบก่อนจะได้ขนาดจริง
+	Lines across a shape, as plans mark an area: right-click a rectangle, oval or polygon › {item} › {hatch}.	ลายเส้นในรูปทรงแบบที่ใช้ในแปลน: คลิกขวาที่สี่เหลี่ยม วงรี หรือรูปหลายเหลี่ยม › {item} › {hatch}
+	Only one page shows?	เห็นแค่หน้าเดียว?
+	Click the page display button at the bottom right › {fit}, or tick {continuous}.	กดปุ่มการแสดงหน้าที่มุมขวาล่าง › {fit} หรือติ๊ก {continuous}

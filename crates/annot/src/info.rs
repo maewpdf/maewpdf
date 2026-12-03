@@ -330,6 +330,10 @@ pub struct Props {
     pub fill_opacity: Option<f64>,
     /// How opaque a text box's, typewriter text's or callout's text is drawn.
     pub text_opacity: Option<f64>,
+    /// Thai edition: whether the comment can be hatched (see [`crate::hatchable`]).
+    pub hatchable: bool,
+    /// Thai edition: its hatch (`/PCHatch`), `None` for none.
+    pub hatch: Option<crate::Hatch>,
 }
 
 /// The current properties of the comment at `(page, index)`.
@@ -376,6 +380,8 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
         border_shape: (subtype == "FreeText" && !d.contains(b"CL")).then(|| BorderShape::of(d)),
         fill_opacity: fillable(&subtype).then(|| appearance::part_opacity(d).fill),
         text_opacity: (subtype == "FreeText").then(|| appearance::part_opacity(d).text),
+        hatchable: crate::hatchable(&subtype),
+        hatch: crate::Hatch::of(d),
         subtype,
         endings: line_endings_of(d),
     })

@@ -1099,7 +1099,7 @@ fn draw_box(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) ->
     let w = context.width;
     let c = &mut drawing.content;
     let fill = interior_color(d, None);
-    if stroke.is_none() && fill.is_none() {
+    if stroke.is_none() && fill.is_none() && crate::Hatch::of(d).is_none() {
         return Some(());
     }
     // A plain square or circle lies within /Rect less /RD (Table 180), its stroke centred
@@ -1113,7 +1113,7 @@ fn draw_box(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) ->
     if let Some(s) = stroke {
         c.push_str(&format!("{}{} w\n{}", rg_stroke(s), n(w), dash(d)));
     }
-    if let Some(intensity) = context.cloud {
+    let path = if let Some(intensity) = context.cloud {
         let bump = cloud_bump(w, intensity);
         let inner = cloud_inner(d, rect, bump, w)?;
         let pts = if subtype == b"Square" {
@@ -1121,19 +1121,56 @@ fn draw_box(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) ->
         } else {
             ellipse_points(inner, bump)
         };
-        c.push_str(&format!("1 j\n{}", cloud_path(&pts, bump)));
+        c.push_str("1 j\n");
+        cloud_path(&pts, bump)
     } else if subtype == b"Square" {
-        c.push_str(&format!("{} {} {} {} re\n", n(x0), n(y0), n(x1 - x0), n(y1 - y0)));
+        format!("{} {} {} {} re\n", n(x0), n(y0), n(x1 - x0), n(y1 - y0))
     } else {
-        c.push_str(&ellipse(x0, y0, x1, y1));
-    }
+        ellipse(x0, y0, x1, y1)
+    };
+    c.push_str(&path);
     c.push_str(match (fill.is_some(), stroke.is_some() && w > 0.0) {
         (true, true) => "B\n",
         (true, false) => "f\n",
         (false, true) => "S\n",
         (false, false) => "n\n",
     });
+    c.push_str(&hatch_ops(d, &path, rect, stroke));
     Some(())
+}
+
+/// Thai edition: how far apart a hatch's lines are, in points.
+pub const HATCH_GAP: f64 = 6.0;
+
+/// Thai edition: the most lines one hatch draws in one direction; a larger shape gets them
+/// further apart.
+const MAX_HATCH_LINES: f64 = 4000.0;
+
+/// Thai edition: the lines of comment `d`'s `/PCHatch` across `bounds`, clipped to `path` (the
+/// outline as drawn), in the line colour `stroke` (black without one), or nothing.
+fn hatch_ops(d: &Dict, path: &str, bounds: [f64; 4], stroke: Option<Rgb>) -> String {
+    let Some(hatch) = crate::Hatch::of(d) else { return String::new() };
+    let [x0, y0, x1, y1] = bounds;
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // Half the diagonal: lines through the centre this long, set out this far, cover the box.
+    let reach = (x1 - x0).hypot(y1 - y0) / 2.0;
+    if !reach.is_finite() || !cx.is_finite() || !cy.is_finite() || reach <= 0.0 {
+        return String::new();
+    }
+    let gap = HATCH_GAP.max(2.0 * reach / MAX_HATCH_LINES);
+    // At most MAX_HATCH_LINES / 2 either side (`gap` bounds it), so the cast is in range.
+    let steps = (reach / gap).ceil() as i64;
+    let mut out = format!("q\n{path}W n\n{}0.6 w 0 J [] 0 d\n", rg_stroke(stroke.unwrap_or([0.0; 3])));
+    for &(dx, dy) in hatch.directions() {
+        // Lines run along (dx, dy), `gap` apart along its normal (-dy, dx).
+        for i in -steps..=steps {
+            let k = i as f64 * gap;
+            let (px, py) = (cx - dy * k, cy + dx * k);
+            out.push_str(&format!("{} {} m {} {} l\n", n(px - dx * reach), n(py - dy * reach), n(px + dx * reach), n(py + dy * reach)));
+        }
+    }
+    out.push_str("S\nQ\n");
+    out
 }
 
 fn draw_line(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) -> Option<()> {
@@ -1210,22 +1247,31 @@ fn draw_polygon(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing
     if let Some(s) = col {
         c.push_str(&format!("{}{} w 1 J 1 j\n{}", rg_stroke(s), n(w), dash(d)));
     }
-    if let Some(intensity) = context.cloud {
-        c.push_str(&cloud_path(&pts, cloud_bump(w, intensity)));
+    let path = if let Some(intensity) = context.cloud {
+        cloud_path(&pts, cloud_bump(w, intensity))
     } else {
+        let mut path = String::new();
         for (i, p) in pts.iter().enumerate() {
-            c.push_str(&format!("{} {} {}\n", n(p.0), n(p.1), if i == 0 { "m" } else { "l" }));
+            path.push_str(&format!("{} {} {}\n", n(p.0), n(p.1), if i == 0 { "m" } else { "l" }));
         }
         if closed {
-            c.push_str("h\n");
+            path.push_str("h\n");
         }
-    }
+        path
+    };
+    c.push_str(&path);
     c.push_str(match (fill.is_some(), col.is_some() && w > 0.0) {
         (true, true) => "B\n",
         (true, false) => "f\n",
         (false, true) => "S\n",
         (false, false) => "n\n",
     });
+    if closed {
+        let bounds = pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
+            [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+        });
+        c.push_str(&hatch_ops(d, &path, bounds, col));
+    }
     if let Some(ends) = ends {
         let col = col?;
         let (Some(start), Some(end)) = (ends.first(), ends.get(1)) else { return None };

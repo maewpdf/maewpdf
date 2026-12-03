@@ -1502,6 +1502,33 @@ pub fn set_fill(doc: &mut Document, page: usize, index: usize, fill: Option<Rgb>
     redraw_or_restore(doc, r, before)
 }
 
+/// Thai edition: hatch a rectangle, oval or polygon comment with `hatch`, or remove its hatch
+/// (`None`), and redraw its appearance.
+pub fn set_hatch(doc: &mut Document, page: usize, index: usize, hatch: Option<crate::Hatch>, meta: &Meta) -> Result<(), AnnotError> {
+    let (_, r) = annot_ref(doc, page, index)?;
+    unlocked(doc, r)?;
+    let d = annot_dict(doc, r);
+    let subtype = String::from_utf8_lossy(d.name(b"Subtype").unwrap_or_default()).into_owned();
+    if !crate::hatchable(&subtype) {
+        return Err(AnnotError::Invalid("only rectangles, ovals and polygons can be hatched".into()));
+    }
+    // Check before changing anything: a stale appearance would contradict the new hatch.
+    if !crate::draw::can_draw(doc, &d) {
+        return Err(AnnotError::Unsupported(subtype));
+    }
+    let before = d;
+    doc.update_dict(r, |d| {
+        match hatch {
+            Some(h) => d.set(b"PCHatch".to_vec(), Object::name(h.name())),
+            None => {
+                d.remove(b"PCHatch");
+            }
+        }
+        touch(d, meta);
+    })?;
+    redraw_or_restore(doc, r, before)
+}
+
 /// Draw a rectangle's, oval's, polygon's or text box's fill, or a text box's text, at an
 /// opacity of its own (0–1), its line or border keeping the comment's (`/CA`), and redraw it.
 /// `None` leaves that part as it is drawn now. The fill goes in `/ca` (PDF 2.0's opacity for

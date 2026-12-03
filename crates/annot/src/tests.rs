@@ -763,6 +763,65 @@ fn parts_are_drawn_at_opacities_of_their_own() {
     );
 }
 
+/// Thai edition: a rectangle, oval or polygon takes a hatch, drawn inside its outline in its line
+/// colour, kept across a reopen, and removed again; a line takes none.
+#[test]
+fn shapes_can_be_hatched_and_unhatched() {
+    let mut doc = fixture();
+    let r = add_annotation(&mut doc, &new(0, Shape::Rectangle { rect: [10.0, 10.0, 110.0, 60.0] }), &meta("r")).unwrap();
+    let p = props(&doc, 0, r).unwrap();
+    assert!(p.hatchable);
+    assert_eq!(p.hatch, None);
+    let plain = ap_content(&doc, &list(&doc, 0)[r]);
+    assert!(!plain.contains(" W n"), "no hatch yet: {plain}");
+    set_hatch(&mut doc, 0, r, Some(Hatch::Diagonal), &meta("")).unwrap();
+    let doc2 = reopen(&doc);
+    let d = &list(&doc2, 0)[r];
+    assert_eq!(d.name(b"PCHatch"), Some(&b"Diagonal"[..]));
+    let ap = ap_content(&doc2, d);
+    // Clipped to the outline, then lines (about 6 pt apart across a 100 × 50 box) stroked once.
+    assert!(ap.contains(" re\nW n\n"), "clipped to the rectangle: {ap}");
+    let lines = ap.matches(" m ").count();
+    assert!((18..=40).contains(&lines), "{lines} lines: {ap}");
+    assert!(ap.trim_end().ends_with("S\nQ"), "{ap}");
+    assert_eq!(props(&doc2, 0, r).unwrap().hatch, Some(Hatch::Diagonal));
+    // A grid draws both ways; none takes it away again.
+    set_hatch(&mut doc, 0, r, Some(Hatch::Cross), &meta("")).unwrap();
+    assert!(ap_content(&doc, &list(&doc, 0)[r]).matches(" m ").count() > lines);
+    set_hatch(&mut doc, 0, r, None, &meta("")).unwrap();
+    assert!(list(&doc, 0)[r].get(b"PCHatch").is_none());
+    assert!(!ap_content(&doc, &list(&doc, 0)[r]).contains(" W n"));
+    // Ovals and polygons are clipped to their own outline.
+    let o = add_annotation(&mut doc, &new(0, Shape::Oval { rect: [10.0, 10.0, 60.0, 60.0] }), &meta("o")).unwrap();
+    set_hatch(&mut doc, 0, o, Some(Hatch::Horizontal), &meta("")).unwrap();
+    assert!(ap_content(&doc, &list(&doc, 0)[o]).contains(" c\nh\nW n\n"));
+    let vertices = vec![[0.0, 0.0], [50.0, 0.0], [25.0, 40.0]];
+    let g = add_annotation(&mut doc, &new(0, Shape::Polygon { vertices, cloud: false }), &meta("g")).unwrap();
+    set_hatch(&mut doc, 0, g, Some(Hatch::DiagonalCross), &meta("")).unwrap();
+    assert!(ap_content(&doc, &list(&doc, 0)[g]).contains("h\nW n\n"));
+    // Lines have no inside to hatch.
+    let l = add_annotation(
+        &mut doc,
+        &new(0, Shape::Line { from: [0.0, 0.0], to: [10.0, 10.0], start: LineEnding::None, end: LineEnding::None }),
+        &meta("l"),
+    )
+    .unwrap();
+    assert!(!props(&doc, 0, l).unwrap().hatchable);
+    assert!(matches!(set_hatch(&mut doc, 0, l, Some(Hatch::Cross), &meta("")), Err(AnnotError::Invalid(_))));
+}
+
+/// Thai edition: a huge hatched shape draws a bounded number of lines (further apart), not one
+/// every 6 pt across its whole size.
+#[test]
+fn a_huge_hatch_stays_bounded() {
+    let mut doc = fixture();
+    let r = add_annotation(&mut doc, &new(0, Shape::Rectangle { rect: [0.0, 0.0, 1.0e6, 1.0e6] }), &meta("r")).unwrap();
+    set_hatch(&mut doc, 0, r, Some(Hatch::DiagonalCross), &meta("")).unwrap();
+    let lines = ap_content(&doc, &list(&doc, 0)[r]).matches(" m ").count();
+    // MAX_HATCH_LINES a direction, and one more each side for rounding.
+    assert!(lines <= 2 * 4003, "{lines}");
+}
+
 #[test]
 fn shapes_can_be_filled_and_unfilled() {
     let mut doc = fixture();

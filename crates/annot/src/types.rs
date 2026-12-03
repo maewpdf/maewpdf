@@ -650,6 +650,81 @@ impl Default for Style {
     }
 }
 
+/// Thai edition: lines drawn across a rectangle, oval or polygon comment inside its outline, as
+/// plans and drawings mark an area (PdfCraft's `/PCHatch`, absent for none). They are drawn in
+/// the comment's line colour over its fill; other apps that redraw the comment leave them out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hatch {
+    /// `/` lines.
+    Diagonal,
+    /// `\` lines.
+    BackDiagonal,
+    /// Both diagonals.
+    DiagonalCross,
+    /// Horizontal and vertical lines: a grid.
+    Cross,
+    Horizontal,
+    Vertical,
+}
+
+impl Hatch {
+    pub const ALL: [Hatch; 6] = [Hatch::Diagonal, Hatch::BackDiagonal, Hatch::DiagonalCross, Hatch::Cross, Hatch::Horizontal, Hatch::Vertical];
+
+    /// The name written in `/PCHatch` and taken by the automation tools.
+    pub fn name(self) -> &'static str {
+        match self {
+            Hatch::Diagonal => "Diagonal",
+            Hatch::BackDiagonal => "BackDiagonal",
+            Hatch::DiagonalCross => "DiagonalCross",
+            Hatch::Cross => "Cross",
+            Hatch::Horizontal => "Horizontal",
+            Hatch::Vertical => "Vertical",
+        }
+    }
+
+    /// What the interface calls it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Hatch::Diagonal => "Diagonal lines",
+            Hatch::BackDiagonal => "Back diagonal lines",
+            Hatch::DiagonalCross => "Diagonal crosshatch",
+            Hatch::Cross => "Grid",
+            Hatch::Horizontal => "Horizontal lines",
+            Hatch::Vertical => "Vertical lines",
+        }
+    }
+
+    /// A name as [`Self::name`] gives it, in any case, with or without `_` (`back_diagonal`).
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.replace('_', "");
+        Self::ALL.into_iter().find(|h| h.name().eq_ignore_ascii_case(&s))
+    }
+
+    /// The hatch of comment `d` (`/PCHatch`), if any.
+    pub fn of(d: &Dict) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| d.name(b"PCHatch") == Some(h.name().as_bytes()))
+    }
+
+    /// The directions its lines run, as unit vectors.
+    pub(crate) fn directions(self) -> &'static [(f64, f64)] {
+        const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
+        match self {
+            Hatch::Diagonal => &[(D, D)],
+            Hatch::BackDiagonal => &[(D, -D)],
+            Hatch::DiagonalCross => &[(D, D), (D, -D)],
+            Hatch::Cross => &[(1.0, 0.0), (0.0, 1.0)],
+            Hatch::Horizontal => &[(1.0, 0.0)],
+            Hatch::Vertical => &[(0.0, 1.0)],
+        }
+    }
+}
+
+/// Whether a comment of `subtype` can be hatched: a rectangle, an oval or a polygon (an area
+/// measurement is one).
+pub fn hatchable(subtype: &str) -> bool {
+    matches!(subtype, "Square" | "Circle" | "Polygon")
+}
+
 /// The shape of a text box's or typewriter text's border (PdfCraft's `/PCBorderShape`, absent for
 /// a rectangle). An oval or a circle goes around the text box, which keeps its place: `/Rect`
 /// grows to hold it, centred on the text box, and `/RD` says where the text box is inside

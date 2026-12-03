@@ -1660,6 +1660,25 @@ fn tips(ctx: &egui::Context, tab: usize) -> Vec<Tip> {
             tip("arrow-up-down", tl!("Guides").into(), tl!("Drag one out of a ruler; drag it back to remove it."), String::new()),
             tip("paint-bucket", tl!("Cover the background").into(), tl!("Cover old text; the dropper picks the paper's colour."), String::new()),
             tip("layers", tl!("Arrange").into(), &crate::i18n::fmt(tl!("Right-click a box › {item}."), &[("item", tl!("Arrange"))]), String::new()),
+            // Thai edition: what users asked for without knowing it was there (2026-12).
+            tip(
+                "pentagon",
+                command("measure.area"),
+                &crate::i18n::fmt(
+                    tl!("In {all} › {tool}: click each corner, double-click to finish. Set the drawing scale first for real sizes."),
+                    &[("all", tl!("All tools")), ("tool", tl!("Measure objects"))],
+                ),
+                String::new(),
+            ),
+            tip(
+                "hash",
+                tl!("Hatch").into(),
+                &crate::i18n::fmt(
+                    tl!("Lines across a shape, as plans mark an area: right-click a rectangle, oval or polygon › {item} › {hatch}."),
+                    &[("item", tl!("Properties…").trim_end_matches('…')), ("hatch", tl!("Hatch"))],
+                ),
+                String::new(),
+            ),
         ],
         2 => vec![
             tip("scan-text", command("ocr.recognize"), tl!("Makes a scan searchable and copyable. Choose Thai first."), String::new()),
@@ -1693,6 +1712,16 @@ fn tips(ctx: &egui::Context, tab: usize) -> Vec<Tip> {
                 keys("view.split"),
             ),
             tip("moon", tl!("Light or dark").into(), tl!("Click the theme button at the top right."), String::new()),
+            // Thai edition: Fit one full page shows one page at a time, and the next seems gone.
+            tip(
+                "maximize-2",
+                tl!("Only one page shows?").into(),
+                &crate::i18n::fmt(
+                    tl!("Click the page display button at the bottom right › {fit}, or tick {continuous}."),
+                    &[("fit", tl!("Fit to width scrolling")), ("continuous", tl!("Continuous scrolling"))],
+                ),
+                String::new(),
+            ),
             tip("zoom-in", tl!("Zoom").into(), tl!("Hold the key and roll the mouse wheel."), format!("{ctrl} + {}", tl!("wheel"))),
             tip(
                 "hand",

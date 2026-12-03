@@ -267,6 +267,7 @@ impl Edit {
             Edit::ResizeAnnotation { .. } => Label::of("Resize comment"),
             Edit::StyleAnnotation { .. }
             | Edit::FillAnnotation { .. }
+            | Edit::HatchAnnotation { .. }
             | Edit::PartOpacity { .. }
             | Edit::FontSizeAnnotation { .. }
             | Edit::FontAnnotation { .. }

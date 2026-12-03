@@ -259,6 +259,9 @@ fn changes(o: &CommentProps, e: &CommentProps, page: usize, index: usize, t: &Co
     if t.restylable && t.fillable && e.fill != o.fill {
         out.push(Edit::FillAnnotation { page, index, fill: e.fill });
     }
+    if t.restylable && t.hatchable && e.hatch != o.hatch {
+        out.push(Edit::HatchAnnotation { page, index, hatch: e.hatch });
+    }
     // After the opacity, which is the whole comment's: the parts shown are set again. Which
     // parts show is the comment's own once the draft's fill and line width are on it, so another
     // selected comment without a border or a fill keeps one opacity for the whole comment.
@@ -407,6 +410,22 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                         if let Some(f) = crate::comments::fill_picker(ui, e.fill) {
                             e.fill = f;
                         }
+                        ui.end_row();
+                    }
+                    // Thai edition: lines across a rectangle, oval or polygon, as plans mark an area.
+                    if e.hatchable {
+                        let label = ui.label(tl!("Hatch"));
+                        let shown = e.hatch.map_or(tl!("None"), |h| tl!(h.label()));
+                        craft_ui::ComboBox::from_id_salt("comment-hatch")
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut e.hatch, None, tl!("None"));
+                                for h in pdfcraft_engine::Hatch::ALL {
+                                    ui.selectable_value(&mut e.hatch, Some(h), tl!(h.label()));
+                                }
+                            })
+                            .response
+                            .labelled_by(label.id);
                         ui.end_row();
                     }
                     if let Some(size) = e.font_size.as_mut() {

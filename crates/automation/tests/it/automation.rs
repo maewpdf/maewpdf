@@ -2604,6 +2604,60 @@ fn text_borders_take_an_oval_or_a_circle_through_the_tools() {
     ));
 }
 
+/// Dark pixels of page 1 at 72 dpi inside `[x0, y0, x1, y1]` (top-left points).
+fn dark_pixels(a: &mut Automation, doc: u64, r: [u32; 4]) -> usize {
+    let png = a.call("page_render", &json!({ "doc": doc, "page": 1, "dpi": 72 })).unwrap();
+    let Content::Png { data, .. } = &png[0] else { panic!("expected an image") };
+    let mut reader = png::Decoder::new(std::io::Cursor::new(data.as_slice())).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut buf).unwrap();
+    let channels = frame.color_type.samples();
+    let mut dark = 0;
+    for y in r[1]..r[3] {
+        for x in r[0]..r[2] {
+            let at = (y as usize * frame.width as usize + x as usize) * channels;
+            if buf.get(at..at + 3).is_some_and(|p| p.iter().all(|v| *v < 128)) {
+                dark += 1;
+            }
+        }
+    }
+    dark
+}
+
+/// Thai edition: comment_edit hatches a rectangle (drawn across its inside), comment_list reports
+/// it, `none` removes it, it undoes as one step, and unknown names are refused saying what is.
+#[test]
+fn a_rectangle_is_hatched_through_the_tools() {
+    let dir = workdir("hatch");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "comment_add", json!({ "doc": doc, "page": 1, "type": "rectangle", "rect": [20, 20, 120, 80], "color": "black" }));
+    let find = |a: &mut Automation| {
+        let list = ok(a, "comment_list", json!({ "doc": doc, "page": 1 }));
+        list["comments"].as_array().unwrap().iter().find(|c| c["type"] == "Square").unwrap().clone()
+    };
+    let rect = find(&mut a);
+    assert!(rect.get("hatch").is_none());
+    // The inside, clear of the border.
+    let inside = [30, 30, 110, 70];
+    assert_eq!(dark_pixels(&mut a, doc, inside), 0, "empty before");
+    ok(&mut a, "comment_edit", json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "hatch": "back_diagonal" }));
+    assert_eq!(find(&mut a)["hatch"], "back_diagonal");
+    assert!(dark_pixels(&mut a, doc, inside) > 100, "lines drawn across the inside");
+    // Nothing outside the rectangle.
+    assert_eq!(dark_pixels(&mut a, doc, [130, 20, 190, 80]), 0);
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change comment properties");
+    assert!(find(&mut a).get("hatch").is_none());
+    ok(&mut a, "edit_redo", json!({ "doc": doc }));
+    ok(&mut a, "comment_edit", json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "hatch": "none" }));
+    assert!(find(&mut a).get("hatch").is_none());
+    assert_eq!(dark_pixels(&mut a, doc, inside), 0, "removed");
+    match a.call("comment_edit", &json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "hatch": "zigzag" })) {
+        Err(ToolError::InvalidArgs(m)) => assert!(m.contains("diagonal"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A rectangle's fill and a text box's text each take an opacity of their own through the tools
 /// (the line or border keeps the comment's `opacity`); `opacity` sets the whole comment's again.
 #[test]
