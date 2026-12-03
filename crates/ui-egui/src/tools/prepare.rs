@@ -167,6 +167,8 @@ pub struct PrepareView {
     clipboard_mark: Option<String>,
     /// How many times the copied fields have been pasted: each paste lands a step further on.
     pastes: u32,
+    /// The page (0-based) those pastes went onto: a paste on another page starts its steps again.
+    pasted_on: Option<usize>,
     /// The form's names before a paste or a ⌘-drag copy: the fields after it that aren't among
     /// them are the copies, selected once the form is read again.
     select_new: Option<Vec<String>>,
@@ -1012,30 +1014,44 @@ pub(crate) fn copy_selected(ctx: &egui::Context, view: &mut DocView, form: &[For
     prep.clipboard_mark = Some(mark);
     prep.clipboard = picked;
     prep.pastes = 0;
+    prep.pasted_on = None;
     true
 }
 
 /// How far each paste lands from the copied fields, in points, right and down.
 const PASTE_STEP: f64 = 12.0;
 
-/// Thai edition: paste the copied fields as new fields (Paste in the menu, ⌘V), each a step
-/// further right and down than the last paste, on its own page; the copies are selected.
-pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField]) -> bool {
-    let prep = &mut view.prepare;
-    let step = PASTE_STEP * f64::from(prep.pastes.saturating_add(1));
-    let copies: Vec<(String, usize, usize, [f64; 4])> = prep
-        .clipboard
+/// Thai edition: where the copied fields `clipboard` land when pasted on `page` (0-based) after
+/// `pastes` earlier pastes there: on that page, at their own place, a step further right and down
+/// for each paste; a copy on its own page starts one step on, so it never covers its field.
+fn paste_targets(clipboard: &[(String, usize)], form: &[FormField], pastes: u32, page: usize) -> Vec<(String, usize, usize, [f64; 4])> {
+    clipboard
         .iter()
         .filter_map(|(name, wi)| {
             let w = form.iter().find(|f| &f.name == name)?.widgets.get(*wi)?;
+            let own = w.page? == page;
+            let step = PASTE_STEP * f64::from(if own { pastes.saturating_add(1) } else { pastes });
             let r = w.rect;
-            Some((name.clone(), *wi, w.page?, [r[0] + step, r[1] - step, r[2] + step, r[3] - step]))
+            Some((name.clone(), *wi, page, [r[0] + step, r[1] - step, r[2] + step, r[3] - step]))
         })
-        .collect();
+        .collect()
+}
+
+/// Thai edition: paste the copied fields as new fields (Paste in the menu, ⌘V) on the page in
+/// view, each a step further right and down than the last paste there; the copies are selected.
+/// Fields copied on one page paste onto another at the same place.
+pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField]) -> bool {
+    let page = view.current;
+    let prep = &mut view.prepare;
+    if prep.pasted_on != Some(page) {
+        prep.pastes = 0;
+    }
+    let copies = paste_targets(&prep.clipboard, form, prep.pastes, page);
     if copies.is_empty() {
         return false;
     }
     prep.pastes = prep.pastes.saturating_add(1);
+    prep.pasted_on = Some(page);
     prep.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
     view.pending_edit = Some(Edit::CopyFields { copies });
     true
@@ -1126,6 +1142,56 @@ mod tests {
     use egui::pos2;
 
     use super::*;
+
+    /// A text field `name` with one widget on `page` at `rect`.
+    fn text_field(name: &str, page: usize, rect: [f64; 4]) -> FormField {
+        FormField {
+            name: name.into(),
+            obj: pdfcraft_cos::ObjRef::new(4, 0),
+            kind: FormFieldKind::Text,
+            value: Vec::new(),
+            default: Vec::new(),
+            flags: 0,
+            max_len: None,
+            options: Vec::new(),
+            selected: Vec::new(),
+            single_value_is_array: false,
+            da: String::new(),
+            quadding: 0,
+            tooltip: None,
+            widgets: vec![pdfcraft_engine::FormWidget {
+                mouse_up_script: None,
+                obj: pdfcraft_cos::ObjRef::new(4, 0),
+                page: Some(page),
+                rect,
+                on_state: None,
+                state: None,
+                tab: 0,
+                locked: false,
+                hidden: false,
+                read_only: false,
+                rotation: 0,
+                caption: None,
+                list: None,
+                round: false,
+            }],
+            actions: Default::default(),
+            button: None,
+        }
+    }
+
+    /// A field copied on page 1 and pasted while page 3 is in view lands on page 3, at its own
+    /// place; it used to go back onto page 1, out of sight (user report, 2026-11-30).
+    #[test]
+    fn copied_fields_paste_onto_the_page_in_view() {
+        let form = vec![text_field("Name", 0, [100.0, 700.0, 250.0, 720.0])];
+        let clip = vec![("Name".to_string(), 0)];
+        assert_eq!(paste_targets(&clip, &form, 0, 2), vec![("Name".to_string(), 0, 2, [100.0, 700.0, 250.0, 720.0])]);
+        // A second paste there steps on, so the copies don't stack.
+        assert_eq!(paste_targets(&clip, &form, 1, 2)[0].3, [112.0, 688.0, 262.0, 708.0]);
+        // On its own page the first copy already steps off the field.
+        assert_eq!(paste_targets(&clip, &form, 0, 0), vec![("Name".to_string(), 0, 0, [112.0, 688.0, 262.0, 708.0])]);
+    }
 
     #[test]
     fn corner_drags_stretch_freely_and_keep_proportions_with_shift() {
