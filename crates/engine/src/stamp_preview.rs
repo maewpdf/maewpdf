@@ -84,9 +84,8 @@ impl Document {
 }
 
 /// Comments alone on a transparent page, for drawing them where they go while they are moved.
-/// The page beneath keeps showing them where they were until the move is applied: rendering the page
-/// without it would cost a whole page's render at every drag on a heavy plan. Read-only, as
-/// [`StampPreview`] is.
+/// The page beneath them is [`CommentBackground`] (Thai edition), rendered once per drag at up to
+/// one whole-page texture. Read-only, as [`StampPreview`] is.
 pub struct CommentLayer {
     page: usize,
     bytes: Arc<Vec<u8>>,
@@ -135,6 +134,56 @@ impl Document {
             }
             let bytes = write_incremental(&alone, &SaveOptions::default()).map(Arc::new).map_err(|e| e.to_string())?;
             Ok(Some(CommentLayer { page, bytes, config: self.config.clone() }))
+        })?
+    }
+}
+
+/// The page beneath a comment while it is moved (Thai edition): the page without it, drawn as on
+/// screen, so the comment no longer shows where it was while its own layer ([`CommentLayer`])
+/// follows the pointer. Made once per drag; read-only, as [`StampPreview`] is.
+pub struct CommentBackground {
+    page: usize,
+    bytes: Arc<Vec<u8>>,
+    config: RenderConfig,
+}
+
+impl CommentBackground {
+    /// One worker for the page without the comment.
+    pub fn renderer(&self) -> RenderPool {
+        RenderPool::new(self.bytes.clone(), 1, self.config.clone())
+    }
+
+    /// The page without the comment, rendered synchronously with the renderer's normal pixel limits.
+    pub fn render(&self, scale: f32) -> Result<RenderedPage, String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err("preview scale must be finite and positive".into());
+        }
+        guard(|| {
+            let out =
+                PageRenderer::new(self.bytes.clone(), self.config.clone()).render(RenderRequest { page: self.page, scale, ..Default::default() });
+            if let Some(e) = &out.error {
+                return Err(e.clone());
+            }
+            Ok(out)
+        })?
+    }
+}
+
+impl Document {
+    /// `page` without the comment at `index` (and its pop-up and replies), as the page view draws
+    /// it: comments without an appearance of their own get the one the view draws. `None` when the
+    /// comment doesn't exist.
+    pub fn comment_background(&self, page: usize, index: usize) -> Result<Option<CommentBackground>, String> {
+        guard(|| {
+            let editor = self.editor.as_ref().ok_or("the document can't be read")?;
+            if !self.info.annotations.iter().any(|a| a.page == page && a.index == index) {
+                return Ok(None);
+            }
+            let mut background = editor.cos.clone();
+            pdfcraft_annot::lift_annotation(&mut background, page, index).map_err(|e| e.to_string())?;
+            let background = pdfcraft_annot::with_missing_appearances(&background).unwrap_or(background);
+            let bytes = write_incremental(&background, &SaveOptions::default()).map(Arc::new).map_err(|e| e.to_string())?;
+            Ok(Some(CommentBackground { page, bytes, config: self.config.clone() }))
         })?
     }
 }

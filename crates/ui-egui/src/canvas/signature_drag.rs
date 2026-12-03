@@ -29,8 +29,55 @@ pub(crate) struct SignatureDrag {
 struct Moving {
     /// The comment's layer: `from` is its box when the move started.
     layer: StampLayer,
+    /// The page without the comment (Thai edition), so it no longer shows where it was. Until it
+    /// arrives (or when it can't be made) the page raster shows it there, as before.
+    beneath: Option<Beneath>,
     /// Released and applied: keep it where it went until the page shows it there.
     settling: bool,
+}
+
+/// The page beneath a moved comment, rendered once at up to one whole-page texture.
+struct Beneath {
+    renderer: RenderPool,
+    tag: Option<u64>,
+    texture: Option<TextureHandle>,
+    failed: bool,
+}
+
+impl Beneath {
+    /// Ask for the page at `scale`, capped as the stamp's background is, and take it when it
+    /// arrives. Whether it is still on its way.
+    fn update(&mut self, ctx: &egui::Context, page: usize, p: &PageInfo, scale: f32) -> bool {
+        if self.failed {
+            return false;
+        }
+        let scale = scale.min(crate::canvas::BASE_SIDE / p.width.max(p.height).max(1.0));
+        if !(scale.is_finite() && scale > 0.0) {
+            self.failed = true;
+            return false;
+        }
+        let tag = (scale * 1000.0) as u64;
+        if self.tag != Some(tag) {
+            self.renderer.set_queue(vec![RenderRequest { page, scale, tag, preview: true, ..Default::default() }]);
+            self.tag = Some(tag);
+        }
+        if let Some(out) = self.renderer.try_recv()
+            && out.request.tag == tag
+        {
+            if out.error.is_none() {
+                self.texture = Some(ctx.load_texture(
+                    "comment-move-background",
+                    ColorImage::from_rgba_premultiplied([out.width as usize, out.height as usize], &out.rgba),
+                    TextureOptions::LINEAR,
+                ));
+            } else {
+                self.failed = true;
+                self.texture = None;
+            }
+            return false;
+        }
+        self.texture.is_none()
+    }
 }
 
 struct Layers {
@@ -251,13 +298,24 @@ impl SignatureDrag {
                     // isn't drawn in its /Rect, and the frame it follows is that box too.
                     let rotation = doc.info.pages.get(page).map_or(0, |p| p.rotation);
                     let layer = StampLayer { renderer: alone.renderer(), from: a.shown_rect(rotation), tag: None, pixels: None, failed: None };
-                    self.moving = Some((key, Moving { layer, settling: false }));
+                    let beneath = doc.comment_background(page, index).ok().flatten().map(|b| Beneath {
+                        renderer: b.renderer(),
+                        tag: None,
+                        texture: None,
+                        failed: false,
+                    });
+                    self.moving = Some((key, Moving { layer, beneath, settling: false }));
                 }
                 _ => self.no_layer = Some(key),
             }
         }
         let Some(((_, page, _), m)) = self.moving.as_mut() else { return };
         let Some(p) = doc.info.pages.get(*page) else { return };
+        if let Some(b) = m.beneath.as_mut()
+            && b.update(ctx, *page, p, scale)
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
         match m.layer.update(ctx, *page, p, scale) {
             Some(pending) => {
                 if pending {
@@ -284,6 +342,10 @@ impl SignatureDrag {
         let rect = cx.adjusted_rect(a, cv.gesture.as_ref(), cx.ptr.pos, shift, pending);
         let from = cx.xf.user_rect(cx.info, *page, m.layer.from);
         let painter = painter.with_clip_rect(painter.clip_rect().intersect(cx.xf.rect));
+        // The page without it, once its layer is there to draw where it goes.
+        if let (Some(texture), Some(_)) = (m.beneath.as_ref().and_then(|b| b.texture.as_ref()), &m.layer.pixels) {
+            cx.xf.paint_image(&painter, texture.id(), 0.0, 0.0, 1.0, 1.0);
+        }
         m.layer.paint(&painter, cx, *page, from.translate(rect.min - from.min));
     }
 }

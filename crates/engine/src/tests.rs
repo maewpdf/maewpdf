@@ -4959,6 +4959,28 @@ trailer << /Root 1 0 R >>
     assert!((138..=142).any(|x| px(&layer, x, 65)[..3] == [255, 0, 0]), "the square without an appearance is drawn");
 }
 
+/// The page beneath a moved comment (Thai edition): the page without it, the other comments
+/// still there, so the comment no longer shows where it was while it is dragged. Preparing it
+/// changes nothing in the document.
+#[test]
+fn comment_background_leaves_the_moved_comment_out() {
+    let (mut s, id) = session_with(1);
+    s.apply(id, rect_comment(0, [140.0, 40.0, 190.0, 90.0])).unwrap();
+    s.apply(id, rect_comment(0, [20.0, 20.0, 60.0, 60.0])).unwrap();
+    let doc = s.get(id).unwrap();
+    let (generation, dirty) = (doc.edit_generation(), doc.dirty);
+    let page = doc.comment_background(0, 0).unwrap().expect("a rectangle").render(1.0).unwrap();
+    let px = |p: &pdfcraft_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
+        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
+    };
+    let edge = |p: &pdfcraft_render::RenderedPage| (138..=142).any(|x| px(p, x, 65)[..3] == [255, 0, 0]);
+    assert!(!edge(&page), "the moved rectangle is left out");
+    assert!((18..=22).any(|x| px(&page, x, 40)[..3] == [255, 0, 0]), "the other rectangle stays");
+    assert!(doc.comment_background(0, 9).unwrap().is_none(), "no such comment");
+    let doc = s.get(id).unwrap();
+    assert_eq!((doc.edit_generation(), doc.dirty), (generation, dirty), "the document is unchanged");
+}
+
 #[test]
 fn flattening_fill_and_sign_keeps_other_comments_fields_and_undoes() {
     let (mut s, id) = session_with(1);
