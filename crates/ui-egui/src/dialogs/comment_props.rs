@@ -89,6 +89,8 @@ impl PdfCraftApp {
                     if let Some(d) = app.comment_props.as_mut() {
                         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         d.picture = Some(Some(pdfcraft_engine::MarkFile { name, bytes: std::sync::Arc::new(bytes), page: 0 }));
+                        // Its fill opacity can be set now, with or without a fill colour.
+                        d.edited.fill_picture = true;
                     }
                 }
                 Err(e) => app.notify_fmt("Couldn't read {name}: {e}", &[("name", &p.display().to_string()), ("e", &e.to_string())]),
@@ -230,7 +232,8 @@ fn drawn_border_shape(p: &CommentProps) -> Option<pdfcraft_engine::BorderShape> 
 /// text, border and fill each do once it has a border or a fill; a filled shape's line and fill
 /// do; anything else has one opacity for the whole comment.
 pub fn parts_shown(p: &CommentProps) -> (bool, bool) {
-    let fill = p.fill_opacity.is_some() && p.fill.is_some();
+    // A picture fill is drawn at the fill's opacity too (Thai edition), with or without a colour.
+    let fill = p.fill_opacity.is_some() && (p.fill.is_some() || p.fill_picture);
     let text = p.text_opacity.is_some() && (fill || has_border(p));
     (fill, text)
 }
@@ -298,6 +301,9 @@ fn changes(o: &CommentProps, e: &CommentProps, page: usize, index: usize, t: &Co
     let mut after = t.clone();
     if t.fillable && e.fill != o.fill {
         after.fill = e.fill;
+    }
+    if t.hatchable && e.fill_picture != o.fill_picture {
+        after.fill_picture = e.fill_picture;
     }
     if let Some(w) = width {
         after.width = Some(w);
@@ -493,6 +499,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                             }
                             if has && ui.button(tl!("Remove")).clicked() {
                                 *picture = Some(None);
+                                e.fill_picture = false;
                             }
                         });
                         ui.end_row();

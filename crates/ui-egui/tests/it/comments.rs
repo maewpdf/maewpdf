@@ -1443,6 +1443,36 @@ fn comment_properties_fill_a_rectangle_with_a_picture() {
     assert!(!doc.comment_props(0, 0).unwrap().fill_picture, "removed");
 }
 
+/// Thai edition: a picture fill takes the Fill opacity with No fill too: the slider is not greyed
+/// out, and OK sets the fill's opacity, at which the picture is drawn.
+#[test]
+fn a_picture_fill_takes_the_fill_opacity_without_a_fill_colour() {
+    let mut h = harness(|app| app.set_option("quick", "square").unwrap());
+    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
+    h.state_mut().open_comment_props(0, 0);
+    h.run_steps(2);
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 2, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().unwrap().write_image_data(&[10; 12]).unwrap();
+    {
+        let d = h.state_mut().comment_props.as_mut().expect("open");
+        d.edited.fill = None;
+        // What Choose picture… sets once a file is picked.
+        d.picture = Some(Some(pdfcraft_engine::MarkFile { name: "dark.png".into(), bytes: std::sync::Arc::new(png), page: 0 }));
+        d.edited.fill_picture = true;
+        d.edited.fill_opacity = Some(0.4);
+    }
+    h.run_steps(2);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    let s = h.state();
+    let p = s.session.get(s.views[0].id).unwrap().comment_props(0, 0).unwrap();
+    assert!(p.fill_picture && p.fill.is_none());
+    assert!(p.fill_opacity.is_some_and(|o| (o - 0.4).abs() < 1e-6), "the picture's opacity: {:?}", p.fill_opacity);
+}
+
 /// Thai edition: Comment Properties' No line takes a rectangle's line away (a thickness of 0),
 /// and picking a line colour again brings the line back at the thickness it had.
 #[test]
