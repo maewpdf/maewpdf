@@ -824,10 +824,10 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
 /// clear the selection. Each selection is one widget, so selecting one radio button of a group,
 /// or one copy of a duplicated field, deletes only that one, as in Acrobat (#4609); a field's
 /// last widget takes the field with it.
-pub(crate) fn delete_selected(view: &mut DocView) -> Option<Edit> {
-    let first = view.prepare.selected.take()?;
+pub(crate) fn delete_selected(prep: &mut PrepareView) -> Option<Edit> {
+    let first = prep.selected.take()?;
     let mut picked = vec![first];
-    for w in std::mem::take(&mut view.prepare.also) {
+    for w in std::mem::take(&mut prep.also) {
         if !picked.contains(&w) {
             picked.push(w);
         }
@@ -1038,8 +1038,7 @@ fn copyable(form: &[FormField], name: &str) -> bool {
 /// Thai edition: copy the selected fields (Copy in the field's menu, ⌘C). Their names go on the
 /// system clipboard too: Windows sends ⌘V as a paste of the clipboard's text, and only when it has
 /// some.
-pub(crate) fn copy_selected(ctx: &egui::Context, view: &mut DocView, form: &[FormField]) -> bool {
-    let prep = &mut view.prepare;
+pub(crate) fn copy_selected(ctx: &egui::Context, prep: &mut PrepareView, form: &[FormField]) -> bool {
     let picked: Vec<(String, usize)> = prep.selected.iter().chain(prep.also.iter()).filter(|(n, _)| copyable(form, n)).cloned().collect();
     if picked.is_empty() {
         return false;
@@ -1173,7 +1172,7 @@ pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut Doc
         _ => false,
     });
     if copy {
-        copy_selected(ctx, view, form);
+        copy_selected(ctx, &mut view.prepare, form);
     } else if paste {
         // The page under the pointer, or else the page in view. The current page alone isn't
         // enough: clicking a field to copy it makes its page current, and a page wholly on screen
@@ -1199,7 +1198,7 @@ pub(crate) fn keys(ctx: &egui::Context, keys: PageKeys, view: &mut DocView) {
     }
     let del = keys.pressed(ctx, egui::Key::Delete) || keys.pressed(ctx, egui::Key::Backspace);
     if del {
-        view.pending_edit = delete_selected(view);
+        view.pending_edit = delete_selected(&mut view.prepare);
     } else if keys.pressed(ctx, egui::Key::Escape) {
         view.prepare.selected = None;
         view.prepare.also.clear();

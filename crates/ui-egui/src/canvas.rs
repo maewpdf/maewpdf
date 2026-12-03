@@ -2425,7 +2425,7 @@ fn draw_pages(
             // Copy and Paste make new fields of their own (Thai edition); Duplicate puts this one
             // on other pages.
             if ui.add_enabled(can_modify, egui::Button::new(tl!("Copy"))).clicked() {
-                crate::prepare::copy_selected(ui.ctx(), view, form);
+                crate::prepare::copy_selected(ui.ctx(), &mut view.prepare, form);
                 ui.close();
             }
             if ui.add_enabled(can_modify && !view.prepare.clipboard.is_empty(), egui::Button::new(tl!("Paste"))).clicked() {
@@ -2437,7 +2437,7 @@ fn draw_pages(
             ui.separator();
             let delete = if view.prepare.also.is_empty() { "Delete" } else { "Delete selected fields" };
             if ui.add_enabled(can_modify, egui::Button::new(tl!(delete))).clicked() {
-                view.pending_edit = crate::prepare::delete_selected(view);
+                view.pending_edit = crate::prepare::delete_selected(&mut view.prepare);
                 ui.close();
             }
             return;

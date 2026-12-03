@@ -2304,6 +2304,41 @@ fn command_c_and_v_paste_a_copy_of_a_field() {
     assert_eq!(rect_of(&h, "city3")[0], before[0] + 24.0);
 }
 
+/// Thai edition: a field's row in the Fields panel has a right-click menu while preparing a form:
+/// Properties…, Duplicate…, Copy and Delete, acting on the row's field.
+#[test]
+fn a_fields_panel_row_has_a_right_click_menu() {
+    let mut h = harness();
+    h.state_mut().execute("form.prepare");
+    h.state_mut().right = Some(pdfcraft_ui_egui::RightPanel::Fields);
+    h.run_steps(3);
+    let open_menu = |h: &mut Harness<'static, PdfCraftApp>| {
+        h.query_all(by().role(Role::Button).label("city")).next().expect("the row").click_secondary();
+        h.run_steps(3);
+    };
+    open_menu(&mut h);
+    assert_eq!(h.state().views[0].prepare.selected, Some(("city".into(), 0)), "the right-click selects the row's field");
+    h.query_all_by_label("Properties…").last().expect("the menu's Properties…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().dialog, Some(Dialog::FieldProps), "Properties… opens its properties");
+    h.state_mut().dialog = None;
+    h.run_steps(2);
+    open_menu(&mut h);
+    h.get_by_label("Copy").click();
+    h.run_steps(3);
+    assert_eq!(h.state().views[0].prepare.clipboard, vec![("city".to_string(), 0)], "Copy copies it");
+    open_menu(&mut h);
+    h.get_by_label("Duplicate…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().dialog, Some(Dialog::DuplicateField), "Duplicate… opens its window");
+    h.state_mut().dialog = None;
+    h.run_steps(2);
+    open_menu(&mut h);
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
+    assert!(!names(&h).contains(&"city".to_string()), "Delete deletes it: {:?}", names(&h));
+}
+
 /// Thai edition: ⌘V pastes on the page under the pointer. With two whole pages on screen the page
 /// of the copied field stayed current, and the copy went back onto it.
 #[test]

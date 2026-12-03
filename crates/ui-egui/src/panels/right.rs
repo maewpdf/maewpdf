@@ -19,6 +19,7 @@ pub fn right_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut bm_expand: Option<usize> = None;
     let mut panel_edit: Option<pdfcraft_engine::Edit> = None;
     let mut field_properties = None;
+    let mut field_duplicate: Option<String> = None;
     let mut panel_command: Option<&'static str> = None;
     let mut sig_action: Option<crate::sign_ui::PanelAction> = None;
     let mut a11y_action: Option<crate::a11y_ui::PanelAction> = None;
@@ -233,6 +234,8 @@ pub fn right_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                                 selection: &mut view.prepare,
                                 nav: &mut nav,
                                 edit: &mut panel_edit,
+                                can_modify: doc.allows_modification(),
+                                duplicate: &mut field_duplicate,
                             },
                         );
                     }
@@ -430,6 +433,12 @@ pub fn right_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if let Some((name, widget)) = field_properties {
         app.open_field_props(&name, widget);
     }
+    // Duplicate… in a field row's menu: the same dialog as the field's own menu on the page.
+    if let Some(name) = field_duplicate {
+        let pages = app.session.get(id).map_or(1, |d| d.info.pages.len());
+        app.duplicate_draft = Some(crate::DuplicateDraft { name, all: true, from: 1, to: pages });
+        app.dialog = Some(crate::Dialog::DuplicateField);
+    }
     if let Some(c) = panel_command {
         app.run_command(c);
     }
@@ -516,7 +525,8 @@ fn empty(ui: &mut egui::Ui, t: &Tokens, icon: &str, text: &str) {
 }
 
 /// The Fields panel: fields by page, in tab order. While preparing a form, each field can move
-/// earlier or later in its page's tab order (Acrobat: Order Tabs Manually).
+/// earlier or later in its page's tab order (Acrobat: Order Tabs Manually), and a right-click on
+/// its row opens a menu of what the field's own menu on the page does (Thai edition).
 struct FieldsPanel<'a> {
     theme: &'a Tokens,
     info: &'a DocInfo,
@@ -525,10 +535,14 @@ struct FieldsPanel<'a> {
     selection: &'a mut crate::prepare::PrepareView,
     nav: &'a mut Option<Nav>,
     edit: &'a mut Option<pdfcraft_engine::Edit>,
+    /// Whether the document may be changed: Duplicate, Copy and Delete need it.
+    can_modify: bool,
+    /// The field Duplicate… was picked for in a row's menu.
+    duplicate: &'a mut Option<String>,
 }
 
 fn fields(ui: &mut egui::Ui, panel: FieldsPanel<'_>) -> Option<(String, usize)> {
-    let FieldsPanel { theme: t, info, form, preparing, selection, nav, edit } = panel;
+    let FieldsPanel { theme: t, info, form, preparing, selection, nav, edit, can_modify, duplicate } = panel;
     let mut properties = None;
     if info.fields.is_empty() {
         empty(ui, t, "text-cursor-input", "This document has no form fields.");
@@ -607,6 +621,34 @@ fn fields(ui: &mut egui::Ui, panel: FieldsPanel<'_>) -> Option<(String, usize)> 
                         *edit = Some(pdfcraft_engine::Edit::MoveInTabOrder { name: f.name.clone(), earlier });
                     }
                 }
+            }
+            // Thai edition: a right-click selects the row's field (keeping the others selected
+            // when it already was one of them) and opens the menu its own right-click on the page
+            // opens: Properties…, Duplicate…, Copy and Delete.
+            if preparing && let Some(key) = key.clone() {
+                if resp.secondary_clicked() && !selected {
+                    selection.select(key, false);
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(tl!("Properties…")).clicked() {
+                        properties = selection.selected.clone();
+                        ui.close();
+                    }
+                    if ui.add_enabled(can_modify, egui::Button::new(tl!("Duplicate…"))).clicked() {
+                        *duplicate = Some(f.name.clone());
+                        ui.close();
+                    }
+                    if ui.add_enabled(can_modify, egui::Button::new(tl!("Copy"))).clicked() {
+                        crate::prepare::copy_selected(ui.ctx(), selection, form);
+                        ui.close();
+                    }
+                    ui.separator();
+                    let delete = if selection.also.is_empty() { "Delete" } else { "Delete selected fields" };
+                    if ui.add_enabled(can_modify, egui::Button::new(tl!(delete))).clicked() {
+                        *edit = crate::prepare::delete_selected(selection);
+                        ui.close();
+                    }
+                });
             }
             if preparing && resp.double_clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
                 if let Some(key) = key {
