@@ -709,6 +709,17 @@ pub fn tools() -> Vec<ToolDef> {
                 }),
                 &["doc", "field"],
             )),
+        t("form_move_field", "Move a field to another page", "Move a form field's widget to another page (Prepare a form: a field dragged onto another page): the same field, name and value. page is 1-based; rect [x0, y0, x1, y1] (points from the top-left of the displayed page) places it there, by default where it was on its own page. widget (1-based, default 1) picks which of the field's widgets moves. Undoable.")
+            .with(schema(
+                json!({
+                    "doc": doc(),
+                    "field": { "type": "string" },
+                    "widget": { "type": "integer", "minimum": 1 },
+                    "page": { "type": "integer", "minimum": 1 },
+                    "rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }
+                }),
+                &["doc", "field", "page"],
+            )),
         t("form_delete_field", "Delete a field", "Delete a form field and all its widgets, or with widget only that one: one radio button of a group (widget n is the nth of the radio group's options in form_fields), or one copy of a duplicated field. A field's last widget takes the field with it. Undoable.")
             .destructive()
             .with(schema(json!({ "doc": doc(), "field": { "type": "string" }, "widget": { "type": "integer", "minimum": 1, "description": "Delete only this widget (1-based)." } }), &["doc", "field"])),

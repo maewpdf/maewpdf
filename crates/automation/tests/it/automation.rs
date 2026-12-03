@@ -7506,6 +7506,27 @@ fn a_form_field_is_copied_through_tools() {
     assert!(a.call("form_copy_field", &json!({ "doc": doc, "field": "R" })).is_err());
 }
 
+/// Thai edition: form_move_field moves a field to another page, the same field with its value,
+/// and refuses a page that isn't there.
+#[test]
+fn a_form_field_moves_to_another_page_through_tools() {
+    let dir = workdir("field-move");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "rect": [10, 20, 200, 44], "name": "Name" }));
+    ok(&mut a, "form_fill", json!({ "doc": doc, "values": { "Name": "Ada" } }));
+    ok(&mut a, "form_move_field", json!({ "doc": doc, "field": "Name", "page": 3, "rect": [20, 60, 210, 84] }));
+    let fields = ok(&mut a, "form_fields", json!({ "doc": doc }))["fields"].clone();
+    let all = fields.as_array().unwrap();
+    assert_eq!(all.len(), 1, "still one field");
+    assert_eq!((all[0]["page"].clone(), all[0]["value"].clone()), (json!(3), json!("Ada")));
+    assert_eq!(all[0]["rect"], json!([20.0, 60.0, 210.0, 84.0]));
+    assert!(a.call("form_move_field", &json!({ "doc": doc, "field": "Name", "page": 9 })).is_err());
+    ok(&mut a, "edit_undo", json!({ "doc": doc }));
+    let back = ok(&mut a, "form_fields", json!({ "doc": doc }))["fields"][0]["page"].clone();
+    assert_eq!(back, json!(1), "undone");
+}
+
 /// Thai edition: form_set_props takes bold and italic for a field's font, and refuses what isn't
 /// true or false.
 #[test]

@@ -507,14 +507,22 @@ pub(crate) fn page_input(
                     let delta = end - start;
                     if delta.length() >= 1.0 {
                         let shift = ui.input(|i| i.modifiers.shift);
-                        let r = kept_on_page(dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift), xf.rect, grab);
-                        let rect = user_rect(xf, info, page, r);
+                        let moved = dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift);
+                        // Let go over another page (Thai edition): the field goes to that page, kept
+                        // on it; otherwise it stays on its own.
+                        let onto = matches!(grab, Grab::Move(_)).then(|| view.other_page_at(page, end)).flatten().filter(|_| !xf.rect.contains(end));
+                        let (to, rect) = match onto {
+                            Some((to, txf)) => (to, user_rect(&txf, info, to, kept_on_page(moved, txf.rect, grab))),
+                            None => (page, user_rect(xf, info, page, kept_on_page(moved, xf.rect, grab))),
+                        };
                         // ⌘/Ctrl held as the field is let go: a copy lands there, the field stays
                         // (Thai edition).
                         let copy = matches!(grab, Grab::Move(_)) && ui.input(|i| i.modifiers.command);
                         if copy && copyable(form, &name) {
-                            prep.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
-                            view.pending_edit = Some(Edit::CopyFields { copies: vec![(name, wi, page, rect)] });
+                            view.prepare.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
+                            view.pending_edit = Some(Edit::CopyFields { copies: vec![(name, wi, to, rect)] });
+                        } else if to != page {
+                            view.pending_edit = Some(Edit::MoveFieldToPage { name, widget: wi, page: to, rect });
                         } else {
                             view.pending_edit =
                                 Some(Edit::SetFieldProps { name, props: Box::new(FieldProps { rect: Some((wi, rect)), ..Default::default() }) });
@@ -747,7 +755,12 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
             let also = prep.also.iter().any(|(n, i)| n == &f.name && *i == wi);
             let selected = primary || also;
             if primary && let (Some((_, g, start)), Some(p)) = (grab, pointer) {
-                r = kept_on_page(dragged(r, g, p - start, ui.input(|i| i.modifiers.shift)), xf.rect, g);
+                // Over another page a move is kept on that one, where it will land.
+                let on = match g {
+                    Grab::Move(_) if !xf.rect.contains(p) => view.other_page_at(page, p).map_or(xf.rect, |(_, other)| other.rect),
+                    _ => xf.rect,
+                };
+                r = kept_on_page(dragged(r, g, p - start, ui.input(|i| i.modifiers.shift)), on, g);
             }
             painter.rect_filled(r, CornerRadius::ZERO, FIELD_FILL);
             painter.rect_stroke(
@@ -1059,18 +1072,44 @@ fn paste_targets(clipboard: &[(String, usize)], form: &[FormField], pastes: u32,
         .collect()
 }
 
+/// How far, on screen, pasted fields at `rects` move to be seen: nothing when any of them shows in
+/// `visible` (the part of their page on screen), otherwise as far as puts them, together, in the
+/// middle of it, kept on the page, `page`.
+fn into_view(rects: &[Rect], visible: Rect, page: Rect) -> egui::Vec2 {
+    let Some(all) = rects.iter().copied().reduce(|a, b| a.union(b)) else { return egui::Vec2::ZERO };
+    if !visible.is_positive() || rects.iter().any(|r| r.intersects(visible)) {
+        return egui::Vec2::ZERO;
+    }
+    let centred = all.translate(visible.center() - all.center());
+    kept_on_page(centred, page, Grab::Move(None)).min - all.min
+}
+
 /// Thai edition: paste the copied fields as new fields (Paste in the menu, ⌘V) on the page in
 /// view, each a step further right and down than the last paste there; the copies are selected.
 /// Fields copied on one page paste onto another at the same place.
-pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField]) -> bool {
+pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField], info: &DocInfo) -> bool {
     let page = view.current;
+    let (xf, viewport) = (view.page_xform(page), view.viewport_screen);
     let prep = &mut view.prepare;
     if prep.pasted_on != Some(page) {
         prep.pastes = 0;
     }
-    let copies = paste_targets(&prep.clipboard, form, prep.pastes, page);
+    let mut copies = paste_targets(&prep.clipboard, form, prep.pastes, page);
     if copies.is_empty() {
         return false;
+    }
+    // Copies whose place is off screen (a field from the foot of one page pasted while the top of
+    // the next shows) come to the middle of the page's part in view (Thai edition).
+    if let Some(xf) = xf
+        && viewport.is_positive()
+    {
+        let rects: Vec<Rect> = copies.iter().map(|c| screen_rect(&xf, info, page, c.3)).collect();
+        let shift = into_view(&rects, xf.rect.intersect(viewport), xf.rect);
+        if shift != egui::Vec2::ZERO {
+            for (c, r) in copies.iter_mut().zip(rects) {
+                c.3 = user_rect(&xf, info, page, r.translate(shift));
+            }
+        }
     }
     prep.pastes = prep.pastes.saturating_add(1);
     prep.pasted_on = Some(page);
@@ -1081,7 +1120,7 @@ pub(crate) fn paste_copied(view: &mut DocView, form: &[FormField]) -> bool {
 
 /// Thai edition: ⌘C copies the selected fields and ⌘V pastes them, while no text field has focus
 /// and nothing is over the pages.
-pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, form: &[FormField]) {
+pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, form: &[FormField], info: &DocInfo) {
     if ctx.egui_wants_keyboard_input() {
         return;
     }
@@ -1103,7 +1142,7 @@ pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut Doc
     if copy {
         copy_selected(ctx, view, form);
     } else if paste {
-        paste_copied(view, form);
+        paste_copied(view, form, info);
     }
 }
 
@@ -1255,6 +1294,24 @@ mod tests {
         // The drop goes through it: a drag far above the page lands on the page.
         let dropped = kept_on_page(dragged(r, Grab::Move(None), vec2(0.0, -500.0), false), page, Grab::Move(None));
         assert!(page.contains_rect(dropped), "{dropped:?}");
+    }
+
+    /// Pasted fields whose place is off screen come to the middle of the part of the page in view
+    /// (Thai edition): a field copied from the foot of one page and pasted while the top of the
+    /// next shows landed at that page's foot, out of sight, and seemed not pasted at all.
+    #[test]
+    fn pasted_fields_off_screen_come_into_view() {
+        let page = Rect::from_min_max(pos2(0.0, 0.0), pos2(600.0, 800.0));
+        let visible = Rect::from_min_max(pos2(0.0, 0.0), pos2(600.0, 300.0));
+        let seen = [Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 120.0))];
+        assert_eq!(into_view(&seen, visible, page), vec2(0.0, 0.0), "in view: where they are");
+        let edge = [Rect::from_min_max(pos2(100.0, 290.0), pos2(300.0, 310.0))];
+        assert_eq!(into_view(&edge, visible, page), vec2(0.0, 0.0), "partly in view: where they are");
+        let foot = [Rect::from_min_max(pos2(100.0, 760.0), pos2(300.0, 780.0)), Rect::from_min_max(pos2(100.0, 700.0), pos2(200.0, 720.0))];
+        let shift = into_view(&foot, visible, page);
+        let moved: Vec<Rect> = foot.iter().map(|r| r.translate(shift)).collect();
+        assert!(moved.iter().all(|r| visible.contains_rect(*r)), "{moved:?}");
+        assert_eq!(moved[0].min - moved[1].min, foot[0].min - foot[1].min, "together, as copied");
     }
 
     /// Shift keeps a move to one axis: whichever the drag has gone further along, so the field

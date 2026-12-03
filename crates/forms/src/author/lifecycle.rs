@@ -261,6 +261,31 @@ pub fn copy_field(doc: &mut Document, name: &str, widget: usize, page: usize, re
     Ok(new_name)
 }
 
+/// Thai edition: move widget `widget` of the field `name` to `page`, at `rect` (user space): it
+/// leaves every page's `/Annots` and joins the new page's, and its `/P` follows. The field stays
+/// the same field, with the same name and value (Prepare a form: a field dragged onto another
+/// page).
+pub fn move_widget(doc: &mut Document, name: &str, widget: usize, page: usize, rect: [f64; 4]) -> Result<(), FormError> {
+    let f = fields(doc).into_iter().find(|f| f.name == name).ok_or_else(|| FormError::NoSuchField(name.into()))?;
+    let w = f.widgets.get(widget).ok_or_else(|| FormError::Invalid(format!("{name} has no widget {}", widget.saturating_add(1))))?;
+    let page_ref = *page_refs(doc).get(page).ok_or_else(|| FormError::Invalid(format!("page {} does not exist", page.saturating_add(1))))?;
+    let rect = [rect[0].min(rect[2]), rect[1].min(rect[3]), rect[0].max(rect[2]), rect[1].max(rect[3])];
+    if !rect.iter().all(|v| v.is_finite()) || rect[2] - rect[0] < MIN_FIELD_SIDE || rect[3] - rect[1] < MIN_FIELD_SIDE {
+        return invalid("the field is too small");
+    }
+    if doc.get(w.obj).as_dict().is_none() {
+        return invalid(format!("{name} has no widget {} to move", widget.saturating_add(1)));
+    }
+    drop_from_pages(doc, &std::iter::once(w.obj).collect())?;
+    add_to_page(doc, page_ref, w.obj)?;
+    doc.update_dict(w.obj, |d| {
+        d.set(b"Rect".to_vec(), Object::Array(rect.iter().map(|v| Object::Real(*v)).collect()));
+        d.set(b"P".to_vec(), Object::Ref(page_ref));
+    })?;
+    redraw_field(doc, name)?;
+    Ok(())
+}
+
 /// The name for a copy of `name`: its trailing number counted on ("Text3" → "Text4"), or a number
 /// added ("Name" → "Name2"), the first that no field has.
 fn copy_name(existing: &[Field], held: &[String], name: &str) -> String {

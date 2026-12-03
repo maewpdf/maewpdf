@@ -283,6 +283,7 @@ impl Edit {
             Edit::DuplicateField { .. } => Label::of("Duplicate field"),
             Edit::CopyFields { copies } if copies.len() == 1 => Label::of("Paste field"),
             Edit::CopyFields { .. } => Label::of("Paste fields"),
+            Edit::MoveFieldToPage { .. } => Label::of("Move field"),
             Edit::SetTabOrder { .. } | Edit::MoveInTabOrder { .. } => Label::of("Set tab order"),
             Edit::SetCalculationOrder { .. } => Label::of("Set calculation order"),
             Edit::SetInitialView(_) => Label::of("Change initial view"),

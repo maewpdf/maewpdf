@@ -4241,8 +4241,8 @@ milestone = "M5"
 status = "shipped"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/comments.rs::a_moved_comment_is_drawn_where_it_goes_before_release", "crates/engine/src/tests.rs::comment_layer_draws_the_comment_alone"]
-notes = "Dragging a rectangle, oval, line, text box or any other comment with the Select tool draws the comment itself under the pointer, not only its blue frame: it is rendered alone once as the drag starts (Document::comment_layer, a read-only copy with only that comment and no page content) and laid over the page where it goes; the page beneath keeps showing it where it was until the move is applied, as a CAD program's move does (rendering the page without it would cost a whole page at every drag on a heavy plan). Stamps and Fill & Sign marks keep their own layers, which also hide the original. Pointer frames never edit the document. Not yet: resizing shows the frame only."
+evidence = ["crates/ui-egui/tests/it/comments.rs::a_moved_comment_is_drawn_where_it_goes_before_release", "crates/engine/src/tests.rs::comment_layer_draws_the_comment_alone", "crates/engine/src/tests.rs::comment_background_leaves_the_moved_comment_out"]
+notes = "Dragging a rectangle, oval, line, text box or any other comment with the Select tool draws the comment itself under the pointer, not only its blue frame: it is rendered alone once as the drag starts (Document::comment_layer, a read-only copy with only that comment and no page content) and laid over the page where it goes; once the page without it is rendered (Thai edition: Document::comment_background, once per drag, at up to one whole-page texture) it no longer shows where it was; until then the page beneath still shows it there. Stamps and Fill & Sign marks keep their own layers, which also hide the original. Pointer frames never edit the document. Not yet: resizing shows the frame only."
 
 [[feature]]
 id = "comment.edit-comment-text"
@@ -5363,6 +5363,18 @@ commands = ["form.prepare"]
 tools = ["form_copy_field"]
 evidence = ["crates/forms/src/tests.rs::a_copied_field_has_the_look_but_not_the_value", "crates/automation/tests/it/automation.rs::a_form_field_is_copied_through_tools", "crates/ui-egui/tests/it/prepare.rs::command_c_and_v_paste_a_copy_of_a_field", "crates/ui-egui/tests/it/prepare.rs::a_command_drag_leaves_a_copy_of_a_field", "crates/ui-egui/tests/it/prepare.rs::a_paste_of_the_copied_names_pastes_the_fields"]
 notes = "Thai edition. Prepare a form: ⌘C (Ctrl+C) or Copy in a field's menu copies the selected fields, ⌘V or Paste makes each a new field of its own a step (12 pt) right and down, a step further each paste, and selects the copies; a field dragged with ⌘ (Ctrl) held leaves a copy where it is let go. A copy has the field's kind, look, default appearance, items, limit, format and scripts and default value, but no value; a check box's copy is off, a calculated field's copy joins the calculation order. Named with the next free number (Name → Name2, Text3 → Text4). Radio buttons (one of a group) and signature fields are not copied. The copy puts the fields' names on the system clipboard, as Windows sends Ctrl+V as a paste of its text; a paste of other text, copied since, pastes no fields. Copies stay in their document; while dragging the field itself is shown moving. Headless: form_copy_field. Acrobat's behaviour not observed."
+
+[[feature]]
+id = "form.move-field-to-page"
+title = "Drag a form field onto another page (Thai edition)"
+area = "F"
+tier = "P1"
+milestone = "M6"
+status = "shipped"
+commands = ["form.prepare"]
+tools = ["form_move_field"]
+evidence = ["crates/forms/src/tests.rs::a_field_moves_to_another_page", "crates/automation/tests/it/automation.rs::a_form_field_moves_to_another_page_through_tools", "crates/ui-egui/src/tools/prepare.rs::a_field_dragged_past_the_page_edge_stays_on_its_page", "crates/ui-egui/src/tools/prepare.rs::pasted_fields_off_screen_come_into_view"]
+notes = "Thai edition. Prepare a form: a field let go over another page moves there (the same field, name and value), kept inside that page; with Ctrl held a copy lands there instead. Let go past the edge of its own page with no page under the pointer, a field stays on its page at the edge (before, it was saved off the page, where no click reached it), and an arrow key brings one already off its page back. Ctrl+V pastes onto the page in view, and copies whose place is off screen come to the middle of the part of that page in view. Headless: form_move_field. Acrobat's behaviour not observed."
 
 [[feature]]
 id = "form.new-field-look"

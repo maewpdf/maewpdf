@@ -642,7 +642,7 @@ pub struct DocView {
     /// Pixels per point last frame, for telling a rounding sliver of a page from a visible one.
     screen_ppp: f32,
     /// The scroll viewport on screen last frame.
-    viewport_screen: Rect,
+    pub(crate) viewport_screen: Rect,
     /// Pending zoom anchor: page, fractional position (also in gutters), and viewport offset.
     zoom_anchor: Option<(usize, f32, f32, Vec2)>,
     /// The match a find step just went to: its page and its centre as fractions of the displayed
@@ -2429,7 +2429,7 @@ fn draw_pages(
                 ui.close();
             }
             if ui.add_enabled(can_modify && !view.prepare.clipboard.is_empty(), egui::Button::new(tl!("Paste"))).clicked() {
-                crate::prepare::paste_copied(view, form);
+                crate::prepare::paste_copied(view, form, info);
                 ui.close();
             }
             ui.separator();
@@ -3881,7 +3881,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     if preparing {
         crate::prepare::keys(ui.ctx(), keys, view);
         if allowed {
-            crate::prepare::clipboard_keys(ui.ctx(), keys, view, &form);
+            crate::prepare::clipboard_keys(ui.ctx(), keys, view, &form, info);
         }
     }
     selection_keys(ui.ctx(), keys, view, &added, editing_content.then_some(selected_layer), tool);

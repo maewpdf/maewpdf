@@ -408,6 +408,14 @@ pub enum Edit {
     CopyFields {
         copies: Vec<(String, usize, usize, [f64; 4])>,
     },
+    /// Thai edition: move widget `widget` of field `name` to `page` at `rect` (user space), the
+    /// same field (a field dragged onto another page in Prepare a form).
+    MoveFieldToPage {
+        name: String,
+        widget: usize,
+        page: usize,
+        rect: [f64; 4],
+    },
     /// Duplicate a field onto other pages (same field, shared value).
     DuplicateField {
         name: String,

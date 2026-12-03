@@ -3617,8 +3617,8 @@ fn shift_draws_squares_circles_and_straight_lines() {
 }
 
 /// Moving a rectangle or an oval showed only its blue frame going while the shape stayed where
-/// it was until release. Now the comment itself is drawn where it goes (the page beneath shows it
-/// where it was until the move is applied), and the pointer frames change nothing.
+/// it was until release. Now the comment itself is drawn where it goes, and (Thai edition) no
+/// longer where it was once the page without it is rendered; the pointer frames change nothing.
 #[test]
 fn a_moved_comment_is_drawn_where_it_goes_before_release() {
     let _gpu = crate::gpu();
@@ -3667,14 +3667,14 @@ fn a_moved_comment_is_drawn_where_it_goes_before_release() {
         for _ in 0..100 {
             h.run_steps(2);
             let pixels = h.render().unwrap();
-            if red(px(&pixels, goes)) {
+            // Thai edition: once the page without it is rendered, it no longer shows where it was.
+            if red(px(&pixels, goes)) && !red(px(&pixels, was)) {
                 shown = true;
-                assert!(red(px(&pixels, was)), "the page still shows it where it was");
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(shown, "the comment at ({x}, {y}) is drawn under the pointer before release");
+        assert!(shown, "the comment at ({x}, {y}) is drawn under the pointer, and not where it was, before release");
         assert_eq!(h.state().session.get(id).unwrap().edit_generation(), generation, "pointer frames never edit the document");
         h.drop_at(to);
         h.run_steps(3);
@@ -3782,9 +3782,9 @@ fn an_upright_comment_on_a_turned_page_is_drawn_where_it_goes_before_release() {
     for _ in 0..100 {
         h.run_steps(2);
         let pixels = h.render().unwrap();
-        if red(px(&pixels, goes)) {
+        // Thai edition: once the page without it is rendered, it no longer shows where it was.
+        if red(px(&pixels, goes)) && !red(px(&pixels, was)) {
             shown = true;
-            assert!(red(px(&pixels, was)), "the page still shows it where it was");
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));

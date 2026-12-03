@@ -2616,6 +2616,45 @@ fn a_copied_field_has_the_look_but_not_the_value() {
     assert!(copy_field(&mut doc, "nope", 0, 0, [80.0, 550.0, 100.0, 570.0]).is_err());
 }
 
+/// Thai edition: a field dragged onto another page moves there: the same field, name and value,
+/// off the first page's `/Annots` and on the second's, its `/P` following.
+#[test]
+fn a_field_moves_to_another_page() {
+    let mut doc = one_page();
+    let pages = doc.get(doc.root().unwrap()).as_dict().unwrap().reference(b"Pages").unwrap();
+    let mut p = pdfcraft_cos::Dict::new();
+    p.set(b"Type".to_vec(), Object::name("Page"));
+    p.set(b"Parent".to_vec(), Object::Ref(pages));
+    p.set(b"MediaBox".to_vec(), Object::Array(vec![0.into(), 0.into(), 600.into(), 800.into()]));
+    let second = doc.add(p);
+    doc.update_dict(pages, |d| {
+        let mut kids = d.get(b"Kids").unwrap().as_array().unwrap().clone();
+        kids.push(Object::Ref(second));
+        d.set(b"Count".to_vec(), Object::Int(kids.len() as i64));
+        d.set(b"Kids".to_vec(), Object::Array(kids));
+    })
+    .unwrap();
+    add_field(&mut doc, 0, [50.0, 700.0, 250.0, 724.0], &NewField::Text { multiline: false }, Some("เรื่อง")).unwrap();
+    set_value(&mut doc, "เรื่อง", &FieldValue::Text("Power".into())).unwrap();
+    move_widget(&mut doc, "เรื่อง", 0, 1, [60.0, 100.0, 260.0, 124.0]).unwrap();
+    let doc = reopen(&doc);
+    let all = fields(&doc);
+    assert_eq!(all.len(), 1, "still one field");
+    let f = &all[0];
+    assert_eq!((f.name.as_str(), f.value.clone()), ("เรื่อง", vec!["Power".to_string()]));
+    assert_eq!((f.widgets[0].page, f.widgets[0].rect), (Some(1), [60.0, 100.0, 260.0, 124.0]));
+    let refs = crate::read::page_refs(&doc);
+    let annots = |p: pdfcraft_cos::ObjRef| {
+        doc.get(p).as_dict().and_then(|d| d.get(b"Annots").map(|a| doc.resolve(a).as_array().map_or(0, Vec::len))).unwrap_or(0)
+    };
+    assert_eq!((annots(refs[0]), annots(refs[1])), (0, 1), "off the first page, on the second");
+    let w = doc.get(f.widgets[0].obj).as_dict().cloned().unwrap();
+    assert_eq!(w.reference(b"P"), Some(refs[1]));
+    let mut doc = doc;
+    assert!(move_widget(&mut doc, "เรื่อง", 0, 5, [60.0, 100.0, 260.0, 124.0]).is_err(), "no such page");
+    assert!(move_widget(&mut doc, "nope", 0, 0, [60.0, 100.0, 260.0, 124.0]).is_err());
+}
+
 #[test]
 fn tab_order_follows_the_page_setting() {
     let mut doc = one_page();
