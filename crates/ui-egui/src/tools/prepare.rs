@@ -1072,6 +1072,40 @@ fn paste_targets(clipboard: &[(String, usize)], form: &[FormField], pastes: u32,
         .collect()
 }
 
+/// Thai edition: paste the copied fields onto `page` with their top-left corner at `at` (user
+/// space), where the page was right-clicked (Paste fields in the page's menu, so a page with no
+/// field to right-click can take them), kept on the page. The copies are selected.
+pub(crate) fn paste_copied_at(view: &mut DocView, form: &[FormField], info: &DocInfo, page: usize, at: [f64; 2]) -> bool {
+    let xf = view.page_xform(page);
+    let prep = &mut view.prepare;
+    let mut copies = paste_targets(&prep.clipboard, form, 0, usize::MAX);
+    if copies.is_empty() {
+        return false;
+    }
+    let (left, top) = copies.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, t), c| (l.min(c.3[0]), t.max(c.3[3])));
+    let (dx, dy) = (at[0] - left, at[1] - top);
+    for c in &mut copies {
+        c.2 = page;
+        c.3 = [c.3[0] + dx, c.3[1] + dy, c.3[2] + dx, c.3[3] + dy];
+    }
+    if let Some(xf) = xf {
+        let rects: Vec<Rect> = copies.iter().map(|c| screen_rect(&xf, info, page, c.3)).collect();
+        if let Some(all) = rects.iter().copied().reduce(|a, b| a.union(b)) {
+            let shift = kept_on_page(all, xf.rect, Grab::Move(None)).min - all.min;
+            if shift != egui::Vec2::ZERO {
+                for (c, r) in copies.iter_mut().zip(rects) {
+                    c.3 = user_rect(&xf, info, page, r.translate(shift));
+                }
+            }
+        }
+    }
+    prep.pastes = 0;
+    prep.pasted_on = None;
+    prep.select_new = Some(form.iter().map(|f| f.name.clone()).collect());
+    view.pending_edit = Some(Edit::CopyFields { copies });
+    true
+}
+
 /// How far, on screen, pasted fields at `rects` move to be seen: nothing when any of them shows in
 /// `visible` (the part of their page on screen), otherwise as far as puts them, together, in the
 /// middle of it, kept on the page, `page`.

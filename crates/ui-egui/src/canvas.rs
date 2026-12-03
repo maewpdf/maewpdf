@@ -2513,6 +2513,15 @@ fn draw_pages(
             canvas_action = copy_image;
         }
         let (page, at) = view.comments.context_at.unwrap_or((view.current, [0.0, 0.0]));
+        // Preparing a form with fields copied: they paste where the page was right-clicked (Thai
+        // edition), a page with no field to right-click included.
+        if preparing && !view.prepare.clipboard.is_empty() && view.comments.context_at.is_some() {
+            if ui.add_enabled(can_modify && allowed, egui::Button::new(tl!("Paste fields"))).clicked() {
+                crate::prepare::paste_copied_at(view, form, info, page, at);
+                ui.close();
+            }
+            ui.separator();
+        }
         // Several objects selected in Edit text & images copy together too (Thai edition).
         let several = tool == QuickTool::EditText && view.objects.count() >= 2;
         let can_copy_items = can_copy && (view.image_selection.is_some() || view.selected_text().is_some() || has_copy_image || several);

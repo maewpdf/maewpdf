@@ -2304,6 +2304,40 @@ fn command_c_and_v_paste_a_copy_of_a_field() {
     assert_eq!(rect_of(&h, "city3")[0], before[0] + 24.0);
 }
 
+/// Thai edition: copied fields paste where the page was right-clicked, from the page's own menu,
+/// so a page with no field to right-click (a new blank page) can take them too.
+#[test]
+fn copied_fields_paste_where_the_page_is_right_clicked() {
+    let mut h = harness();
+    h.state_mut().execute("form.prepare");
+    h.run_steps(2);
+    h.state_mut().views[0].prepare.selected = Some(("city".into(), 0));
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::C);
+    h.run_steps(2);
+    let size = {
+        let r = rect_of(&h, "city");
+        (r[2] - r[0], r[3] - r[1])
+    };
+    // An empty spot: 100 points in, 300 down (user space (100, 100)).
+    let spot = at(&h, 100.0, 300.0);
+    h.hover_at(spot);
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: spot, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+    h.event(egui::Event::PointerButton { pos: spot, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+    h.run_steps(3);
+    h.get_by_label("Paste fields").click();
+    h.run_steps(4);
+    assert!(names(&h).contains(&"city2".to_string()), "{:?}", names(&h));
+    let copy = rect_of(&h, "city2");
+    // Its top at the click, its left there too unless that takes it past the page's right edge
+    // (the page is 300 points wide), when it slides back onto the page.
+    let left = 100.0_f64.min(300.0 - size.0);
+    assert!((copy[0] - left).abs() < 1.5 && (copy[3] - 100.0).abs() < 1.5, "top-left at the click: {copy:?}");
+    assert!(((copy[2] - copy[0]) - size.0).abs() < 1.5 && ((copy[3] - copy[1]) - size.1).abs() < 1.5, "same size: {copy:?}");
+    assert_eq!(h.state().views[0].prepare.selected, Some(("city2".into(), 0)), "the copy is selected");
+}
+
 /// Thai edition: a field dragged with ⌘ (Ctrl) held leaves a copy where it is let go and stays
 /// where it was.
 #[test]
