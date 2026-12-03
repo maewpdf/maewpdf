@@ -328,6 +328,23 @@ fn dragged(r: Rect, grab: Grab, delta: egui::Vec2, shift: bool) -> Rect {
     }
 }
 
+/// A field moved or stretched past its page's edge, `page`, brought back onto it (Thai edition): a
+/// widget belongs to one page, so one dropped beyond the edge stays that page's, drawn over the
+/// next page, where no click reaches it. A move slides the whole field back in (a field bigger
+/// than the page keeps its top-left corner on it); a stretch stops at the edge. A rect that does not
+/// touch the page at all after a stretch slides back in like a move.
+fn kept_on_page(r: Rect, page: Rect, grab: Grab) -> Rect {
+    if matches!(grab, Grab::Corner(..)) {
+        let kept = r.intersect(page);
+        if kept.width() > 0.0 && kept.height() > 0.0 {
+            return kept;
+        }
+    }
+    let dx = if r.min.x < page.min.x || r.width() > page.width() { page.min.x - r.min.x } else { (page.max.x - r.max.x).min(0.0) };
+    let dy = if r.min.y < page.min.y || r.height() > page.height() { page.min.y - r.min.y } else { (page.max.y - r.max.y).min(0.0) };
+    r.translate(vec2(dx, dy))
+}
+
 fn tab_badge_rect(widget: Rect, page: Rect, size: egui::Vec2) -> Option<Rect> {
     if !page.is_positive() || !size.is_finite() || size.x < 0.0 || size.y < 0.0 || size.x > page.width() || size.y > page.height() {
         return None;
@@ -490,7 +507,7 @@ pub(crate) fn page_input(
                     let delta = end - start;
                     if delta.length() >= 1.0 {
                         let shift = ui.input(|i| i.modifiers.shift);
-                        let r = dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift);
+                        let r = kept_on_page(dragged(screen_rect(xf, info, page, w.rect), grab, delta, shift), xf.rect, grab);
                         let rect = user_rect(xf, info, page, r);
                         // ⌘/Ctrl held as the field is let go: a copy lands there, the field stays
                         // (Thai edition).
@@ -730,7 +747,7 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
             let also = prep.also.iter().any(|(n, i)| n == &f.name && *i == wi);
             let selected = primary || also;
             if primary && let (Some((_, g, start)), Some(p)) = (grab, pointer) {
-                r = dragged(r, g, p - start, ui.input(|i| i.modifiers.shift));
+                r = kept_on_page(dragged(r, g, p - start, ui.input(|i| i.modifiers.shift)), xf.rect, g);
             }
             painter.rect_filled(r, CornerRadius::ZERO, FIELD_FILL);
             painter.rect_stroke(
@@ -771,7 +788,7 @@ pub(crate) fn paint_page(cx: PageToolContext<'_>, form: &[FormField], tab_order:
             let mut r = screen_rect(xf, info, page, widget.rect);
             let selected = prep.selected.as_ref().is_some_and(|(name, index)| name == &field.name && *index == wi);
             if selected && let (Some((_, grab, start)), Some(pointer)) = (grab, pointer) {
-                r = dragged(r, grab, pointer - start, ui.input(|i| i.modifiers.shift));
+                r = kept_on_page(dragged(r, grab, pointer - start, ui.input(|i| i.modifiers.shift)), xf.rect, grab);
             }
             let label = number.saturating_add(1).to_string();
             let font = theme::semibold((10.0 * zoom).clamp(8.0, 14.0));
@@ -856,6 +873,11 @@ pub(crate) fn nudge_keys(ctx: &egui::Context, keys: PageKeys, view: &mut DocView
     let Ok(offset) = doc.object_move_offset(page, [f64::from(delta.x), f64::from(delta.y)]) else { return };
     let r = w.rect;
     let rect = [r[0] + offset[0], r[1] + offset[1], r[2] + offset[0], r[3] + offset[1]];
+    // Kept on the page; a field already off it (moved there before this was kept) comes back.
+    // Only a rect off the page goes through the screen and back, so a nudge on it stays exact.
+    let on_screen = screen_rect(&xf, &doc.info, page, rect);
+    let kept = kept_on_page(on_screen, xf.rect, Grab::Move(None));
+    let rect = if kept == on_screen { rect } else { user_rect(&xf, &doc.info, page, kept) };
     view.pending_edit = Some(Edit::SetFieldProps { name, props: Box::new(FieldProps { rect: Some((wi, rect)), ..Default::default() }) });
 }
 
@@ -1207,6 +1229,32 @@ mod tests {
             assert_eq!(if top { out.max.y } else { out.min.y }, if top { r.max.y } else { r.min.y });
         }
         assert_eq!(dragged(r, Grab::Move(None), vec2(5.0, 6.0), false), r.translate(vec2(5.0, 6.0)));
+    }
+
+    /// A field dragged past its page's edge stays on its page (Thai edition): before, it was saved
+    /// off the page, drawn over the next one where no click could reach it.
+    #[test]
+    fn a_field_dragged_past_the_page_edge_stays_on_its_page() {
+        let page = Rect::from_min_max(pos2(0.0, 0.0), pos2(600.0, 800.0));
+        let r = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 120.0));
+        // Inside the page nothing changes.
+        assert_eq!(kept_on_page(r, page, Grab::Move(None)), r);
+        // Moved above the top, past the bottom, the left and the right: slid back to the edge.
+        let up = kept_on_page(r.translate(vec2(0.0, -300.0)), page, Grab::Move(None));
+        assert_eq!(up, Rect::from_min_max(pos2(100.0, 0.0), pos2(300.0, 20.0)));
+        let down = kept_on_page(r.translate(vec2(0.0, 900.0)), page, Grab::Move(None));
+        assert_eq!(down, Rect::from_min_max(pos2(100.0, 780.0), pos2(300.0, 800.0)));
+        let left = kept_on_page(r.translate(vec2(-150.0, 0.0)), page, Grab::Move(None));
+        assert_eq!(left.min.x, 0.0);
+        let right = kept_on_page(r.translate(vec2(500.0, 0.0)), page, Grab::Move(None));
+        assert_eq!(right.max.x, 600.0);
+        assert_eq!(right.size(), r.size());
+        // A stretch stops at the edge.
+        let stretched = dragged(r, Grab::Corner(false, false), vec2(0.0, 900.0), false);
+        assert_eq!(kept_on_page(stretched, page, Grab::Corner(false, false)), Rect::from_min_max(r.min, pos2(300.0, 800.0)));
+        // The drop goes through it: a drag far above the page lands on the page.
+        let dropped = kept_on_page(dragged(r, Grab::Move(None), vec2(0.0, -500.0), false), page, Grab::Move(None));
+        assert!(page.contains_rect(dropped), "{dropped:?}");
     }
 
     /// Shift keeps a move to one axis: whichever the drag has gone further along, so the field
