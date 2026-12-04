@@ -128,8 +128,9 @@ pub(crate) fn all_of(look: &AddedText, underline: Option<bool>) -> LookPreview {
         color: Some(look.color),
         bold: Some(look.bold),
         italic: Some(look.italic),
-        // An underlined added box passes its underline on (Thai edition).
-        underline: underline.or(look.underline.then_some(true)),
+        // Its underline, or none (Thai edition): a look without one takes it off, as Word's
+        // painter does; only an underlined one was passed on, and painted words stayed underlined.
+        underline: underline.or(Some(look.underline)),
         direction: None,
         align: None,
         clear: false,
@@ -342,7 +343,9 @@ fn paragraph_style(look0: &AddedText, change: &LookPreview) -> BlockStyle {
         family: face_changed.then_some((look.family, look.bold, look.italic)),
         size: (look.size != look0.size).then_some(look.size),
         color: (look.color != look0.color).then_some(look.color),
-        underline: change.underline,
+        // Only when it differs from the paragraph's (Thai edition): its parts' own are
+        // checked in `restyle_edit`.
+        underline: change.underline.filter(|u| *u != look0.underline),
         align: change.align,
         // Spacing picked for selected paragraphs (Thai edition); "Auto" keeps the paragraph's own.
         line_spacing: change.line_spacing.filter(|v| *v > 0.0),
@@ -696,6 +699,40 @@ startxref
         s.apply(id, edit).unwrap();
         let lines = s.get(id).unwrap().text_lines(0);
         assert!(lines.iter().all(|l| !l.bold), "all of it regular: {lines:?}");
+    }
+
+    /// Thai edition: the painter's look with no underline takes the underline off a paragraph
+    /// whose parts have one, as Word's does (the owner's report: a heading painted from a plain
+    /// one lost its colours but kept its underlined words).
+    #[test]
+    fn a_plain_painter_takes_the_underline_off() {
+        let mut s = pdfcraft_engine::Session::new();
+        let pdf = s.create_from_images(&[("scan.png".into(), pdfcraft_engine::export::encode_png(2, 2, &[200; 16]).unwrap())]).unwrap();
+        let id = s.open("scan.pdf", None, pdf, None).unwrap();
+        let text = AddedText {
+            text: "Hello world".into(),
+            rect: [10.0, 10.0, 300.0, 30.0],
+            family: pdfcraft_engine::FontFamily::Times,
+            size: 14.0,
+            ..Default::default()
+        };
+        let runs = vec![
+            pdfcraft_engine::TextRun { chars: 0..5, color: [1.0, 0.0, 0.0], size: 14.0, underline: true, ..Default::default() },
+            pdfcraft_engine::TextRun { chars: 5..11, color: [0.0; 3], size: 14.0, ..Default::default() },
+        ];
+        s.apply(id, Edit::AddStyledText { page: 0, text: text.clone(), runs }).unwrap();
+        let parts = |s: &pdfcraft_engine::Session| {
+            let doc = s.get(id).unwrap();
+            let b = doc.text_blocks(0).remove(0);
+            crate::edit_text_ui::paragraph_runs(&b, &doc.text_lines(0)).iter().map(|r| r.underline).collect::<Vec<_>>()
+        };
+        assert!(parts(&s).contains(&true), "an underlined part to begin with");
+        let plain = AddedText { text: String::new(), ..text };
+        let target = [ObjectTarget { kind: ObjectKind::Text, index: 0 }];
+        let edit = restyle_edit(s.get(id).unwrap(), 0, &target, &all_of(&plain, None), None).expect("a change");
+        s.apply(id, with_runs(edit, &[], plain.family)).unwrap();
+        let after = parts(&s);
+        assert!(!after.contains(&true), "no part underlined: {after:?}");
     }
 
     /// Thai edition: the painter copies each part's weight, slant and underline too, not only its
