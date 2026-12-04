@@ -58,6 +58,16 @@ impl Family {
     /// The document family a PDF font name (`ABCDEF+AngsanaNew-Bold`) names, when this build or
     /// this machine has it: text edited in that font can then keep its look.
     pub fn like_font(base_font: &str) -> Option<Family> {
+        Self::like_plain_font(base_font).or_else(|| {
+            // Thai edition: a subset tag glued to the name ("BCDHEETHSarabunPSK", as text
+            // restyled in part by earlier versions was written) read as no family, and the part
+            // was copied in Helvetica, its box too narrow for it.
+            let tagged = base_font.len() > 6 && base_font.as_bytes().iter().take(6).all(u8::is_ascii_uppercase) && !base_font.contains('+');
+            tagged.then(|| base_font.get(6..)).flatten().and_then(Self::like_plain_font)
+        })
+    }
+
+    fn like_plain_font(base_font: &str) -> Option<Family> {
         let plain = pdfcraft_fonts::plain_family(base_font);
         if matches!(plain.as_str(), "thsarabunpsk" | "thsarabunnew" | "thsarabun" | "sarabun") && Family::Sarabun.craft(false, false).is_some() {
             return Some(Family::Sarabun);

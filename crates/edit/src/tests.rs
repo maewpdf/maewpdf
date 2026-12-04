@@ -17465,3 +17465,20 @@ over the lazy dog.",
     let close = text_page("BT /F1 12 Tf 6 TL 72 700 Td (The quick brown fox jumps) Tj T* (over the lazy dog.) Tj ET");
     assert_eq!(text::text_blocks(&close, 0).unwrap().len(), 2, "rows of anyone else's 0.5 apart stay apart");
 }
+
+/// Thai edition: a font name whose subset tag lost its `+` ("BCDHEETHSarabunPSK", as text
+/// restyled in part was written) is still TH Sarabun PSK; read as no family, a Ctrl+drag copy of
+/// such a line came out in Helvetica, narrower than its text, and wrapped.
+#[test]
+fn a_subset_tag_glued_to_the_font_name_still_names_its_family() {
+    if crate::added::Family::Sarabun.craft(false, false).is_none() {
+        return;
+    }
+    for name in ["BCDHEE+THSarabunPSK", "BCDHEETHSarabunPSK", "THSarabunPSK"] {
+        assert_eq!(crate::added::Family::like_font(name), Some(crate::added::Family::Sarabun), "{name}");
+    }
+    assert_eq!(
+        crate::added::Family::like_font("BCDHEEHelvetica"),
+        pdfcraft_fonts::installed_family_like("Helvetica").map(crate::added::Family::Installed)
+    );
+}
