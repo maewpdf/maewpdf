@@ -1254,8 +1254,7 @@ pub(crate) fn clipboard_keys(ctx: &egui::Context, keys: PageKeys, view: &mut Doc
         // The page under the pointer, or else the page in view. The current page alone isn't
         // enough: clicking a field to copy it makes its page current, and a page wholly on screen
         // stays current, so with two pages showing the copies went back to the first one.
-        let page =
-            view.prepare.pointer.and_then(|p| view.page_xforms().into_iter().find(|(_, xf)| xf.rect.contains(p))).map_or(view.current, |(i, _)| i);
+        let page = view.page_under_pointer();
         paste_copied(view, form, info, page);
     }
 }

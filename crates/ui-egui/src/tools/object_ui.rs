@@ -380,9 +380,10 @@ fn painter_input(cx: PageToolContext<'_>, view: &mut DocView) -> bool {
 }
 
 /// The copy a Ctrl+drag of `target` (its user-space `rect`) drops `delta` (screen) away, on the
-/// same page: a paragraph of the page as an added box in its look, a copy of an added text box or
-/// picture, or the page's own picture as an added picture (Thai edition). Each copy is a new added
-/// item.
+/// page it is released over, `to` (its index and transform; Thai edition: released on another
+/// page, the copy went to the first one, past its edge): a paragraph of the page as an added box
+/// in its look, a copy of an added text box or picture, or the page's own picture as an added
+/// picture (Thai edition). Each copy is a new added item.
 #[allow(clippy::too_many_arguments)]
 fn dropped_copy(
     xf: &PageXform,
@@ -392,14 +393,16 @@ fn dropped_copy(
     target: ObjectTarget,
     rect: [f64; 4],
     delta: egui::Vec2,
+    to: (usize, &PageXform),
 ) -> Option<Edit> {
-    let ph = f64::from(info.pages.get(page)?.height);
-    let display = |p: Pos2| {
+    let (to_page, to_xf) = to;
+    let display = |xf: &PageXform, page: usize, p: Pos2| -> Option<[f64; 2]> {
+        let ph = f64::from(info.pages.get(page)?.height);
         let (x, y) = xf.screen_to_view(p);
-        [f64::from(x), ph - f64::from(y)]
+        Some([f64::from(x), ph - f64::from(y)])
     };
     let from = xf.user_rect(info, page, rect.map(|v| v as f32)).left_bottom();
-    let (a, b) = (display(from), display(from + delta));
+    let (a, b) = (display(xf, page, from)?, display(to_xf, to_page, from + delta)?);
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     if !(dx.is_finite() && dy.is_finite()) {
         return None;
@@ -411,15 +414,15 @@ fn dropped_copy(
             pdfcraft_engine::AddedContent::Text(t) => t.clone(),
             content @ pdfcraft_engine::AddedContent::Image(_) => {
                 let content = content.with_rect(shift(content.rect()));
-                return Some(Edit::MoveContentToPage { page, index: target.index, to_page: page, content, copy: true });
+                return Some(Edit::MoveContentToPage { page, index: target.index, to_page, content, copy: true });
             }
         },
         ObjectKind::Image => {
             // The picture's whole box (past any clip), in display space, moved by the drag.
             let whole = xf.user_rect(info, page, doc.page_images(page).get(target.index)?.rect.map(|v| v as f32));
-            let (p0, p1) = (display(whole.left_bottom()), display(whole.right_top()));
+            let (p0, p1) = (display(xf, page, whole.left_bottom())?, display(xf, page, whole.right_top())?);
             let rect = shift([p0[0], p0[1], p1[0], p1[1]]);
-            return Some(Edit::MovePageImageToPage { page, index: target.index, to_page: page, rect, copy: true });
+            return Some(Edit::MovePageImageToPage { page, index: target.index, to_page, rect, copy: true });
         }
     };
     let text = pdfcraft_engine::AddedText { rect: shift(text.rect), ..text };
@@ -431,9 +434,9 @@ fn dropped_copy(
         _ => Vec::new(),
     };
     if !runs.is_empty() {
-        return Some(Edit::AddStyledText { page, text, runs });
+        return Some(Edit::AddStyledText { page: to_page, text, runs });
     }
-    Some(Edit::AddText { page, text })
+    Some(Edit::AddText { page: to_page, text })
 }
 
 fn screen(xf: &PageXform, info: &DocInfo, page: usize, object: &EditableObject) -> Rect {
@@ -514,9 +517,12 @@ fn gesture_input(s: &mut ObjectSelection, cx: PageToolContext<'_>, view: &mut Do
                     }
                 }
             } else if view.pending_edit.is_none()
-                && let Some(edit) = dropped_copy(xf, info, page, doc, target, rect, gesture.now - gesture.start)
+                && let to = view.other_page_at(page, gesture.now)
+                && let Some(edit) =
+                    dropped_copy(xf, info, page, doc, target, rect, gesture.now - gesture.start, to.as_ref().map_or((page, xf), |(i, x)| (*i, x)))
             {
-                view.content.select_added = Some((page, doc.added().iter().filter(|a| a.page == page).count()));
+                let to_page = to.map_or(page, |(i, _)| i);
+                view.content.select_added = Some((to_page, doc.added().iter().filter(|a| a.page == to_page).count()));
                 view.pending_edit = Some(edit);
                 s.clear();
             }

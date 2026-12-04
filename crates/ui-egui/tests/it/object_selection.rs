@@ -1718,3 +1718,99 @@ fn a_field_on_an_added_text_box_fills_with_the_select_tool() {
     let value = app.session.get(app.views[0].id).unwrap().form.iter().find(|f| f.name == "over").unwrap().value.clone();
     assert_eq!(value, ["Ada"]);
 }
+
+/// Two pages, a line of text on each, both on screen in Edit text & images.
+fn two_pages() -> Harness<'static, PdfCraftApp> {
+    let stream = |body: &str| format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
+    let objects: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>".into(),
+        stream("BT /F1 18 Tf 40 430 Td (First page words) Tj ET"),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>".into(),
+        stream("BT /F1 18 Tf 40 430 Td (Second page words) Tj ET"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 1300.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("two.pdf", None, out.clone()).unwrap();
+        app.set_option("zoom", "100").unwrap();
+        assert!(app.execute("edit.edit_text"));
+        app
+    });
+    crate::support::settle(&mut h);
+    h
+}
+
+/// The point (`x`, `y` from the top-left, in points) of page `page` on screen.
+fn on_page(h: &Harness<'static, PdfCraftApp>, page: usize, x: f32, y: f32) -> Pos2 {
+    let r = h.state().views[0].page_screen_rect(page).unwrap();
+    r.min + egui::vec2(x, y) * (r.width() / 400.0)
+}
+
+fn texts_on(h: &Harness<'static, PdfCraftApp>, page: usize) -> Vec<String> {
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let mut texts: Vec<String> = doc.editable_objects(page).unwrap().into_iter().filter_map(|o| o.text).collect();
+    texts.extend(doc.added().iter().filter(|a| a.page == page).filter_map(|a| match &a.content {
+        pdfcraft_engine::AddedContent::Text(t) => Some(t.text.clone()),
+        _ => None,
+    }));
+    texts
+}
+
+/// Thai edition: a paragraph copied on one page and pasted with ⌘V with the pointer over the next
+/// page goes onto that page; the current page stayed the first, and the copy went there.
+#[test]
+fn command_v_pastes_a_paragraph_on_the_page_under_the_pointer() {
+    let mut h = two_pages();
+    let first = on_page(&h, 0, 60.0, 62.0);
+    click(&mut h, first, Modifiers::NONE);
+    h.event(egui::Event::Copy);
+    h.run_steps(2);
+    let second = on_page(&h, 1, 200.0, 250.0);
+    h.hover_at(second);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    h.run_steps(4);
+    let count = |texts: Vec<String>| texts.iter().filter(|t| t.contains("First page words")).count();
+    assert_eq!(count(texts_on(&h, 1)), 1, "pasted on the second page: {:?}", texts_on(&h, 1));
+    assert_eq!(count(texts_on(&h, 0)), 1, "the first page keeps only its own: {:?}", texts_on(&h, 0));
+}
+
+/// Thai edition: a Ctrl+drag of a paragraph released over the next page drops the copy there,
+/// where it was released; it went to the first page, past its bottom edge.
+#[test]
+fn ctrl_dragging_a_paragraph_onto_the_next_page_drops_the_copy_there() {
+    let mut h = two_pages();
+    let first = on_page(&h, 0, 60.0, 62.0);
+    let second = on_page(&h, 1, 200.0, 350.0);
+    drag_with(&mut h, first, second, Modifiers::COMMAND);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let copies: Vec<_> = doc
+        .added()
+        .iter()
+        .filter_map(|a| match &a.content {
+            pdfcraft_engine::AddedContent::Text(t) => Some((a.page, t.rect)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copies.len(), 1, "one copy: {copies:?}");
+    let (page, r) = copies[0];
+    assert_eq!(page, 1, "on the second page: {r:?}");
+    assert!(r[1] > 100.0 && r[3] < 200.0, "where it was released, 150 up from the bottom: {r:?}");
+}

@@ -219,10 +219,11 @@ impl PdfCraftApp {
         })
     }
 
-    /// ⌘V in Edit a PDF: the copied objects onto the current page of tab `i`, as page content
-    /// that draws the same (one undo step), and selected.
+    /// ⌘V in Edit a PDF: the copied objects onto the page of tab `i` under the pointer, or else its
+    /// current page, as page content that draws the same (one undo step), and selected. Thai
+    /// edition: with two pages showing, the current one stayed the page copied from.
     pub(crate) fn paste_objects(&mut self, i: usize) -> bool {
-        let Some((id, page)) = self.views.get(i).map(|v| (v.id, v.current)) else { return false };
+        let Some((id, page)) = self.views.get(i).map(|v| (v.id, v.page_under_pointer())) else { return false };
         let (Some(doc), Some(clipboard)) = (self.session.get(id), self.object_clipboard.as_mut()) else { return false };
         if !doc.allows_modification() {
             self.notify_error(tl!("The document's security settings don't allow this change"));

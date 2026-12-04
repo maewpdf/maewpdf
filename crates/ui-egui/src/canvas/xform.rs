@@ -40,6 +40,12 @@ impl DocView {
         under(&self.screen_xforms).or_else(|| under(&self.last_screen_xforms))
     }
 
+    /// The page the pages' pointer was over this frame (`PrepareView::pointer`), or else the current
+    /// one: where ⌘V pastes (Thai edition).
+    pub(crate) fn page_under_pointer(&self) -> usize {
+        self.prepare.pointer.and_then(|p| self.page_xforms().into_iter().find(|(_, xf)| xf.rect.contains(p))).map_or(self.current, |(i, _)| i)
+    }
+
     /// Where the pages are on screen this frame, with their transforms.
     pub(crate) fn page_xforms(&self) -> Vec<(usize, PageXform)> {
         self.screen_xforms.iter().map(|(p, xf)| (*p, *xf)).collect()
