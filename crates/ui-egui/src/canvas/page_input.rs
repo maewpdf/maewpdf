@@ -1063,7 +1063,9 @@ pub(super) fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut P
     }
     comments::paint_page(ui, painter, &pcx, view, input.hover.as_ref());
     if editing_content {
-        crate::content_ui::paint_page(ui, painter, &xf, i, info, added, view, pointer);
+        // Outlined under the pointer only while text is being edited or added (Thai edition): the
+        // Select tool is for reading and filling, and an outline over each row read as edit mode.
+        crate::content_ui::paint_page(ui, painter, &xf, i, info, added, view, pointer, tool != QuickTool::Select);
     }
     if tool == QuickTool::EditText {
         // Thai edition: what the pointer rests on in Format text, on every selected text box.

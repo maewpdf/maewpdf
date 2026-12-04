@@ -363,7 +363,6 @@ fn edit_text_copies_its_own_selection_and_a_click_on_empty_space_selects() {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    h.state_mut().views[0].content.selected = None;
     let empty = h.state().views[0].page_screen_rect(0).unwrap().center();
     click(&mut h, empty);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
@@ -918,6 +917,45 @@ fn drag_added_text(h: &mut Harness<'static, PdfCraftApp>) -> ([f64; 4], egui::Re
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     (rect, from, to, grab + shift)
+}
+
+/// Owner's report (Thai edition): with the Select tool the page is read and filled, so added text
+/// under the pointer gets no outline, which looked like edit mode; Edit text & images outlines it.
+#[test]
+fn added_text_is_outlined_under_the_pointer_only_while_editing() {
+    let _gpu = gpu();
+    let mut h = harness();
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(2);
+    let p = at(&h, 40.0, 300.0);
+    click(&mut h, p);
+    h.event(egui::Event::Text("MMMMMMMM".into()));
+    h.run_steps(2);
+    h.get_by_label("Done adding text").click();
+    h.run_steps(3);
+    let r = item_on_screen(&h, added(&h)[0].content.rect());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    // Blue pixels in a band just outside the box, where the outline is drawn.
+    let outline = |h: &mut Harness<'static, PdfCraftApp>| {
+        h.hover_at(r.center());
+        h.run_steps(3);
+        let pixels = h.render().unwrap();
+        let (outer, inner) = (r.expand(4.0), r.shrink(1.0));
+        (outer.top() as u32..outer.bottom() as u32)
+            .flat_map(|y| (outer.left() as u32..outer.right() as u32).map(move |x| (x, y)))
+            .filter(|(x, y)| !inner.contains(pos2(*x as f32, *y as f32)))
+            .filter_map(|(x, y)| pixels.get_pixel_checked(x, y))
+            .filter(|p| i32::from(p.0[2]) > i32::from(p.0[0]) + 60)
+            .count()
+    };
+    for (command, tool, outlined) in [("view.select_tool", QuickTool::Select, false), ("edit.edit_text", QuickTool::EditText, true)] {
+        assert!(h.state_mut().execute(command));
+        h.run_steps(2);
+        assert_eq!(h.state().quick_tool, tool);
+        let blue = outline(&mut h);
+        assert_eq!(blue > 20, outlined, "{command}: {blue} blue pixels around the box");
+    }
 }
 
 /// #1488: while a finished text box is dragged, its text follows the box instead of staying put

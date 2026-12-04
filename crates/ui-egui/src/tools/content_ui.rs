@@ -1177,8 +1177,8 @@ pub(crate) fn arrange_key(ctx: &egui::Context, keys: PageKeys) -> Option<Arrange
     })
 }
 
-/// Outlines of added items (hover and selection with handles) and the box being dragged, the
-/// pages' `pointer` over them.
+/// Outlines of added items (hover, when `outline_hover`, and selection with handles) and the box
+/// being dragged, the pages' `pointer` over them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_page(
     ui: &egui::Ui,
@@ -1189,6 +1189,7 @@ pub(crate) fn paint_page(
     added: &[Added],
     view: &DocView,
     pointer: Option<Pos2>,
+    outline_hover: bool,
 ) {
     let cv = &view.content;
     for (i, a) in on_page(added, page) {
@@ -1229,7 +1230,7 @@ pub(crate) fn paint_page(
             for (c, ..) in handles(r.expand(1.0)) {
                 painter.circle(c, 3.5, Color32::WHITE, Stroke::new(1.5, SELECT_BLUE));
             }
-        } else if pointer.is_some_and(|p| r.expand(2.0).contains(p)) {
+        } else if outline_hover && pointer.is_some_and(|p| r.expand(2.0).contains(p)) {
             painter.rect_stroke(r.expand(1.0), CornerRadius::ZERO, Stroke::new(1.0, SELECT_BLUE.gamma_multiply(0.7)), egui::StrokeKind::Outside);
         }
     }
