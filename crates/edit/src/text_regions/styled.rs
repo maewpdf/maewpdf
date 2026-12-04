@@ -511,6 +511,7 @@ fn page_font_metrics(
     resource_dict: &Dict,
     block: &TextBlock,
     lines: &[TextLine],
+    source_count: usize,
 ) -> (Dict, std::collections::BTreeMap<String, Metrics>) {
     let mut fonts = resource_dict.get(b"Font").and_then(|resource| doc.resolve(resource).as_dict().cloned()).unwrap_or_default();
     // A run in a craft-fonts or installed family keeps this dictionary too: its Thai is shaped
@@ -530,9 +531,13 @@ fn page_font_metrics(
             metrics.insert(String::from_utf8_lossy(name).into_owned(), Metrics::from_dict(doc, font));
         }
     }
-    for index in &block.lines {
-        if let Some(line) = lines.get(*index)
-            && !metrics.contains_key(&line.font)
+    // The paragraph's own runs and the styled parts made from them (`apply_range_styles`, past
+    // the page's runs) always get theirs, past the cap above (Thai edition): a page given many
+    // fonts by earlier edits left out a styled part's font, and changing the font of a coloured
+    // part failed with "the paragraph font is missing".
+    let styled = lines.get(source_count..).unwrap_or_default();
+    for line in block.lines.iter().filter_map(|index| lines.get(*index)).chain(styled) {
+        if !metrics.contains_key(&line.font)
             && let Some(font) = fonts.get(line.font.as_bytes()).and_then(|resource| doc.resolve(resource).as_dict().cloned())
         {
             metrics.insert(line.font.clone(), Metrics::from_dict(doc, &font));
@@ -1250,7 +1255,7 @@ pub(crate) fn rewrite_styled_block(
     let own_faces = styled.own_faces;
     let p = page_dict(doc, page)?;
     let mut res = p.dict.get(b"Resources").and_then(|resource| doc.resolve(resource).as_dict().cloned()).unwrap_or_default();
-    let (mut fonts, mut metrics) = page_font_metrics(doc, &res, block, lines);
+    let (mut fonts, mut metrics) = page_font_metrics(doc, &res, block, lines, source_count);
     let (dx, dy, width) = paragraph_geometry(doc, &p, block, style)?;
     let prepared = CharacterPreparation {
         doc,

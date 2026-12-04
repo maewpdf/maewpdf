@@ -6461,6 +6461,96 @@ fn a_centred_heading_of_two_colours_widened_left_then_right_keeps_its_text_in_pl
     assert!(close(g[0], f[0]) && close(g[2], f[2] + 80.0), "the box grew right: {f:?} -> {g:?}");
 }
 
+/// Owner's report (Thai edition): on a page that earlier edits had given more than 256 fonts, a
+/// part coloured and then set in another face failed with "the paragraph font is missing": the
+/// styled part's font was added after the first 256, whose metrics alone were read.
+#[test]
+fn a_coloured_part_set_in_another_face_on_a_page_of_many_fonts_is_written() {
+    if Family::Sarabun.craft(true, false).is_none() {
+        return;
+    }
+    let extra: String = (0..300).map(|i| format!("/A{i:03} << /Type /Font /Subtype /Type1 /BaseFont /Courier >> ")).collect();
+    let content = "BT /F1 12 Tf 100 700 Td (Hello world) Tj ET";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << {extra}/F1 5 0 R >> >> >>"),
+        format!(
+            "<< /Length {} >>
+stream
+{content}
+endstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+    ];
+    let mut out = b"%PDF-1.7
+"
+    .to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj
+{o}
+endobj
+",
+                i + 1
+            )
+            .as_bytes(),
+        );
+    }
+    let x = out.len();
+    out.extend_from_slice(
+        format!(
+            "xref
+0 {}
+0000000000 65535 f 
+",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    for o in offs {
+        out.extend_from_slice(
+            format!(
+                "{o:010} 00000 n 
+"
+            )
+            .as_bytes(),
+        );
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer
+<< /Size {} /Root 1 0 R >>
+startxref
+{x}
+%%EOF
+",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    let mut doc = Document::open(Arc::new(out)).unwrap();
+    let red = text::RangeStyle {
+        range: 0..12,
+        family: None,
+        resource: None,
+        size: None,
+        color: Some([0.9, 0.1, 0.1]),
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    // Thai in a craft family is shaped from the family's face through the part's own font name.
+    let style = text::BlockStyle { family: Some((Family::Sarabun, true, false)), ranges: vec![red], ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some("หนังสือมอบ"), &style).unwrap();
+    assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].text, "หนังสือมอบ");
+}
+
 #[test]
 fn paragraphs_move_and_rewrap_to_a_new_width() {
     let para = "BT /F1 10 Tf 12 TL 100 700 Td (One two three four five six seven) Tj T* (eight nine ten eleven twelve) Tj ET";
