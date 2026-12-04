@@ -807,7 +807,8 @@ fn dragged(r: Rect, grab: Grab, d: egui::Vec2, keep_aspect: bool) -> Rect {
 }
 
 /// What of the added text and pictures lies under `p` on `page`: the selected item's corners, then
-/// the topmost item. Placed on the page, over a form field under it.
+/// the topmost item. Placed on the page; the Select tool leaves it to a form field over it
+/// (`PageHits::hits`).
 pub(crate) fn hit(xf: &PageXform, info: &DocInfo, page: usize, added: &[Added], view: &DocView, p: Pos2) -> Option<Hit> {
     if !xf.rect.contains(p) {
         return None;

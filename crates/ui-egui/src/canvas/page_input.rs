@@ -617,8 +617,8 @@ impl PageHits<'_> {
     /// The hits at `p`, bottom up: links, comments; Edit text's pictures under its paragraphs (text
     /// on top of artwork takes the press), added content, the objects selected together and the
     /// open paragraph's frame, the selected picture's grips over them all; the camera tool's corners;
-    /// then form fields (Prepare's, being moved, over the comments; filled ones under added content
-    /// and the comments that move). For a press with Shift or ⌘ in Edit text, only the objects
+    /// then form fields (Prepare's, being moved, over the comments; filled ones under the comments
+    /// that move, and over added content, which the Select tool then leaves alone). For a press with Shift or ⌘ in Edit text, only the objects
     /// (`objects`, the page's); in crop mode, only the picture being cropped, which a right-click
     /// reaches only on the crop.
     /// For a right-click (`context`), comments by [`comments::context_hit`], and no camera corner (it
@@ -719,7 +719,12 @@ impl PageHits<'_> {
             })
         });
         let all_added = added;
-        let added = (editing_content && can_modify && picks_up).then(|| crate::content_ui::hit(xf, info, page, added, view, p)).flatten();
+        // A form field lies over the page's content, added text included: with the Select tool its
+        // click fills the field, as with the Edit PDF panel closed (Thai edition: a row retyped in
+        // Edit PDF is an added box, and the field on it could not be filled while the panel was open).
+        let field_on_top = tool == QuickTool::Select && fields.is_some();
+        let added =
+            (editing_content && can_modify && picks_up && !field_on_top).then(|| crate::content_ui::hit(xf, info, page, added, view, p)).flatten();
         // Added text over the selection, and not part of it, takes the press too.
         let over_selection = added_picture
             || added.as_ref().is_some_and(

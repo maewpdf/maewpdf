@@ -1692,3 +1692,29 @@ fn a_text_box_copied_after_objects_of_the_same_words_pastes_itself() {
     assert_ne!(can_undo(&h, 0).as_deref(), Some("Paste"), "not the objects copied before");
     assert_eq!(added_texts(&h).iter().filter(|(t, _)| t == words).count(), boxes + 1, "the text box, pasted");
 }
+
+/// Thai edition: with the Edit PDF panel open and the Select tool picked, a form field lying on an
+/// added text box takes the click and the typing; the box under it took them, and the field could
+/// not be filled (a row retyped in Edit PDF earlier is an added box).
+#[test]
+fn a_field_on_an_added_text_box_fills_with_the_select_tool() {
+    let mut h = harness();
+    h.state_mut().apply_edit(Edit::AddField {
+        page: 0,
+        rect: [140.0, 345.0, 220.0, 365.0],
+        kind: pdfcraft_engine::NewField::Text { multiline: false },
+        name: Some("over".into()),
+    });
+    h.run_steps(4);
+    assert!(h.state_mut().execute("view.select_tool"));
+    h.run_steps(4);
+    let on_box = at(&h, 180.0, 145.0);
+    click(&mut h, on_box, Modifiers::NONE);
+    h.event(egui::Event::Text("Ada".into()));
+    h.run_steps(1);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    let app = h.state();
+    let value = app.session.get(app.views[0].id).unwrap().form.iter().find(|f| f.name == "over").unwrap().value.clone();
+    assert_eq!(value, ["Ada"]);
+}

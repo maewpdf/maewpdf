@@ -736,6 +736,10 @@ fn finished_text_over_form_field_keeps_selection_and_drag_ownership() {
     h.get_by_label("Done adding text").click();
     h.run_steps(3);
     assert_eq!(texts(&h), ["Reviewed"]);
+    // A form field over the box takes the Select tool's press (Thai edition): Edit text & images
+    // moves and opens the box.
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(2);
     let rect = added(&h)[0].content.rect();
     let mid_x = ((rect[0] + rect[2]) / 2.0) as f32;
     let mid_y = ((rect[1] + rect[3]) / 2.0) as f32;
@@ -760,6 +764,8 @@ fn finished_text_over_form_field_keeps_selection_and_drag_ownership() {
         assert!((actual - expected).abs() < 1.0, "text should move upward: {rect:?} -> {moved:?}");
     }
     assert!(h.state().views[0].forms.focus.is_none());
+    assert!(h.state_mut().execute("view.select_tool"));
+    h.run_steps(2);
     let bare = at(&h, 270.0, 210.0);
     click(&mut h, bare);
     assert_eq!(h.state().views[0].forms.focus.as_ref().map(|f| f.name.as_str()), Some("city"));
@@ -781,6 +787,10 @@ fn text_over_city() -> Harness<'static, PdfCraftApp> {
 #[test]
 fn finished_text_over_field_keeps_move_and_resize_cursors() {
     let mut h = text_over_city();
+    // A form field over the box takes the Select tool's press (Thai edition): Edit text & images
+    // moves and opens the box.
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(2);
     let rect = added(&h)[0].content.rect();
     let center = at(&h, ((rect[0] + rect[2]) / 2.0) as f32, (400.0 - (rect[1] + rect[3]) / 2.0) as f32);
     h.hover_at(center);
@@ -808,6 +818,10 @@ fn finished_text_over_field_keeps_move_and_resize_cursors() {
 #[test]
 fn finished_text_over_field_still_opens_its_editor() {
     let mut h = text_over_city();
+    // A form field over the box takes the Select tool's press (Thai edition): Edit text & images
+    // moves and opens the box.
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(2);
     let rect = added(&h)[0].content.rect();
     let center = at(&h, ((rect[0] + rect[2]) / 2.0) as f32, (400.0 - (rect[1] + rect[3]) / 2.0) as f32);
     h.run_steps(60);
@@ -1510,6 +1524,10 @@ fn a_text_box_hugs_what_is_typed_on_one_line() {
     assert!((long.height() - one.height()).abs() < 1.0, "on one line: {one:?} → {long:?}");
     h.get_by_label("Done adding text").click();
     h.run_steps(3);
+    // A form field over the box takes the Select tool's press (Thai edition): Edit text & images
+    // moves and opens the box.
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(2);
     let rect = added(&h)[0].content.rect();
     let center = at(&h, ((rect[0] + rect[2]) / 2.0) as f32, (400.0 - (rect[1] + rect[3]) / 2.0) as f32);
     h.run_steps(60);
