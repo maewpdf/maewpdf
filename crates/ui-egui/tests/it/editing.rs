@@ -8828,14 +8828,14 @@ fn delete_waits_for_the_button_to_come_up() {
     hold_and_delete(&mut h, on_picture);
     assert_eq!(h.state().session.get(id).unwrap().page_images(0).len(), pictures, "the picture stays");
 
-    let mut h = edit_page(pdfcraft_ui_egui::QuickTool::Select);
+    let mut h = edit_page(pdfcraft_ui_egui::QuickTool::EditText);
     assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText {
         page: 0,
         text: pdfcraft_engine::AddedText { rect: [40.0, 250.0, 140.0, 265.0], text: "Added".into(), ..Default::default() },
     }));
     assert!(h.state_mut().execute("edit.text"));
     h.run_steps(3);
-    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::Select;
+    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::EditText;
     h.run_steps(3);
     let on_added = point_on(&h, 90.0, 258.0);
     slipping_click(&mut h, on_added, on_added);
@@ -9109,18 +9109,18 @@ fn a_click_on_a_paragraph_released_just_below_it_opens_it() {
     assert!(h.state().views[0].line_editor.is_some(), "the paragraph pressed is open for typing");
 }
 
-/// With the Select tool and the Edit panel open, a click on added text selects it where it was
-/// pressed, though the button came up just beside it. It left nothing selected.
+/// In Edit text & images, a click on added text selects it where it was pressed, though the button
+/// came up just beside it. It left nothing selected.
 #[test]
 fn a_click_on_added_text_released_just_beside_it_selects_it() {
-    let mut h = edit_page(pdfcraft_ui_egui::QuickTool::Select);
+    let mut h = edit_page(pdfcraft_ui_egui::QuickTool::EditText);
     assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText {
         page: 0,
         text: pdfcraft_engine::AddedText { rect: [40.0, 250.0, 140.0, 265.0], text: "Added".into(), ..Default::default() },
     }));
     assert!(h.state_mut().execute("edit.text"));
     h.run_steps(3);
-    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::Select;
+    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::EditText;
     h.run_steps(3);
     // The item takes presses 2 px past its box: pressed 1 px inside that, released 3 px past it.
     let edge = point_on(&h, 140.0, 258.0) + egui::vec2(2.0, 0.0);

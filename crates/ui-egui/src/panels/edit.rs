@@ -42,6 +42,11 @@ pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g
         }
         if icons::button(ui, "x", 26.0, false, tl!("Close panel")).clicked() {
             app.left_open = false;
+            // Closing Edit PDF leaves edit mode (Thai edition): back to the Select tool, which fills
+            // forms and leaves added text alone.
+            if matches!(app.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText) {
+                app.put_down_edit_text();
+            }
         }
     });
     ui.add_space(4.0);

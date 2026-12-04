@@ -3905,9 +3905,10 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     if stamp_placed {
         tool = QuickTool::Select;
     }
-    // Text: each click on the page starts a box (#74); Done in the editor goes back to selecting.
+    // Text: each click on the page starts a box (#74); Done in the editor goes on in Edit text &
+    // images, with the box selected there (Thai edition: the Select tool doesn't pick added text up).
     if text_done && tool == QuickTool::AddText {
-        tool = QuickTool::Select;
+        tool = QuickTool::EditText;
     }
     // One field, then back to selecting (Acrobat's default without "Keep tools pinned").
     if field_placed {

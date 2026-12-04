@@ -227,7 +227,12 @@ pub(super) fn page_tool_input(ui: &mut egui::Ui, view: &mut DocView, frame: &mut
         crate::edit_text_ui::picture_keys(ui.ctx(), keys, view, i, &images, ptr.any_down);
     }
     let on_objects = tool == QuickTool::EditText && can_modify && crate::object_ui::page_input(cx, press, view);
-    let picks_up = matches!(tool, QuickTool::Select | QuickTool::AddText | QuickTool::EditText);
+    // Only the editing tools pick added content up (Thai edition): with the Select tool, as outside
+    // Edit PDF, a box added there is read and filled, not selected or moved.
+    let picks_up = matches!(tool, QuickTool::AddText | QuickTool::EditText);
+    if tool == QuickTool::Select {
+        (view.content.selected, view.content.menu) = (None, None);
+    }
     let ccx = crate::content_ui::ContentCx {
         added,
         press,
@@ -239,7 +244,7 @@ pub(super) fn page_tool_input(ui: &mut egui::Ui, view: &mut DocView, frame: &mut
         edit_on_click: tool == QuickTool::AddText,
         style: text_style,
     };
-    let on_content = !placing && editing_content && can_modify && crate::content_ui::page_input(cx, ccx, view);
+    let on_content = !placing && editing_content && can_modify && tool != QuickTool::Select && crate::content_ui::page_input(cx, ccx, view);
     // Add text acts on the page's own paragraphs: the one its press was on, until the button is up,
     // and the one under the pointer. Edit text boxes every paragraph and picture.
     let paragraph = |o: Option<Owner>| matches!(o, Some(Owner::Paragraph { .. }));
@@ -701,7 +706,7 @@ impl PageHits<'_> {
         };
         // Added text and pictures, over the page's own paragraphs and under the objects selected
         // together.
-        let picks_up = matches!(tool, QuickTool::Select | QuickTool::AddText | QuickTool::EditText);
+        let picks_up = matches!(tool, QuickTool::AddText | QuickTool::EditText);
         // An added picture is on the picture layer: over the selection, and not part of it, it takes
         // the press from the selection and the paragraph under it (Thai edition). A box drawn with
         // Cover the background is not a picture here: it is one pixel of one colour stretched over
@@ -719,12 +724,9 @@ impl PageHits<'_> {
             })
         });
         let all_added = added;
-        // A form field lies over the page's content, added text included: with the Select tool its
-        // click fills the field, as with the Edit PDF panel closed (Thai edition: a row retyped in
-        // Edit PDF is an added box, and the field on it could not be filled while the panel was open).
-        let field_on_top = tool == QuickTool::Select && fields.is_some();
-        let added =
-            (editing_content && can_modify && picks_up && !field_on_top).then(|| crate::content_ui::hit(xf, info, page, added, view, p)).flatten();
+        // The Select tool doesn't pick added text up, so a form field on it fills with that tool, as
+        // with the Edit PDF panel closed (Thai edition).
+        let added = (editing_content && can_modify && picks_up).then(|| crate::content_ui::hit(xf, info, page, added, view, p)).flatten();
         // Added text over the selection, and not part of it, takes the press too.
         let over_selection = added_picture
             || added.as_ref().is_some_and(

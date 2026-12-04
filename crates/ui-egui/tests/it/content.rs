@@ -523,14 +523,14 @@ fn typing_moving_styling_and_deleting_added_content() {
     assert!(h.state().views[0].content.draft.is_some(), "the editor opened");
     h.event(egui::Event::Text("Reviewed".into()));
     h.run_steps(2);
-    // Done keeps the text and goes back to Select, with the new text selected.
+    // Done keeps the text and goes on in Edit text & images, with the new text selected.
     h.get_by_label("Done adding text").click();
     h.run_steps(3);
     let a = added(&h);
     assert_eq!(a.len(), 1);
     let pdfcraft_engine::AddedContent::Text(t) = &a[0].content else { panic!() };
     assert_eq!(t.text, "Reviewed");
-    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    assert_eq!(h.state().quick_tool, QuickTool::EditText);
     h.run_steps(2);
     assert_eq!(h.state().views[0].content.selected, Some((0, 0)), "the new text is selected");
     // Bold from the Format panel: one undoable change.
@@ -840,8 +840,9 @@ fn finished_text_over_field_still_opens_its_editor() {
 #[test]
 fn closing_edit_panel_leaves_form_filling_available() {
     let mut h = text_over_city();
-    h.state_mut().set_option("left", "closed").unwrap();
+    h.get_by_label("Close panel").click();
     h.run_steps(3);
+    assert_eq!(h.state().quick_tool, QuickTool::Select, "closing Edit PDF leaves edit mode");
     let p = at(&h, 100.0, 210.0);
     click(&mut h, p);
     assert_eq!(h.state().views[0].forms.focus.as_ref().map(|f| f.name.as_str()), Some("city"));
@@ -956,6 +957,43 @@ fn added_text_is_outlined_under_the_pointer_only_while_editing() {
         let blue = outline(&mut h);
         assert_eq!(blue > 20, outlined, "{command}: {blue} blue pixels around the box");
     }
+}
+
+/// Thai edition: with the Select tool an added text box is not edit mode's: a click doesn't select
+/// it and a drag doesn't move it, though the Edit PDF panel is still open.
+#[test]
+fn the_select_tool_neither_selects_nor_moves_added_text() {
+    let _gpu = gpu();
+    let mut h = harness();
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(2);
+    let p = at(&h, 40.0, 300.0);
+    click(&mut h, p);
+    h.event(egui::Event::Text("MMMMMMMM".into()));
+    h.run_steps(2);
+    h.get_by_label("Done adding text").click();
+    h.run_steps(3);
+    let rect = added(&h)[0].content.rect();
+    let r = item_on_screen(&h, rect);
+    assert!(h.state_mut().execute("view.select_tool"));
+    h.run_steps(2);
+    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    assert_eq!(h.state().views[0].content.selected, None, "the Select tool leaves no box selected");
+    click(&mut h, r.center());
+    h.run_steps(2);
+    assert_eq!(h.state().views[0].content.selected, None, "a click doesn't select the box");
+    let grab = pos2(r.right() - 12.0, r.center().y);
+    h.hover_at(grab);
+    h.run_steps(1);
+    h.drag_at(grab);
+    h.run_steps(1);
+    for k in 1..=6 {
+        h.hover_at(grab + egui::vec2(0.0, -25.0 * k as f32));
+        h.run_steps(1);
+    }
+    h.drop_at(grab + egui::vec2(0.0, -150.0));
+    h.run_steps(3);
+    assert_eq!(added(&h)[0].content.rect(), rect, "a drag doesn't move the box");
 }
 
 /// #1488: while a finished text box is dragged, its text follows the box instead of staying put
@@ -1182,7 +1220,7 @@ fn command_enter_finishes_added_text_like_done() {
     assert_eq!(items.len(), 1, "the text is added");
     assert_eq!(text_of(&items[0]).0, "Hello", "without a new line");
     assert!(h.state().views[0].content.draft.is_none(), "the editor closed");
-    assert_eq!(h.state().quick_tool, QuickTool::Select, "back to Select, as after Done");
+    assert_eq!(h.state().quick_tool, QuickTool::EditText, "on in Edit text & images, as after Done");
 }
 
 /// Format text is laid out as Acrobat's: alignment from its flyout, style buttons by name, and

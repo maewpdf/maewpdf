@@ -264,7 +264,8 @@ fn legacy_text_delete_survives_switching_out_of_the_image_tool() {
     }));
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().added().len(), 1);
     h.state_mut().views[0].content.selected = Some((0, 0));
-    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::Select;
+    // Add text: an editing tool that selects no picture (the Select tool leaves added text alone).
+    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::AddText;
     h.key_press(Key::Delete);
     h.run_steps(3);
     let saved = reopened(h.state_mut());
