@@ -525,8 +525,8 @@ fn empty(ui: &mut egui::Ui, t: &Tokens, icon: &str, text: &str) {
 }
 
 /// The Fields panel: fields by page, in tab order. While preparing a form, each field can move
-/// earlier or later in its page's tab order (Acrobat: Order Tabs Manually), and a right-click on
-/// its row opens a menu of what the field's own menu on the page does (Thai edition).
+/// earlier or later in its page's tab order (Acrobat: Order Tabs Manually). A right-click on a row
+/// opens a menu of what the field's own menu on the page does, preparing or not (Thai edition).
 struct FieldsPanel<'a> {
     theme: &'a Tokens,
     info: &'a DocInfo,
@@ -624,12 +624,17 @@ fn fields(ui: &mut egui::Ui, panel: FieldsPanel<'_>) -> Option<(String, usize)> 
             }
             // Thai edition: a right-click selects the row's field (keeping the others selected
             // when it already was one of them) and opens the menu its own right-click on the page
-            // opens: Properties…, Duplicate…, Copy and Delete.
-            if preparing && let Some(key) = key.clone() {
-                if resp.secondary_clicked() && !selected {
-                    selection.select(key, false);
+            // opens: Properties…, Duplicate…, Copy and Delete. With the Select tool too, outside
+            // Prepare a form: there nothing stays selected (the canvas clears it every frame), so
+            // the menu acts on its row's field alone, selected while it is open.
+            if let Some(key) = key.clone() {
+                if preparing && resp.secondary_clicked() && !selected {
+                    selection.select(key.clone(), false);
                 }
                 resp.context_menu(|ui| {
+                    if !preparing {
+                        selection.select(key.clone(), false);
+                    }
                     if ui.button(tl!("Properties…")).clicked() {
                         properties = selection.selected.clone();
                         ui.close();

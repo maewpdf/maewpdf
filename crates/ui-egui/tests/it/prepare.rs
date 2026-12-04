@@ -2341,20 +2341,37 @@ fn dragging_one_of_several_selected_fields_moves_them_all() {
     assert_eq!((rect_of(&h, "a"), rect_of(&h, "b")), (a, b), "a and b stay");
 }
 
-/// Thai edition: a field's row in the Fields panel has a right-click menu while preparing a form:
-/// Properties…, Duplicate…, Copy and Delete, acting on the row's field.
+/// Thai edition: a field's row in the Fields panel has a right-click menu, while preparing a form
+/// and with the Select tool outside it: Properties…, Duplicate…, Copy and Delete, acting on the
+/// row's field.
 #[test]
 fn a_fields_panel_row_has_a_right_click_menu() {
+    a_fields_panel_row_menu(true);
+}
+
+#[test]
+fn a_fields_panel_row_has_a_right_click_menu_outside_prepare_a_form() {
+    a_fields_panel_row_menu(false);
+}
+
+fn a_fields_panel_row_menu(preparing: bool) {
     let mut h = harness();
-    h.state_mut().execute("form.prepare");
+    if preparing {
+        h.state_mut().execute("form.prepare");
+    }
     h.state_mut().right = Some(pdfcraft_ui_egui::RightPanel::Fields);
     h.run_steps(3);
+    if !preparing {
+        assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select, "the Select tool, outside Prepare a form");
+    }
     let open_menu = |h: &mut Harness<'static, PdfCraftApp>| {
         h.query_all(by().role(Role::Button).label("city")).next().expect("the row").click_secondary();
         h.run_steps(3);
     };
     open_menu(&mut h);
-    assert_eq!(h.state().views[0].prepare.selected, Some(("city".into(), 0)), "the right-click selects the row's field");
+    if preparing {
+        assert_eq!(h.state().views[0].prepare.selected, Some(("city".into(), 0)), "the right-click selects the row's field");
+    }
     h.query_all_by_label("Properties…").last().expect("the menu's Properties…").click();
     h.run_steps(3);
     assert_eq!(h.state().dialog, Some(Dialog::FieldProps), "Properties… opens its properties");
