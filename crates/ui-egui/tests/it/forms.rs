@@ -291,6 +291,53 @@ fn check_boxes_radios_and_choices() {
     assert_eq!(value(&h, "country"), ["fr"]);
 }
 
+/// Two text fields, one under the other.
+fn text_fields_harness() -> Harness<'static, PdfCraftApp> {
+    harness_with_bytes(
+        "text-fields.pdf",
+        pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 6 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (first) /Rect [20 250 180 275] /P 3 0 R /F 4 >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (last) /Rect [20 200 180 225] /P 3 0 R /F 4 >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]),
+    )
+}
+
+/// Upstream #8953: typing in one text field, then tabbing or clicking to the next, keeps both
+/// values through a save.
+#[test]
+fn consecutive_text_fields_keep_keyboard_focus_and_saved_values() {
+    for tab in [false, true] {
+        let mut h = text_fields_harness();
+        click_field(&mut h, "first", 0);
+        h.event(egui::Event::Text("alpha".into()));
+        h.run_steps(2);
+        if tab {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(4);
+        } else {
+            click_field(&mut h, "last", 0);
+        }
+        assert_eq!(focused(&h), Some(("last".into(), 0)), "Tab: {tab}");
+        h.event(egui::Event::Text("beta".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(value(&h, "first"), ["alpha"], "Tab: {tab}");
+        assert_eq!(value(&h, "last"), ["beta"], "Tab: {tab}");
+        let app = h.state();
+        let bytes = app.session.save_bytes(app.views[0].id).unwrap();
+        let mut reopened = pdfcraft_engine::Session::new();
+        let id = reopened.open("saved.pdf", None, bytes, None).unwrap();
+        for (name, expected) in [("first", "alpha"), ("last", "beta")] {
+            assert_eq!(reopened.get(id).unwrap().form.iter().find(|f| f.name == name).unwrap().value, [expected], "Tab: {tab}");
+        }
+    }
+}
+
 fn focused(h: &Harness<'static, PdfCraftApp>) -> Option<(String, usize)> {
     h.state().views[0].forms.focus.as_ref().map(|f| (f.name.clone(), f.widget))
 }
