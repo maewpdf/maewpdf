@@ -423,6 +423,15 @@ pub enum Edit {
         page: usize,
         rect: [f64; 4],
     },
+    /// Copy widget `widget` of field `source` as a new field `name` on `page` at `rect` (user
+    /// space): Copy into Grid's cells (upstream #6012).
+    CopyField {
+        source: String,
+        widget: usize,
+        page: usize,
+        rect: [f64; 4],
+        name: String,
+    },
     /// Duplicate a field onto other pages (same field, shared value).
     DuplicateField {
         name: String,

@@ -199,13 +199,30 @@ const COPIED_WIDGET_KEYS: [&[u8]; 10] = [b"Type", b"Subtype", b"F", b"MK", b"BS"
 /// after it with the next free number ("Name" → "Name2", "Text3" → "Text4"). A radio button
 /// (one of a group) and a signature field are not copied. Returns the new field's full name.
 pub fn copy_field(doc: &mut Document, name: &str, widget: usize, page: usize, rect: [f64; 4]) -> Result<String, FormError> {
+    copy_field_as(doc, name, widget, page, rect, None)
+}
+
+/// [`copy_field`] under the name `new_name` (Copy into Grid names its cells): refused when the
+/// name can't be used or another field has it.
+pub fn copy_field_named(doc: &mut Document, name: &str, widget: usize, page: usize, rect: [f64; 4], new_name: &str) -> Result<(), FormError> {
+    copy_field_as(doc, name, widget, page, rect, Some(new_name)).map(|_| ())
+}
+
+/// Whether widget `widget` of `f` can be copied ([`copy_field`]): not a radio button or a
+/// signature, and the widget exists. The same test the copy makes, for menus to grey out.
+pub fn copyable_widget(f: &Field, widget: usize) -> Result<(), FormError> {
+    match f.kind {
+        FieldKind::Radio => invalid("a radio button can't be copied on its own: add buttons to its group with the Radio Button tool"),
+        FieldKind::Signature => invalid("a signature field can't be copied"),
+        _ if f.widgets.get(widget).is_none() => Err(FormError::Invalid(format!("{} has no widget {}", f.name, widget.saturating_add(1)))),
+        _ => Ok(()),
+    }
+}
+
+fn copy_field_as(doc: &mut Document, name: &str, widget: usize, page: usize, rect: [f64; 4], new_name: Option<&str>) -> Result<String, FormError> {
     let existing = fields(doc);
     let f = existing.iter().find(|f| f.name == name).ok_or_else(|| FormError::NoSuchField(name.into()))?;
-    match f.kind {
-        FieldKind::Radio => return invalid("a radio button can't be copied on its own: add buttons to its group with the Radio Button tool"),
-        FieldKind::Signature => return invalid("a signature field can't be copied"),
-        _ => {}
-    }
+    copyable_widget(f, widget)?;
     let w = f.widgets.get(widget).ok_or_else(|| FormError::Invalid(format!("{name} has no widget {}", widget.saturating_add(1))))?;
     let pages = page_refs(doc);
     let page_ref = *pages.get(page).ok_or_else(|| FormError::Invalid(format!("page {} does not exist", page + 1)))?;
@@ -246,7 +263,15 @@ pub fn copy_field(doc: &mut Document, name: &str, widget: usize, page: usize, re
     }
     d.set(b"Rect".to_vec(), Object::Array(rect.iter().map(|v| Object::Real(*v)).collect()));
     d.set(b"P".to_vec(), Object::Ref(page_ref));
-    let new_name = copy_name(&existing, &top_names(doc), name);
+    let new_name = match new_name {
+        Some(given) => {
+            if let Some(why) = existing.iter().find_map(|other| clash(given, &other.name)) {
+                return invalid(why);
+            }
+            given.to_owned()
+        }
+        None => copy_name(&existing, &top_names(doc), name),
+    };
     let parts = name_parts(&new_name)?;
     let af = ensure_form(doc)?;
     let calculated = d.get(b"AA").and_then(|aa| aa.as_dict()).is_some_and(|aa| aa.get(b"C").is_some());

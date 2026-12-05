@@ -2806,6 +2806,7 @@ theme	Appearance	ลักษณะที่ปรากฏ
 	Larger thumbnails	ภาพขนาดย่อใหญ่ขึ้น
 	Reshape comment	ปรับรูปร่างความคิดเห็น
 	Add text field table	เพิ่มตารางช่องข้อความ
+	Copy field into grid	คัดลอกช่องเป็นตาราง
 	Text field table	ตารางช่องข้อความ
 	Text Field Table	ตารางช่องข้อความ
 	Columns	คอลัมน์
@@ -2823,6 +2824,7 @@ theme	Appearance	ลักษณะที่ปรากฏ
 	field names can't contain a period: {name}	ชื่อช่องมีจุดไม่ได้: {name}
 	two cells would both be named {name}	จะมีสองเซลล์ที่ชื่อ {name} ซ้ำกัน
 	a field named {name} already exists	มีช่องชื่อ {name} อยู่แล้ว
+	{name} can't be copied into a grid: radio buttons and signature fields can't be copied	คัดลอก {name} เป็นตารางไม่ได้: ปุ่มตัวเลือกและช่องลายเซ็นคัดลอกไม่ได้
 
 # From upstream PdfCraft (entries the edition's catalog didn't have).
 	In streams that use LZW encoding, use Flate instead	ใช้ Flate แทนในสตรีมที่เข้ารหัสแบบ LZW

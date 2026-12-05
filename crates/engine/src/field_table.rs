@@ -12,6 +12,34 @@ use crate::{Edit, FormField, NewField};
 /// The edit's name in the history ("Undo Add text field table"), one of [`crate::BATCH_LABELS`].
 pub const LABEL: &str = "Add text field table";
 
+/// The history entry for a grid of copies of one field (Copy into Grid).
+pub const COPY_LABEL: &str = "Copy field into grid";
+
+/// Whether widget `widget` of `field` can be copied into a grid: the test the copy itself makes
+/// ([`pdfcraft_forms::copyable_widget`]), so a menu and the copy agree.
+pub fn copyable(field: &FormField, widget: usize) -> bool {
+    pdfcraft_forms::copyable_widget(field, widget).is_ok()
+}
+
+/// A grid of copies of widget `widget` of the field `source`, laid out and named as [`edit`] lays
+/// out a table of new text fields, as one undoable edit. Each copy has the source's kind, look,
+/// format and scripts, and no value (as Prepare a form's own copy and paste). Refused when the
+/// source can't be copied, and for whatever [`edit`] refuses.
+pub fn copy_edit(table: &FieldTable, page: usize, info: &PageInfo, form: &[FormField], source: &str, widget: usize) -> Result<Edit, TableError> {
+    if !form.iter().find(|f| f.name == source).is_some_and(|f| copyable(f, widget)) {
+        return Err(TableError::Uncopyable(source.to_owned()));
+    }
+    let Edit::Batch { edits, .. } = edit(table, page, info, form)? else { return Err(TableError::Uncopyable(source.to_owned())) };
+    let edits = edits
+        .into_iter()
+        .filter_map(|e| match e {
+            Edit::AddField { page, rect, name: Some(name), .. } => Some(Edit::CopyField { source: source.to_owned(), widget, page, rect, name }),
+            _ => None,
+        })
+        .collect();
+    Ok(Edit::Batch { label: COPY_LABEL.to_owned(), edits })
+}
+
 /// The edit adding `table`'s cells to `page` (0-based, shown as `info`) of a document whose
 /// fields are `form`. Refused, with nothing added, when a cell would be too small on the page or
 /// its name can't be used.
@@ -54,6 +82,58 @@ mod tests {
         t.rows = rows;
         t.columns = patterns.iter().map(|p| TableColumn { pattern: (*p).to_owned(), width: 1.0 }).collect();
         t
+    }
+
+    /// Copy into Grid (upstream #6012): every cell is a copy of the source, with its kind, flags
+    /// and look but none of its value, named as the table names it; one undo takes them all back.
+    #[test]
+    fn a_grid_of_field_copies_is_one_undoable_edit() {
+        let mut s = Session::new();
+        let bytes = s.create_blank(300.0, 400.0, 1).unwrap();
+        let id = s.open("copies.pdf", None, bytes, None).unwrap();
+        s.apply(
+            id,
+            Edit::AddField { page: 0, rect: [30.0, 330.0, 130.0, 350.0], kind: NewField::Text { multiline: true }, name: Some("source".into()) },
+        )
+        .unwrap();
+        s.apply(id, Edit::SetFieldValue { name: "source".into(), value: pdfcraft_forms::FieldValue::Text("kept".into()) }).unwrap();
+        let table = grid([30.0, 100.0, 230.0, 180.0], 2, &["a_N", "b_N"]);
+        let doc = s.get(id).unwrap();
+        let edit = copy_edit(&table, 0, &doc.info.pages[0], &doc.form, "source", 0).unwrap();
+        s.apply(id, edit).unwrap();
+        let form = &s.get(id).unwrap().form;
+        assert_eq!(form.len(), 5);
+        for name in ["a_1", "b_1", "a_2", "b_2"] {
+            let f = form.iter().find(|f| f.name == name).unwrap();
+            assert!(f.has(pdfcraft_forms::flags::MULTILINE), "{name} is multi-line like its source");
+            assert!(f.value.is_empty(), "{name} starts empty, as a pasted copy does");
+        }
+        assert_eq!(s.undo(id).unwrap().to_string(), COPY_LABEL);
+        assert_eq!(s.get(id).unwrap().form.len(), 1);
+    }
+
+    /// A field a copy can't be made of, or one that doesn't exist, is refused before anything is
+    /// added.
+    #[test]
+    fn a_grid_of_an_uncopyable_field_is_refused() {
+        let mut s = Session::new();
+        let bytes = s.create_blank(300.0, 400.0, 1).unwrap();
+        let id = s.open("copies.pdf", None, bytes, None).unwrap();
+        s.apply(
+            id,
+            Edit::AddField {
+                page: 0,
+                rect: [30.0, 330.0, 50.0, 350.0],
+                kind: NewField::Radio { group: Some("g".into()), export: "a".into() },
+                name: None,
+            },
+        )
+        .unwrap();
+        let table = grid([30.0, 100.0, 230.0, 180.0], 2, &["a_N"]);
+        let doc = s.get(id).unwrap();
+        for source in ["g", "nope"] {
+            assert_eq!(copy_edit(&table, 0, &doc.info.pages[0], &doc.form, source, 0), Err(TableError::Uncopyable(source.into())));
+        }
     }
 
     #[test]

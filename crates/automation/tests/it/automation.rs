@@ -5982,6 +5982,29 @@ fn rotating_a_field_through_tools() {
     assert_eq!((rot, back), (0, before));
 }
 
+/// Copy into Grid through the tool (upstream #6012): source_field copies an existing field into
+/// every cell, named as the table names them, one undo step; a radio button, a missing field and
+/// source_widget without source_field are refused.
+#[test]
+fn copying_a_field_into_a_grid_through_tools() {
+    let dir = workdir("field-grid");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "form_add_field", json!({ "doc": doc, "page": 1, "type": "text", "rect": [20, 20, 120, 40], "name": "src", "multiline": true }));
+    let grid = json!({ "doc": doc, "page": 1, "rect": [20, 60, 220, 120], "rows": 2, "names": ["a_N", "b_N"], "source_field": "src" });
+    assert_eq!(ok(&mut a, "form_add_field_table", grid.clone())["fields"], json!(["a_1", "b_1", "a_2", "b_2"]));
+    let fields = ok(&mut a, "form_fields", json!({ "doc": doc }))["fields"].as_array().unwrap().clone();
+    let kind = |name: &str| fields.iter().find(|f| f["name"] == name).map(|f| f["kind"].clone());
+    assert_eq!(kind("a_2"), kind("src"), "a copy has its source's kind");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Copy field into grid");
+    for bad in [
+        json!({ "doc": doc, "page": 1, "rect": [20, 60, 220, 120], "rows": 2, "source_field": "nope" }),
+        json!({ "doc": doc, "page": 1, "rect": [20, 60, 220, 120], "rows": 2, "source_widget": 1 }),
+    ] {
+        assert!(matches!(a.call("form_add_field_table", &bad), Err(ToolError::InvalidArgs(_))), "{bad}");
+    }
+}
+
 /// A table of text fields through the tool: laid out from the top of the page as displayed, named
 /// column by column, one undo step, and refused whole, with the reason, when any of it can't go in.
 #[test]

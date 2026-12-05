@@ -157,6 +157,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::DeleteWidget { .. }
         | Edit::DuplicateField { .. }
         | Edit::CopyFields { .. }
+        | Edit::CopyField { .. }
         | Edit::MoveFieldToPage { .. }
         | Edit::SetTabOrder { .. }
         | Edit::MoveInTabOrder { .. }
@@ -956,6 +957,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             for (name, widget, page, rect) in copies {
                 pdfcraft_forms::copy_field(doc, name, *widget, *page, *rect)?;
             }
+            invalidate_form_script_snapshot(cx);
+        }
+        Edit::CopyField { source, widget, page, rect, name } => {
+            pdfcraft_forms::copy_field_named(doc, source, *widget, *page, *rect, name)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::MoveFieldToPage { name, widget, page, rect } => {
