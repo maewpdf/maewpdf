@@ -337,3 +337,20 @@ fn the_underline_of_a_shaped_line_with_a_negative_spacing_covers_its_glyphs() {
     let step = 3.0 - 0.1 * size;
     assert!((r[0].0 - (72.0 - 2.0 * step)).abs() < 1e-6 && (r[0].1 - (2.0 * step + 0.1 * size)).abs() < 1e-6, "{r:?}");
 }
+
+/// Upstream #7762: the Latin of a shaped item takes the same collision-free name as a plain item.
+#[test]
+fn latin_in_a_shaped_item_uses_the_collision_free_font_name() {
+    let mut doc = Document::new_empty();
+    let mut taken = Dict::new();
+    taken.set(b"PCFHelvetica".to_vec(), Object::Null);
+    let t = item();
+    let (_, resources) = draw::draw(&mut doc, &Content::Text(t.clone()), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &taken, false).unwrap();
+    let mut fonts = resources.get(b"Font").unwrap().as_dict().unwrap().clone();
+    let laid = vec![("Hi ب".into(), false, 0, vec![Piece::Latin("Hi ".into()), Piece::Shaped(vec![cluster(1, 0.5)])], 20.0)];
+    let mut out = Vec::new();
+    draw_laid_shaped(&mut doc, &t, &laid, &taken, &mut fonts, &mut out, |_, _| Ok(boxed(0.5))).unwrap();
+    let latin = glyphs_shown(&out).into_iter().find(|(_, code)| *code == b'H').unwrap().0;
+    assert_eq!(latin, b"PCFHelvetica1");
+    assert_eq!(fonts.get(&latin).unwrap().as_dict().unwrap().name(b"BaseFont"), Some(b"Helvetica".as_slice()));
+}

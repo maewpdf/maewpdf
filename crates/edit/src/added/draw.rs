@@ -9,8 +9,36 @@ use super::{
 };
 use pdfcraft_fonts::shaped_text::{self, ShapedFonts};
 
-fn font_name(base: &str) -> String {
-    format!("PCF{}", base.replace('-', ""))
+/// The standard font an item's Latin text is written in: the item's own family, or the one that
+/// draws what a craft-fonts family's face lacks.
+fn standard_font(t: &AddedText) -> Dict {
+    let standard = t.family.standard();
+    let mut font = Dict::new();
+    font.set(b"Type".to_vec(), Object::name("Font"));
+    font.set(b"Subtype".to_vec(), Object::name("Type1"));
+    font.set(b"BaseFont".to_vec(), Object::name(standard.base_font(t.bold, t.italic)));
+    if standard != Family::Courier || !t.text.is_ascii() {
+        font.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
+    }
+    font
+}
+
+/// The resource name of [`standard_font`]. A page may already use our preferred name for another
+/// font or encoding (upstream #7762): that font stays, and ours takes a numbered name. Only the
+/// exact font we would write, its entries in any order, is reused, so repeated edits do not pile
+/// up resources.
+fn font_name(doc: &Document, t: &AddedText, taken: &Dict) -> String {
+    let base = format!("PCF{}", t.family.standard().base_font(t.bold, t.italic).replace('-', ""));
+    let font = standard_font(t);
+    let same =
+        |f: &Object| doc.resolve(f).as_dict().is_some_and(|d| d.len() == font.len() && font.iter().all(|(key, value)| d.get(key) == Some(value)));
+    let mut name = base.clone();
+    let mut suffix = 0usize;
+    while taken.get(name.as_bytes()).is_some_and(|f| !same(f)) {
+        suffix = suffix.saturating_add(1);
+        name = format!("{base}{suffix}");
+    }
+    name
 }
 
 #[cfg(test)]
@@ -61,7 +89,7 @@ pub(super) fn draw_laid_shaped(
     outline: impl Fn(ShapedScript, u32) -> Result<GlyphOutline, GlyphError>,
 ) -> Result<(), EditError> {
     let r = text_rect(t);
-    let latin = font_name(t.family.standard().base_font(t.bold, t.italic));
+    let latin = font_name(doc, t, taken);
     let shaped =
         ShapedFonts::new(shaped_text::clusters(laid.iter().map(|(_, _, _, pieces, _)| pieces.as_slice())), outline, taken, fonts, "PCAr", &mut |o| {
             Object::Ref(doc.add(o))
@@ -281,20 +309,13 @@ pub(super) fn draw(doc: &mut Document, c: &Content, view: [f64; 6], taken: &Dict
             return Ok((out, res));
         }
         Content::Text(t) => {
-            // The standard font: the item's own, or the one that draws what a craft-fonts family's
-            // face lacks.
-            let standard = t.family.standard();
-            let base = standard.base_font(t.bold, t.italic);
-            let name = font_name(base);
-            let mut font = Dict::new();
-            font.set(b"Type".to_vec(), Object::name("Font"));
-            font.set(b"Subtype".to_vec(), Object::name("Type1"));
-            font.set(b"BaseFont".to_vec(), Object::name(base));
-            if standard != Family::Courier || !t.text.is_ascii() {
-                font.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
-            }
+            let name = font_name(doc, t, taken);
             let mut fonts = Dict::new();
-            fonts.set(name.clone().into_bytes(), Object::Dict(font));
+            // A reused name keeps the page's own entry (an indirect reference stays one); only a
+            // new name needs a resource.
+            if !taken.contains(name.as_bytes()) {
+                fonts.set(name.clone().into_bytes(), Object::Dict(standard_font(t)));
+            }
             let face_or_new = |has: fn(char) -> bool, face: bool| t.text.chars().any(has) && (face || !existing);
             if craft_face(t).is_some()
                 || t.text.chars().any(is_thai)
