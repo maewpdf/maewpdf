@@ -507,6 +507,9 @@
 	Duplicate "{name}" onto:	ทำสำเนา "{name}" ไปยัง:
 	Duplicate Field	ทำสำเนาช่อง
 	Duplicate…	ทำสำเนา…
+	Copy into Grid…	คัดลอกเป็นตาราง…
+	Copy into Grid	คัดลอกเป็นตาราง
+	There is not enough space beside this field for the copies.	ข้างช่องนี้มีที่ว่างไม่พอสำหรับสำเนา
 	Dynamic	ไดนามิก
 	Dynamic XFA form laid out from its template: {pages}, {fields}.	แบบฟอร์ม XFA แบบไดนามิกที่จัดวางจากเทมเพลต: {pages}, {fields}
 	Each file holds as many of the {n} pages as fit.	แต่ละไฟล์จะมีจำนวนหน้ามากที่สุดเท่าที่ใส่ได้จากทั้งหมด {n} หน้า

@@ -1091,6 +1091,45 @@ fn tab_badge_tracks_its_widget_during_a_drag() {
     h.run_steps(3);
 }
 
+/// Copy into Grid (upstream #6012): a field's menu opens the table window with that field as the
+/// source, two copies beside it; a column added there is a copy too, every copy has the source's
+/// kind and flags but no value, and one undo takes them back.
+#[test]
+fn copy_into_grid_from_a_fields_menu() {
+    let mut h = harness();
+    h.state_mut().execute("form.prepare");
+    h.run_steps(3);
+    let (p, kind, before) = {
+        let s = h.state();
+        let doc = s.session.get(s.views[0].id).unwrap();
+        let f = doc.form.iter().find(|f| f.name == "city").unwrap();
+        (pdfcraft_ui_egui::forms_ui::field_screen_rect(&s.views[0], &doc.info, f, 0).expect("on screen").center(), f.kind, doc.form.len())
+    };
+    h.hover_at(p);
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+    h.run_steps(3);
+    h.get_by_label("Copy into Grid…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().dialog, Some(Dialog::FieldTable), "the menu opens the table window");
+    let draft = h.state().field_table_draft.clone().expect("a draft");
+    assert_eq!(draft.source, Some(("city".to_string(), 0)), "copying city");
+    h.state_mut().field_table_draft.as_mut().unwrap().table.columns.push(TableColumn { pattern: "Copy_c2_N".into(), width: 1.0 });
+    h.run_steps(2);
+    h.get_by_label("Add fields").click();
+    h.run_steps(4);
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    let copies: Vec<_> = doc.form.iter().filter(|f| f.name.starts_with("Copy")).collect();
+    assert_eq!(copies.len(), 4, "two rows of two: {:?}", copies.iter().map(|f| &f.name).collect::<Vec<_>>());
+    assert!(copies.iter().all(|f| f.kind == kind && f.value.is_empty()), "copies of city, empty");
+    assert_eq!(doc.can_undo(), Some("Copy field into grid"));
+    h.state_mut().execute("edit.undo");
+    h.run_steps(3);
+    assert_eq!(names(&h).len(), before, "one undo takes the copies back");
+}
+
 #[test]
 fn duplicating_a_field_onto_every_page() {
     let mut h = harness();

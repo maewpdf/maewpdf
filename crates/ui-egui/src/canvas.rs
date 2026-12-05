@@ -2429,6 +2429,13 @@ fn draw_pages(
                 field_menu = Some(FieldMenu::Duplicate(name.clone()));
                 ui.close();
             }
+            // One field at a time, of a kind that can be copied (upstream #6012).
+            let copyable =
+                view.prepare.also.is_empty() && form.iter().find(|f| f.name == name).is_some_and(|f| pdfcraft_engine::field_table::copyable(f, wi));
+            if ui.add_enabled(can_modify && copyable, egui::Button::new(tl!("Copy into Grid…"))).clicked() {
+                field_menu = Some(FieldMenu::Copies(name.clone(), wi));
+                ui.close();
+            }
             // Copy and Paste make new fields of their own (Thai edition); Duplicate puts this one
             // on other pages.
             if ui.add_enabled(can_modify, egui::Button::new(tl!("Copy"))).clicked() {
@@ -4045,10 +4052,32 @@ fn apply_frame_requests(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui, 
     if let Some((name, w)) = field_props {
         app.open_field_props(&name, w);
     }
-    if let Some(FieldMenu::Duplicate(name)) = field_menu {
-        let pages = app.session.get(app.views[index].id).map_or(1, |d| d.info.pages.len());
-        app.duplicate_draft = Some(crate::DuplicateDraft { name, all: true, from: 1, to: pages });
-        app.dialog = Some(crate::Dialog::DuplicateField);
+    match field_menu {
+        Some(FieldMenu::Duplicate(name)) => {
+            let pages = app.session.get(app.views[index].id).map_or(1, |d| d.info.pages.len());
+            app.duplicate_draft = Some(crate::DuplicateDraft { name, all: true, from: 1, to: pages });
+            app.dialog = Some(crate::Dialog::DuplicateField);
+        }
+        Some(FieldMenu::Copies(name, widget)) => {
+            let doc = app.views[index].id;
+            let info = form
+                .iter()
+                .find(|f| f.name == name)
+                .and_then(|f| f.widgets.get(widget))
+                .and_then(|w| w.page)
+                .and_then(|page| app.session.get(doc).and_then(|d| d.info.pages.get(page)).cloned());
+            match info.and_then(|info| crate::field_table_ui::FieldTableDraft::copies(doc, &info, &form, (name, widget), generation)) {
+                Some(draft) => {
+                    app.field_table_draft = Some(draft);
+                    app.dialog = Some(crate::Dialog::FieldTable);
+                    // As for a drawn table: the window lasts while the form is prepared.
+                    app.left = crate::LeftPanel::Tool("form");
+                    app.reveal_tools();
+                }
+                None => app.notify_tr("There is not enough space beside this field for the copies."),
+            }
+        }
+        Some(FieldMenu::Properties) | None => {}
     }
     if let Some((page, rect)) = app.views[index].links.open_new.take() {
         app.open_link_props(page, Some(rect), None);
@@ -4256,6 +4285,8 @@ fn apply_frame_requests(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui, 
 enum FieldMenu {
     Properties,
     Duplicate(String),
+    /// Copy into Grid: the field and the widget the menu was opened on.
+    Copies(String, usize),
 }
 
 #[cfg(test)]

@@ -32,7 +32,10 @@ pub struct FieldTableDraft {
     /// The page it goes on, 0-based.
     pub page: usize,
     pub table: FieldTable,
-    /// What added columns are named after: the first free "TableK" when the window opened.
+    /// The field and widget each cell copies (Copy into Grid), or none for new text fields.
+    pub source: Option<(String, usize)>,
+    /// What added columns are named after: the first free "TableK" (or "CopyK") when the window
+    /// opened.
     base: String,
     /// The document's edit generation when the window opened: any edit since closes it.
     generation: u64,
@@ -45,7 +48,8 @@ pub struct FieldTableDraft {
 /// Two drafts are the same table in the same place; what is kept for the next frame isn't part of it.
 impl PartialEq for FieldTableDraft {
     fn eq(&self, other: &Self) -> bool {
-        (self.doc, self.page, &self.table, &self.base, self.generation) == (other.doc, other.page, &other.table, &other.base, other.generation)
+        (self.doc, self.page, &self.table, &self.source, &self.base, self.generation)
+            == (other.doc, other.page, &other.table, &other.source, &other.base, other.generation)
     }
 }
 
@@ -75,7 +79,34 @@ impl FieldTableDraft {
     /// the first base `form` leaves free.
     pub(crate) fn new(doc: DocId, page: usize, rect: [f64; 4], form: &[FormField], generation: u64) -> Self {
         let base = field_table::free_base(form.iter().map(|f| f.name.as_str()));
-        FieldTableDraft { doc, page, table: FieldTable::new(rect, &base), base, generation, laid: None, typing: false }
+        FieldTableDraft { doc, page, table: FieldTable::new(rect, &base), source: None, base, generation, laid: None, typing: false }
+    }
+
+    /// Copy into Grid: a grid of copies of widget `widget` of the field `source`, starting as two
+    /// copies beside it ([`copy_grid`]) on its page (`info`), every column named after the first
+    /// "CopyK" `form` leaves free. `None` when the widget isn't on a page or there is no room.
+    pub(crate) fn copies(doc: DocId, info: &PageInfo, form: &[FormField], source: (String, usize), generation: u64) -> Option<Self> {
+        let widget = form.iter().find(|f| f.name == source.0)?.widgets.get(source.1)?;
+        let page = widget.page?;
+        let (rect, rows, columns) = copy_grid(info, widget.rect)?;
+        let base = free_copy_base(form);
+        let mut table = FieldTable::new(rect, &base);
+        table.rows = rows;
+        table.set_columns(columns, &base);
+        Some(FieldTableDraft { doc, page, table, source: Some(source), base, generation, laid: None, typing: false })
+    }
+
+    /// The edit Add fields applies: new text fields, or copies of the source.
+    fn edit(&self, info: &PageInfo, form: &[FormField]) -> Result<Edit, TableError> {
+        match &self.source {
+            Some((name, widget)) => field_table::copy_edit(&self.table, self.page, info, form, name, *widget),
+            None => field_table::edit(&self.table, self.page, info, form),
+        }
+    }
+
+    /// The window's title.
+    fn title(&self) -> &'static str {
+        if self.source.is_some() { tl!("Copy into Grid") } else { tl!("Text Field Table") }
     }
 
     /// The table laid out on its page (`info`, in a form whose fields are `form`), worked out again
@@ -85,8 +116,7 @@ impl FieldTableDraft {
         if let Some(laid) = self.laid.as_ref().filter(|l| l.table == self.table) {
             return Arc::clone(laid);
         }
-        let laid =
-            Arc::new(Laid { table: self.table.clone(), cells: self.table.cells(), edit: field_table::edit(&self.table, self.page, info, form) });
+        let laid = Arc::new(Laid { table: self.table.clone(), cells: self.table.cells(), edit: self.edit(info, form) });
         self.laid = Some(Arc::clone(&laid));
         laid
     }
@@ -158,7 +188,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let mut open = true;
     let mut choice = None;
     let mut laid = None;
-    egui::Window::new(tl!("Text Field Table"))
+    egui::Window::new(draft.title())
         .id(egui::Id::unique("field_table_window"))
         .open(&mut open)
         .collapsible(false)
@@ -203,6 +233,10 @@ fn close(app: &mut PdfCraftApp) {
 /// The window's controls, the names the table will have, and why it can't be added if it can't.
 /// Returns what was chosen and the table as it now stands, laid out and checked.
 fn body(ui: &mut egui::Ui, d: &mut FieldTableDraft, info: &PageInfo, form: &[FormField], t: &theme::Tokens) -> (Option<Choice>, Arc<Laid>) {
+    if d.source.is_some() {
+        copy_area(ui, d, info);
+        ui.add_space(8.0);
+    }
     let columns = d.table.columns.len();
     egui::Grid::new("field_table_grid").num_columns(2).spacing([14.0, 8.0]).min_col_width(120.0).show(ui, |ui| {
         ui.label(tl!("Rows"));
@@ -309,6 +343,78 @@ fn body(ui: &mut egui::Ui, d: &mut FieldTableDraft, info: &PageInfo, form: &[For
         }
     });
     (choice, laid)
+}
+
+/// Copy into Grid: where the copies go, in points from the displayed page's top-left. Each number
+/// is held so the area stays on the page.
+fn copy_area(ui: &mut egui::Ui, d: &mut FieldTableDraft, info: &PageInfo) {
+    let [x0, y0, x1, y1] = d.table.rect;
+    let (mut left, mut top) = (x0.min(x1), y0.min(y1));
+    let (mut width, mut height) = ((x1 - x0).abs(), (y1 - y0).abs());
+    let (page_width, page_height) = (f64::from(info.width), f64::from(info.height));
+    if ![left, top, width, height, page_width, page_height].iter().all(|v| v.is_finite()) {
+        return;
+    }
+    ui.label(RichText::new(tl!("Area")).strong());
+    egui::Grid::new("field_table_area").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+        length(ui, tl!("Left"), &mut left, 0.0, page_width - width);
+        length(ui, tl!("Top"), &mut top, 0.0, page_height - height);
+        ui.end_row();
+        length(ui, tl!("Width"), &mut width, 1.0, page_width - left);
+        length(ui, tl!("Height"), &mut height, 1.0, page_height - top);
+        ui.end_row();
+    });
+    d.table.rect = [left, top, left + width, top + height];
+}
+
+/// A labelled length in points held to `least..=most` (to `least` when `most` is under it).
+fn length(ui: &mut egui::Ui, label: &str, value: &mut f64, least: f64, most: f64) {
+    let most = most.max(least);
+    let l = ui.label(label);
+    ui.add(egui::DragValue::new(value).range(least..=most).speed(1.0).max_decimals(1).suffix(" pt")).labelled_by(l.id);
+    // `max` then `min` rather than `clamp`, which panics if the bounds cross.
+    *value = if value.is_finite() { value.max(least).min(most) } else { least };
+}
+
+/// The first of "Copy", "Copy2", … that no field in `form` is named after (`{base}_…`), so a
+/// grid's names start free.
+fn free_copy_base(form: &[FormField]) -> String {
+    let taken: std::collections::HashSet<&str> = form.iter().filter_map(|f| f.name.split_once('_').map(|(head, _)| head)).collect();
+    // One of the first `taken.len() + 1` is always free.
+    (1..=taken.len().saturating_add(1))
+        .map(|k| if k == 1 { "Copy".to_owned() } else { format!("Copy{k}") })
+        .find(|base| !taken.contains(base.as_str()))
+        .unwrap_or_else(|| "Copy".to_owned())
+}
+
+/// Points between a field and the grid of its copies.
+const COPY_GAP: f64 = 8.0;
+
+/// Where a grid of copies of a widget at `rect` (user space) starts: two copies below the widget,
+/// else above, else to its right, else to its left, [`COPY_GAP`] from it and wholly on the
+/// displayed page. A view-space area with its rows and columns; `None` when there is no room.
+pub(crate) fn copy_grid(info: &PageInfo, rect: [f64; 4]) -> Option<([f64; 4], usize, usize)> {
+    let a = info.user_to_view(rect[0] as f32, rect[1] as f32).map(f64::from);
+    let b = info.user_to_view(rect[2] as f32, rect[3] as f32).map(f64::from);
+    let (left, right, top, bottom) = (a[0].min(b[0]), a[0].max(b[0]), a[1].min(b[1]), a[1].max(b[1]));
+    let (width, height) = (right - left, bottom - top);
+    let (page_width, page_height) = (f64::from(info.width), f64::from(info.height));
+    if ![left, right, top, bottom, page_width, page_height].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let (tall, wide) = (COPY_GAP + height * 2.0, COPY_GAP + width * 2.0);
+    let (fits_across, fits_down) = (left >= 0.0 && right <= page_width, top >= 0.0 && bottom <= page_height);
+    if fits_across && bottom + tall <= page_height {
+        Some(([left, bottom + COPY_GAP, right, bottom + tall], 2, 1))
+    } else if fits_across && top >= tall {
+        Some(([left, top - tall, right, top - COPY_GAP], 2, 1))
+    } else if fits_down && right + wide <= page_width {
+        Some(([right + COPY_GAP, top, right + wide, bottom], 1, 2))
+    } else if fits_down && left >= wide {
+        Some(([left - wide, top, left - COPY_GAP, bottom], 1, 2))
+    } else {
+        None
+    }
 }
 
 /// "Column 2" for the column at 0-based `index`.
@@ -455,6 +561,21 @@ mod tests {
     use pdfcraft_engine::field_table::TableColumn;
 
     use super::*;
+
+    /// The copies start beside their field, on the page, and say so when there is no room.
+    #[test]
+    fn a_copy_grid_starts_on_the_page_without_covering_the_source() {
+        let info = PageInfo { width: 400.0, height: 300.0, label: "1".into(), crop: [0.0, 0.0, 400.0, 300.0], rotation: 0 };
+        let inside = |r: [f64; 4]| r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 400.0 && r[3] <= 300.0;
+        let apart = |a: [f64; 4], b: [f64; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+        // A field near the top of the page (user y up) gets its copies under it; one near the bottom, over it.
+        for (user, view) in [([10.0, 270.0, 110.0, 290.0], [10.0, 10.0, 110.0, 30.0]), ([10.0, 0.0, 110.0, 20.0], [10.0, 280.0, 110.0, 300.0])] {
+            let (grid, rows, columns) = copy_grid(&info, user).expect("room above or below");
+            assert_eq!((rows, columns), (2, 1));
+            assert!(inside(grid) && apart(grid, view), "{grid:?} is on the page and clear of {view:?}");
+        }
+        assert!(copy_grid(&info, [0.0, 0.0, 400.0, 300.0]).is_none(), "a field filling the page leaves no room");
+    }
 
     fn draft(columns: usize) -> FieldTableDraft {
         let mut d = FieldTableDraft::new(DocId(1), 0, [0.0, 0.0, 400.0, 200.0], &[], 0);

@@ -5419,7 +5419,7 @@ title = "Create multiple copies of a field in a grid"
 area = "F"
 tier = "P2"
 milestone = "M6"
-status = "partial"
+status = "shipped"
 commands = ["form.add.text_table"]
 tools = ["form_add_field_table"]
 evidence = [
@@ -5427,8 +5427,11 @@ evidence = [
   "crates/engine/src/field_table.rs::a_table_is_added_and_undone_as_one_step",
   "crates/automation/tests/it/automation.rs::adding_a_field_table_through_tools",
   "crates/ui-egui/tests/it/prepare.rs::a_text_field_table_is_drawn_set_up_and_added_in_one_step",
+  "crates/engine/src/field_table.rs::a_grid_of_field_copies_is_one_undoable_edit",
+  "crates/automation/tests/it/automation.rs::copying_a_field_into_a_grid_through_tools",
+  "crates/ui-egui/tests/it/prepare.rs::copy_into_grid_from_a_fields_menu",
 ]
-notes = "Prepare a form ▸ Text field table: drag an area, then set rows, columns, spacing, column widths (draggable dividers) and a name pattern per column in a movable window, with the table previewed on the page. Added as one undoable edit, or refused whole with the reason (a cell under 4 pt, a name with a period, a repeated or existing name); form_add_field_table does the same headlessly. Missing: copying an existing field of any type, with its properties, into a grid from its context menu, which is what this entry describes; the table only creates new text fields."
+notes = "Prepare a form ▸ Text field table: drag an area, then set rows, columns, spacing, column widths (draggable dividers) and a name pattern per column in a movable window, with the table previewed on the page. Copy into Grid… in a field's menu opens the same window with that field as the source (two copies beside it, an Area to set, columns named Copy_N…): every cell is a copy with the field's kind, look, format and scripts but no value; radio buttons and signature fields are not copied. Added as one undoable edit, or refused whole with the reason (a cell under 4 pt, a name with a period, a repeated or existing name); form_add_field_table does the same headlessly (source_field, source_widget)."
 
 [[feature]]
 id = "form.rename-lock-fields"
