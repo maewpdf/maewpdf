@@ -6945,6 +6945,9 @@ fn pages_panel_escape_clears_and_deleted_pages_leave_the_selection() {
     h.state_mut().views[0].select_pages(&[3, 4]);
     assert!(h.state_mut().execute("page.delete"));
     h.run_steps(3);
+    // The command's ask opens the dialog; Delete confirms the deletion.
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
     assert_eq!(page_texts(h.state()).len(), 3);
     assert!(picked(&h).iter().all(|p| *p < 3), "{:?}", picked(&h));
 }
@@ -7044,6 +7047,9 @@ fn deleting_pages_from_the_pages_panel_menu() {
     let at = panel_thumb(&h, "Page 2");
     right_click_at(&mut h, at);
     h.get_by_label("Delete pages").click();
+    h.run_steps(3);
+    // The ask opens the dialog; Delete confirms the deletion.
+    h.get_by_label("Delete").click();
     h.run_steps(4);
     assert_eq!(page_texts(h.state()), ["Page 1", "Page 3", "Page 4"]);
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Delete page"));
@@ -7079,6 +7085,9 @@ fn the_delete_key_deletes_pages_picked_in_the_pages_panel_but_never_every_page()
     h.run_steps(1);
     h.key_press(Key::Delete);
     h.run_steps(4);
+    // The ask opens the dialog; Delete confirms the deletion of pages 2 and 3.
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
     assert_eq!(page_texts(h.state()), ["Page 1"]);
     assert_eq!(h.state().views[0].current, 0);
 }
@@ -8885,7 +8894,100 @@ fn delete_with_the_pointer_on_the_pages_panel_deletes_a_page() {
     h.run_steps(2);
     h.key_press(egui::Key::Delete);
     h.run_steps(4);
+    // The ask opens the dialog; Delete confirms the page goes.
+    h.get_by_label("Delete").click();
+    h.run_steps(4);
     assert_eq!(h.state().session.get(id).unwrap().info.pages.len(), pages - 1, "a page goes");
+}
+
+/// An edit that runs between the Pages panel capturing the pages and the ask being processed
+/// makes those indices stale: the ask is dropped, so it never names the newer document.
+#[test]
+fn an_edit_before_the_pages_delete_ask_is_processed_drops_the_ask() {
+    let mut h = pages_panel(5);
+    let id = h.state().views[0].id;
+    let stale = h.state().session.get(id).unwrap().edit_generation() + 1;
+    h.state_mut().views[0].pending_action = Some(pdfcraft_ui_egui::canvas::ViewAction::ConfirmDeletePages { pages: vec![0], generation: stale });
+    h.run_steps(4);
+    assert!(h.state().dialog.is_none(), "the stale ask is dropped");
+    assert_eq!(h.state().session.get(id).unwrap().info.pages.len(), 5);
+}
+
+/// A page's own right-click menu (on the page, not in the panel) asks before Delete page, and the
+/// confirmation deletes that page and nothing else.
+#[test]
+fn delete_page_from_the_page_menu_asks_first() {
+    let mut h = pages_panel(5);
+    let c = h.state().views[0].page_screen_rect(0).expect("on screen").center();
+    h.hover_at(c);
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: c, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+    h.event(egui::Event::PointerButton { pos: c, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+    h.run_steps(2);
+    h.get_by_label("Delete page").click();
+    h.run_steps(3);
+    assert_eq!(h.state().dialog, Some(pdfcraft_ui_egui::Dialog::DeletePages), "the menu asks first");
+    assert_eq!(page_texts(h.state()).len(), 5, "nothing is deleted before the answer");
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
+    assert_eq!(page_texts(h.state()), ["Page 2", "Page 3", "Page 4", "Page 5"]);
+}
+
+/// Cancel in the pages delete ask deletes nothing: the ask closes, the pages stay, and the ask
+/// carries nothing after it — confirming again queues no deletion either.
+#[test]
+fn cancel_in_the_pages_delete_ask_deletes_nothing() {
+    let mut h = pages_panel(5);
+    h.state_mut().views[0].select_pages(&[0]);
+    h.run_steps(2);
+    assert!(h.state_mut().execute("page.delete"));
+    h.run_steps(3);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none(), "the ask is closed");
+    assert_eq!(page_texts(h.state()).len(), 5, "cancel deletes nothing");
+    // The draft went with it: a confirm after the cancel queues nothing.
+    h.state_mut().confirm_delete_pages();
+    h.run_steps(2);
+    assert_eq!(page_texts(h.state()).len(), 5);
+}
+
+/// Dismissing the pages delete ask (Escape) deletes nothing and drops the ask with it.
+#[test]
+fn dismissing_the_pages_delete_ask_deletes_nothing() {
+    let mut h = pages_panel(5);
+    h.state_mut().views[0].select_pages(&[0]);
+    h.run_steps(2);
+    assert!(h.state_mut().execute("page.delete"));
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none(), "the ask is dismissed");
+    assert_eq!(page_texts(h.state()).len(), 5, "dismissing deletes nothing");
+    h.state_mut().confirm_delete_pages();
+    h.run_steps(2);
+    assert_eq!(page_texts(h.state()).len(), 5);
+}
+
+/// A document that changed while the pages delete ask was open deletes nothing: those indices
+/// would name the newer document's pages.
+#[test]
+fn a_document_changed_behind_the_open_pages_delete_ask_deletes_nothing() {
+    let mut h = pages_panel(5);
+    h.state_mut().views[0].select_pages(&[0]);
+    h.run_steps(2);
+    assert!(h.state_mut().execute("page.delete"));
+    h.run_steps(3);
+    // An edit runs behind the open ask: confirming must not apply the captured pages to it.
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::RotatePages { pages: vec![1], degrees: 90 });
+    h.run_steps(2);
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
+    assert_eq!(page_texts(h.state()).len(), 5, "the changed document deletes nothing");
+    // The draft went with it: a second confirm queues nothing either.
+    h.state_mut().confirm_delete_pages();
+    h.run_steps(2);
+    assert_eq!(page_texts(h.state()).len(), 5);
 }
 
 /// In crop mode, a right-click on another picture selects it for its menu, as without crop mode. It

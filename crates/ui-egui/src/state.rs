@@ -162,6 +162,8 @@ pub enum Dialog {
     /// Organize ▸ Extract (options), Rotate Pages.
     Extract,
     RotatePages,
+    /// Ask before deleting pages (a page's right-click menu, the Pages panel, page.delete).
+    DeletePages,
     /// Remove Hidden Information and Sanitize Document.
     RemoveHidden,
     Sanitize,
@@ -227,6 +229,15 @@ pub struct CustomDraft {
     pub props: Vec<(String, String)>,
     pub name: String,
     pub value: String,
+}
+
+/// Delete pages: the document and pages (0-based) the confirmation would delete, and the
+/// document's edit generation when the dialog opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeletePagesDraft {
+    pub doc: DocId,
+    pub generation: u64,
+    pub pages: Vec<usize>,
 }
 
 /// Duplicate Field: the field and the pages (all, or a range, 1-based).

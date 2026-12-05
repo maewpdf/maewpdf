@@ -135,6 +135,10 @@
 	Organize pages	จัดระเบียบหน้า
 	Rotate pages…	หมุนหน้า…
 	Delete pages	ลบหน้า
+	Delete page?	ลบหน้า?
+	Are you sure you want to delete this page?	ต้องการลบหน้านี้ใช่ไหม?
+	Are you sure you want to delete these {n} pages?	ต้องการลบ {n} หน้านี้ใช่ไหม?
+	The document changed while the dialog was open, so nothing was changed. Delete the pages again.	เอกสารเปลี่ยนแปลงระหว่างที่หน้าต่างเปิดอยู่ จึงไม่มีการเปลี่ยนแปลงใด ๆ โปรดลบหน้าอีกครั้ง
 	Insert blank page	แทรกหน้าเปล่า
 	Insert pages from file…	แทรกหน้าจากไฟล์…
 	Replace pages…	แทนที่หน้า…
