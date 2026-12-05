@@ -132,6 +132,25 @@ fn rulers_and_grid_show_from_the_view_menu() {
     assert!(!h.state().show_grid);
 }
 
+/// Ctrl+R (⌘R) shows and hides the rulers, as upstream's View ▸ Rulers does (0.23.2).
+#[test]
+fn ctrl_r_toggles_the_rulers() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("blank.pdf", None, blank()).unwrap();
+        app
+    });
+    crate::support::settle(&mut h);
+    let shown = h.state().show_rulers;
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    h.run_steps(2);
+    assert_eq!(h.state().show_rulers, !shown, "Ctrl+R turns the rulers over");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    h.run_steps(2);
+    assert_eq!(h.state().show_rulers, shown, "and back");
+}
+
 /// Thai edition: View ▸ Smart Guides and View ▸ Snap to Guides turn the guides and the snapping
 /// off for whoever doesn't want them: the same drag that lined the box up now moves it as
 /// dragged, with no guide drawn; both are remembered.

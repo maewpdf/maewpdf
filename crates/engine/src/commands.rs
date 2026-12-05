@@ -221,7 +221,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("view.continuous", "Continuous scrolling", None, None, Document, "arrow-up-down"),
     c("view.page_gaps", "Show gaps between pages", None, None, Document, "arrow-up-down"),
     // Thai edition: rulers along the document and a grid over the pages (View menu checkboxes).
-    c("view.rulers", "Rulers", None, None, Document, "ruler"),
+    c("view.rulers", "Rulers", None, Some(Shortcut::cmd("R")), Document, "ruler"),
     c("view.grid", "Grid", None, None, Document, "grid-3x3"),
     // Thai edition: smart guides shown while moving boxes, and boxes snapping to them.
     c("view.smart_guides", "Smart Guides", None, None, Document, "align-center"),
