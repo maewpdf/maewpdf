@@ -6129,3 +6129,26 @@ fn ctrl_selected_lines_nudge_together_and_undo() {
     h.run_steps(2);
     assert_eq!(comments(&h).iter().map(|a| a.rect).collect::<Vec<_>>(), before);
 }
+
+/// Upstream #8874: after the selection bar's Highlight, a new drag over page text brought no
+/// actions back while the highlight's note was open. MaewPDF never hid them; this keeps it so.
+#[test]
+fn selecting_text_after_a_highlight_brings_the_actions_back() {
+    let mut h = harness(|_| {});
+    h.state_mut().views[0].select_text(0, 4, 8);
+    h.run_steps(3);
+    // The bar's Highlight (the toolbar has one too, which picks the tool).
+    h.query_all_by_label("Highlight").next().expect("the selection bar").click();
+    h.run_steps(3);
+    crate::support::settle(&mut h);
+    assert_eq!(comments(&h).iter().map(|c| c.subtype.as_str()).collect::<Vec<_>>(), ["Highlight"], "the selection action added the highlight");
+    crate::support::wait_until(&mut h, "page text after highlighting", |app| app.views[0].has_page_text(0));
+    let (from, to) = {
+        let view = &h.state().views[0];
+        (view.glyph_screen_pos(0, 10).expect("text layer"), view.glyph_screen_pos(0, 14).expect("glyph"))
+    };
+    assert_eq!(h.state().quick_tool, QuickTool::Select, "the bar's action keeps the tool");
+    drag(&mut h, from, to);
+    assert!(h.state().views[0].selected_text().is_some(), "a new drag selects page text");
+    assert!(h.query_by_label("Add comment").is_some(), "the selection actions are back");
+}
