@@ -2568,3 +2568,72 @@ fn thai_text_converted_to_page_text_moves_whole() {
     assert!(near(after[0], before[0] + 100.0) && near(after[2], before[2] + 100.0), "moved whole, as wide as before: {before:?} -> {after:?}");
     assert!(near(after[1], before[1] - 30.0), "{before:?} -> {after:?}");
 }
+
+/// Upstream 419210d78: picking Select left the Add text box open, so the document stayed
+/// unmodified, with nothing to undo, until a click on the page or a save applied the text.
+#[test]
+fn choosing_another_tool_keeps_the_text_being_typed() {
+    let mut h = harness();
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(2);
+    let p = at(&h, 40.0, 100.0);
+    click(&mut h, p);
+    h.event(egui::Event::Text("Typed".into()));
+    h.run_steps(2);
+    assert!(h.state_mut().execute("view.select_tool"));
+    h.run_steps(3);
+    assert_eq!(texts(&h), ["Typed"]);
+    assert!(h.state().views[0].content.draft.is_none(), "the box closed");
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    assert!(doc.dirty, "the document is modified");
+    assert!(doc.can_undo().is_some(), "the text is one undo step");
+}
+
+/// A draft for a page the document doesn't have, so applying it is refused.
+fn refused_draft() -> pdfcraft_ui_egui::TextDraft {
+    pdfcraft_ui_egui::TextDraft {
+        page: 9,
+        index: None,
+        rect: [20.0, 200.0, 220.0, 220.0],
+        text: "Typed".into(),
+        style: Default::default(),
+        focus: false,
+        auto: true,
+        selection: None,
+        typing_from: None,
+    }
+}
+
+/// Upstream 419210d78: text that can't be applied keeps Add text up, so the text stays on screen.
+#[test]
+fn choosing_another_tool_over_refused_text_keeps_add_text_up() {
+    let mut h = harness();
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(2);
+    h.state_mut().views[0].content.draft = Some(refused_draft());
+    h.run_steps(2);
+    assert!(h.state_mut().execute("view.select_tool"));
+    h.run_steps(3);
+    assert_eq!(h.state().quick_tool, QuickTool::AddText, "the tool stays up over text it can't apply");
+    let draft = h.state().views[0].content.draft.as_ref().map(|d| d.text.clone());
+    assert_eq!(draft.as_deref(), Some("Typed"), "the typed text is kept");
+    assert!(texts(&h).is_empty(), "nothing was written to the page");
+}
+
+/// Upstream c6ffbb7e3: Read mode over refused text keeps the text but not the tool.
+#[test]
+fn read_mode_over_refused_text_keeps_the_text_and_puts_add_text_down() {
+    let mut h = harness();
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(2);
+    h.state_mut().views[0].content.draft = Some(refused_draft());
+    h.run_steps(2);
+    assert!(h.state_mut().execute("view.read_mode"));
+    h.run_steps(3);
+    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Read);
+    assert_eq!(h.state().quick_tool, QuickTool::Select, "no tool stays up in Read mode");
+    let draft = h.state().views[0].content.draft.as_ref().map(|d| d.text.clone());
+    assert_eq!(draft.as_deref(), Some("Typed"), "the typed text is kept");
+    assert!(texts(&h).is_empty(), "nothing was written to the page");
+}

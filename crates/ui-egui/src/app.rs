@@ -99,6 +99,7 @@ impl PdfCraftApp {
             portfolio_panel: None,
             quick_tool: QuickTool::Select,
             space_hand: None,
+            text_tool_up: None,
             full_screen_tool: None,
             comment_prefs: Default::default(),
             hotbar: Default::default(),
@@ -802,6 +803,7 @@ impl PdfCraftApp {
                 }
             }
         }
+        self.apply_text_of_put_down_tool();
         // A field that refused its value this frame keeps the shortcut from saving or printing
         // behind the user's back; so does a save prompt opened since.
         if self.process_pending_edits() && self.close_request.is_none() {
