@@ -2616,6 +2616,32 @@ fn a_copied_field_has_the_look_but_not_the_value() {
     assert!(copy_field(&mut doc, "nope", 0, 0, [80.0, 550.0, 100.0, 570.0]).is_err());
 }
 
+/// Upstream #1571 review: a copied check box must not share its look with the source.
+/// Restyling the copy, which redraws its appearance, leaves the source's streams as they were.
+#[test]
+fn restyling_a_copied_check_box_leaves_the_source_alone() {
+    let mut doc = one_page();
+    add_field(&mut doc, 0, [50.0, 600.0, 70.0, 620.0], &NewField::CheckBox, Some("Check")).unwrap();
+    crate::set_value(&mut doc, "Check", &FieldValue::Check(true)).unwrap();
+    let copy = copy_field(&mut doc, "Check", 0, 0, [80.0, 600.0, 100.0, 620.0]).unwrap();
+    let streams = |doc: &Document, name: &str| -> Vec<(Vec<u8>, Object)> {
+        let f = fields(doc).into_iter().find(|f| f.name == name).unwrap();
+        let w = doc.get(f.widgets[0].obj);
+        let ap = doc.resolve(w.as_dict().unwrap().get(b"AP").unwrap());
+        let n = doc.resolve(ap.as_dict().unwrap().get(b"N").unwrap());
+        n.as_dict().unwrap().iter().map(|(k, v)| (k.clone(), doc.resolve(v).as_ref().clone())).collect()
+    };
+    let before = (crate::look(&doc, fields(&doc).iter().find(|f| f.name == "Check").unwrap()), streams(&doc, "Check"));
+    let props = FieldProps {
+        look: Some(Look { fill: Some([0.0, 0.0, 1.0]), width: 3.0, ..crate::look(&doc, fields(&doc).iter().find(|f| f.name == copy).unwrap()) }),
+        ..FieldProps::default()
+    };
+    set_props(&mut doc, &copy, &props).unwrap();
+    let after = (crate::look(&doc, fields(&doc).iter().find(|f| f.name == "Check").unwrap()), streams(&doc, "Check"));
+    assert_eq!(after, before, "restyling the copy left the source's look and streams alone");
+    assert_ne!(streams(&doc, &copy), before.1, "and the copy did change");
+}
+
 /// Thai edition: a field dragged onto another page moves there: the same field, name and value,
 /// off the first page's `/Annots` and on the second's, its `/P` following.
 #[test]

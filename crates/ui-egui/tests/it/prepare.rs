@@ -2280,6 +2280,34 @@ fn the_form_field_menu_hides_a_field() {
     assert_eq!(h.state().field_props.as_ref().unwrap().display, FieldDisplay::Hidden);
 }
 
+/// Edit ▸ Copy and Edit ▸ Paste copy and paste the selected field while preparing a form, as ⌘C
+/// and ⌘V do (upstream #1571); Paste is enabled once a field is copied.
+#[test]
+fn edit_menu_copy_and_paste_copy_a_field() {
+    let mut h = harness();
+    h.state_mut().execute("form.prepare");
+    h.run_steps(2);
+    h.state_mut().views[0].prepare.selected = Some(("city".into(), 0));
+    h.run_steps(2);
+    let state = |h: &Harness<'static, PdfCraftApp>, id: &str| h.state().menu_state(&h.ctx, &craft_menu::CommandRef::new(id)).enabled;
+    assert!(state(&h, "edit.copy"), "Edit ▸ Copy is enabled with a field selected");
+    let ctx = h.ctx.clone();
+    h.state_mut().run_menu_command(&ctx, &craft_menu::CommandRef::new("edit.copy"));
+    h.run_steps(3);
+    assert_eq!(h.state().views[0].prepare.clipboard, vec![("city".to_string(), 0)], "Edit ▸ Copy copied the field");
+    assert!(state(&h, "edit.paste"), "Edit ▸ Paste is enabled with a field copied");
+    // What the copy put on the clipboard: the copied fields' names.
+    let mark = "city".to_string();
+    h.state_mut().run_menu_command(&ctx, &craft_menu::CommandRef::new("edit.paste"));
+    h.step();
+    assert!(crate::support::asked_for_the_clipboard(&h), "Edit ▸ Paste asked the platform for the clipboard");
+    h.step();
+    // The harness has no platform: the test delivers the clipboard's answer.
+    h.event(egui::Event::Paste(mark));
+    h.run_steps(4);
+    assert!(names(&h).contains(&"city2".to_string()), "Edit ▸ Paste pasted a copy: {:?}", names(&h));
+}
+
 /// Thai edition: ⌘C and ⌘V copy the selected field as a new field of its own, a step down and to
 /// the right, selected; pasting again lands a step further.
 #[test]

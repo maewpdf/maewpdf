@@ -513,6 +513,14 @@ impl PdfCraftApp {
                     doc.is_some_and(|d| d.allows_copying() && (command.id != CUT || d.allows_modification()))
                 }
                 PASTE if edit_objects && self.object_clipboard.is_some() => doc.is_some_and(pdfcraft_engine::Document::allows_modification),
+                // Preparing a form, Copy takes the selected fields and Paste brings copies of them
+                // (upstream #1571); the menu items send ⌘C's and ⌘V's events to `clipboard_keys`.
+                "edit.copy" if !organize && self.is_preparing() && view.is_some_and(|v| v.prepare.selected.is_some()) => {
+                    doc.is_some_and(pdfcraft_engine::Document::allows_modification)
+                }
+                PASTE if !organize && self.is_preparing() && view.is_some_and(|v| !v.prepare.clipboard.is_empty()) => {
+                    doc.is_some_and(pdfcraft_engine::Document::allows_modification)
+                }
                 // Selected comments are what ⌘C copies when no text is selected, and ⌘V pastes
                 // copied ones onto the pages (#7123); the menu items send those same events.
                 // Selected text is ⌘C's first, and Prepare Form takes neither key (`clipboard_keys`).
