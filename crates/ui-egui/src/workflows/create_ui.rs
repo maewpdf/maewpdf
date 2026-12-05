@@ -20,6 +20,21 @@ pub struct ImageImport {
     pub images: Vec<(String, Vec<u8>)>,
     pub choice: ResolutionChoice,
     pub dpi: f64,
+    /// The paper each image is put on, by its short name in `page_resize::NAMED` (`a4`…), scaled
+    /// to fit and centred; `None` keeps each page the size of its image.
+    pub paper: Option<&'static str>,
+    /// With a paper: turn it to each image's orientation, so a landscape photo gets a landscape page.
+    pub turn: bool,
+}
+
+impl ImageImport {
+    /// The page the images go on, as the engine takes it.
+    pub fn page(&self) -> pdfcraft_engine::ImagePage {
+        match self.paper.and_then(pdfcraft_engine::page_resize::named) {
+            Some(size) => pdfcraft_engine::ImagePage::fixed(size, self.turn),
+            None => pdfcraft_engine::ImagePage::Image,
+        }
+    }
 }
 
 pub(crate) fn image_import_body(ui: &mut egui::Ui, app: &mut PdfCraftApp) -> (bool, bool) {
@@ -33,6 +48,23 @@ pub(crate) fn image_import_body(ui: &mut egui::Ui, app: &mut PdfCraftApp) -> (bo
     widgets::radio_value(ui, &mut draft.choice, ResolutionChoice::Custom, tl!("Use custom DPI"));
     ui.add_enabled(draft.choice == ResolutionChoice::Custom, egui::DragValue::new(&mut draft.dpi).range(1.0..=1200.0).suffix(" DPI"));
     ui.label(tl!("DPI sets the printed page size without resampling the image."));
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(tl!("Page size"));
+        let paper_label = |short: &str| pdfcraft_engine::page_resize::NAMED.iter().find(|(s, _)| *s == short).map_or("", |(_, full)| *full);
+        let current = draft.paper.map_or_else(|| tl!("Same size as each image").to_owned(), |p| paper_label(p).to_owned());
+        let combo = craft_ui::ComboBox::from_id_salt("image-import-paper").selected_text(current).show_ui(ui, |ui| {
+            ui.selectable_value(&mut draft.paper, None, tl!("Same size as each image"));
+            for (short, full) in pdfcraft_engine::page_resize::NAMED {
+                ui.selectable_value(&mut draft.paper, Some(short), full);
+            }
+        });
+        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), tl!("Page size")));
+    });
+    if draft.paper.is_some() {
+        ui.add(widgets::checkbox(&mut draft.turn, tl!("Turn the page to each image's orientation")));
+        ui.label(tl!("Each image is scaled to fit the page and centred."));
+    }
     ui.add_space(12.0);
     let mut go = false;
     let mut cancel = false;
@@ -225,7 +257,7 @@ impl PdfCraftApp {
         if images.is_empty() {
             return;
         }
-        self.image_import = Some(ImageImport { images, choice: ResolutionChoice::Image, dpi: 300.0 });
+        self.image_import = Some(ImageImport { images, choice: ResolutionChoice::Image, dpi: 300.0, paper: None, turn: true });
         self.dialog = Some(crate::Dialog::CreateImages);
     }
 
@@ -236,17 +268,28 @@ impl PdfCraftApp {
             ResolutionChoice::Default72 => pdfcraft_engine::ImageResolution::Dpi(72.0),
             ResolutionChoice::Custom => pdfcraft_engine::ImageResolution::Dpi(draft.dpi),
         };
-        self.create_from_images_with_resolution(draft.images, resolution);
+        let page = draft.page();
+        self.create_from_images_on(draft.images, resolution, page);
     }
 
     /// Create directly at the requested resolution (also used by UI tests).
     pub fn create_from_images_with_resolution(&mut self, images: Vec<(String, Vec<u8>)>, resolution: pdfcraft_engine::ImageResolution) {
+        self.create_from_images_on(images, resolution, pdfcraft_engine::ImagePage::Image);
+    }
+
+    /// Create at `resolution`, each image on a page of its own size or on one paper (`page`).
+    pub fn create_from_images_on(
+        &mut self,
+        images: Vec<(String, Vec<u8>)>,
+        resolution: pdfcraft_engine::ImageResolution,
+        page: pdfcraft_engine::ImagePage,
+    ) {
         if images.is_empty() {
             return;
         }
         let name =
             if let Some((name, _)) = images.first().filter(|_| images.len() == 1) { format!("{}.pdf", stem(name)) } else { "Images.pdf".to_string() };
-        let created = self.session.create_from_images_with_resolution(&images, resolution).map_err(|e| e.to_string());
+        let created = self.session.create_from_images_with(&images, resolution, page).map_err(|e| e.to_string());
         if let Err(e) = self.open_created_bytes(&name, created) {
             self.notify_fmt("Couldn't create a PDF: {e}", &[("e", &e.to_string())]);
         }

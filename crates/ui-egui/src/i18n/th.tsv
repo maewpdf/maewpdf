@@ -442,6 +442,9 @@
 	Cut and stack	ตัดแล้วซ้อน
 	Cut marks	เครื่องหมายตัด
 	DPI sets the printed page size without resampling the image.	DPI กำหนดขนาดหน้าที่พิมพ์โดยไม่สุ่มตัวอย่างรูปภาพใหม่
+	Same size as each image	ขนาดเดียวกับรูปแต่ละรูป
+	Turn the page to each image's orientation	หมุนหน้าตามแนวของแต่ละรูป (แนวตั้ง/แนวนอน)
+	Each image is scaled to fit the page and centred.	ย่อหรือขยายรูปให้พอดีหน้าและจัดไว้กลางหน้า
 	Dark theme	ธีมมืด
 	Date format	รูปแบบวันที่
 	Decimal places:	ตำแหน่งทศนิยม:

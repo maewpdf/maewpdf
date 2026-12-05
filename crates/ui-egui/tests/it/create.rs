@@ -52,6 +52,44 @@ fn image_import_dialog_chooses_dpi_and_cancels() {
     assert_eq!(h.state().session.docs().len(), 2);
 }
 
+/// #3273 in the dialog: a paper puts each image on that sheet, turned to the image unless the box
+/// is cleared; the default keeps the page the size of the image.
+#[test]
+fn image_import_dialog_puts_images_on_a_chosen_paper() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app
+    });
+    let close = |got: (f64, f64), want: (f64, f64)| (got.0 - want.0).abs() < 0.01 && (got.1 - want.1).abs() < 0.01;
+    let a4 = (595.28, 841.89);
+    for (turn, want) in [(true, (a4.1, a4.0)), (false, a4)] {
+        h.state_mut().begin_image_import(vec![("scan.png".into(), png())]);
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Page size").click();
+        h.run_steps(2);
+        h.get_by_label("A4").click();
+        h.run_steps(2);
+        assert_eq!(h.state().image_import.as_ref().unwrap().paper, Some("a4"));
+        if !turn {
+            h.get_by_label("Turn the page to each image's orientation").click();
+            h.run_steps(1);
+        }
+        h.get_by_label("Create").click();
+        h.run_steps(3);
+        let page = &h.state().session.docs().last().unwrap().info.pages[0];
+        assert!(close((f64::from(page.width), f64::from(page.height)), want), "turn {turn}: {} x {}", page.width, page.height);
+    }
+    // The default is unchanged: the 8 x 4 px image at 72 dpi.
+    h.state_mut().begin_image_import(vec![("scan.png".into(), png())]);
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    h.run_steps(3);
+    let page = &h.state().session.docs().last().unwrap().info.pages[0];
+    assert_eq!((page.width, page.height), (8.0, 4.0));
+}
+
 #[test]
 fn opening_images_and_text_converts_them_to_new_pdfs() {
     let mut app = PdfCraftApp::new();
