@@ -59,6 +59,22 @@ fn parse_custom_dimensions(s: &str) -> Option<(f64, f64)> {
     if w.is_finite() && h.is_finite() && w >= 72.0 && h >= 72.0 && w <= 14400.0 && h <= 14400.0 { Some((w, h)) } else { None }
 }
 
+/// A paper from `PAPERS` by its name or a short form ("A4", "Letter", "ARCH D"), as its size.
+///
+/// `pub(crate)` so Create answers the same names as Print: `doc_create` takes a `page_size` that
+/// may be a paper name, and a second copy of this table would drift from this one.
+pub(crate) fn paper_named(name: &str) -> Result<(f64, f64)> {
+    PAPERS
+        .iter()
+        .find(|(n, _)| {
+            n.eq_ignore_ascii_case(name)
+                || n.replace("US ", "").eq_ignore_ascii_case(name)
+                || n.split(" (").next().is_some_and(|label| label.eq_ignore_ascii_case(name))
+        })
+        .map(|(_, size)| *size)
+        .ok_or_else(|| bad(format!("unknown paper {name:?}; choose one of {}", PAPERS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))))
+}
+
 /// `doc_print`'s `paper`, by its name, short form, driver-detected paper name, or custom dimensions.
 /// Returns `((width, height), media_name)`.
 fn resolve_paper(name: Option<&str>, printer: Option<&str>) -> Result<((f64, f64), Option<String>)> {
