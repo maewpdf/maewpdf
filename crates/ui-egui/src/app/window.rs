@@ -23,10 +23,29 @@ impl PdfCraftApp {
         }
     }
 
-    /// Enter or leave full-screen reading (Acrobat: View ▸ Full Screen Mode, ⌘L).
+    /// Enter or leave full-screen reading (Acrobat: View ▸ Full Screen Mode, ⌘L). Leaving it keeps
+    /// the window filling the screen when F11 had it so.
     pub fn set_full_screen(&mut self, ctx: &egui::Context, on: bool) {
         self.apply_full_screen(on);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on || self.window_full_screen));
+    }
+
+    /// F11: the window fills the screen and keeps its menu bar and panels, or goes back to a
+    /// standard window (upstream #7954). In Full screen mode it leaves that mode, to a standard
+    /// window. `ctx` is `None` without a window (tests, automation): only the state changes.
+    pub fn toggle_full_screen_with_menu_bar(&mut self, ctx: Option<&egui::Context>) {
+        if self.full_screen {
+            self.window_full_screen = false;
+            match ctx {
+                Some(ctx) => self.set_full_screen(ctx, false),
+                None => self.apply_full_screen(false),
+            }
+            return;
+        }
+        self.window_full_screen = !self.window_full_screen;
+        if let Some(ctx) = ctx {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.window_full_screen));
+        }
     }
 
     /// The full-screen state without the window: every document shows one page (or spread) at a

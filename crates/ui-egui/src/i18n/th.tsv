@@ -83,6 +83,8 @@
 	Default page display	การแสดงหน้าเริ่มต้น
 	Default zoom	ระดับการย่อ/ขยายเริ่มต้น
 	Full screen mode	โหมดเต็มหน้าจอ
+	Full screen mode with menu bar	เต็มหน้าจอแบบยังมีเมนู
+	Full screen mode ({key})	โหมดเต็มหน้าจอ ({key})
 	Read mode	โหมดอ่าน
 	Comments	ความคิดเห็น
 	Comment	ความคิดเห็น

@@ -215,6 +215,7 @@ impl PdfCraftApp {
             document_copy: None,
             unlock_prompt: None,
             full_screen: false,
+            window_full_screen: false,
             inbox: Default::default(),
             startup_inbox: Default::default(),
             startup_superseded: false,

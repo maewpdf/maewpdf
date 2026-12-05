@@ -679,6 +679,9 @@ pub struct PdfCraftApp {
     document_copy: Option<DocumentCopy>,
     pub unlock_prompt: Option<UnlockPrompt>,
     pub full_screen: bool,
+    /// F11: the window fills the screen and keeps its menu bar and panels. Kept while Full screen
+    /// mode (⌘L) is on, so leaving that mode gives the filled window back.
+    pub window_full_screen: bool,
     /// Files delivered asynchronously (web drag-and-drop, web file picker).
     pub inbox: Inbox,
     /// The browser's startup `?file=` download. Unlike a deliberate Open or drop, a late

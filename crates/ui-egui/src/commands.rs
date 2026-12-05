@@ -20,6 +20,8 @@ pub(crate) const FIT_WIDTH: Shortcut = Shortcut::cmd("2");
 pub(crate) const ZOOM_IN: Shortcut = Shortcut::cmd("+");
 pub(crate) const ZOOM_OUT: Shortcut = Shortcut::cmd("−");
 pub(crate) const ROTATE_CW: Shortcut = Shortcut::cmd_shift("+");
+/// View ▸ Full screen mode, for the rail button's tip.
+pub(crate) const FULL_SCREEN: Shortcut = Shortcut::cmd("L");
 pub(crate) const ROTATE_CCW: Shortcut = Shortcut::cmd_shift("−");
 pub(crate) const PREV_VIEW: Shortcut = Shortcut::cmd("[");
 pub(crate) const NEXT_VIEW: Shortcut = Shortcut::cmd("]");
@@ -356,6 +358,10 @@ impl PdfCraftApp {
                     Some(ctx) => self.set_full_screen(&ctx, on),
                     None => self.apply_full_screen(on),
                 }
+            }
+            "view.full_screen_with_menu_bar" => {
+                let ctx = self.ctx.clone();
+                self.toggle_full_screen_with_menu_bar(ctx.as_ref());
             }
             "view.read_mode" => self.switch_mode(if self.mode == Mode::Read { Mode::AllTools } else { Mode::Read }, false),
             "view.split" => self.toggle_split(),

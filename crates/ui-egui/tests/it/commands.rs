@@ -776,3 +776,49 @@ fn ctrl_tab_steps_through_the_tabs_in_order_and_wraps_around() {
         assert!(!doc.dirty, "switching tabs changes no document");
     }
 }
+
+/// F11 fills the screen with the window and keeps its menu bar and panels, and toggles back
+/// (upstream #7954). Full screen mode (Ctrl+L) entered from there gives that window back on
+/// leaving, and F11 in full screen mode leaves it.
+#[test]
+fn f11_toggles_full_screen_with_menu_bar_apart_from_full_screen_mode() {
+    let mut h = harness();
+    h.ctx.set_os(OperatingSystem::Windows);
+    h.run_steps(2);
+    // Press the key and say what the window was told in the frame that handled it.
+    let press = |h: &mut Harness<'static, PdfCraftApp>, key: Key, modifiers: Modifiers| -> Option<bool> {
+        h.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+        h.step();
+        let told = h.output().viewport_output.values().flat_map(|v| v.commands.iter()).rev().find_map(|c| match c {
+            egui::ViewportCommand::Fullscreen(on) => Some(*on),
+            _ => None,
+        });
+        h.event(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
+        h.run_steps(2);
+        told
+    };
+    assert_eq!(press(&mut h, Key::F11, Modifiers::NONE), Some(true), "F11 fills the screen");
+    assert!(h.state().window_full_screen && !h.state().full_screen, "the tools stay: not full screen mode");
+    assert_eq!(press(&mut h, Key::F11, Modifiers::NONE), Some(false), "F11 again gives the window back");
+    assert!(!h.state().window_full_screen);
+
+    press(&mut h, Key::F11, Modifiers::NONE);
+    assert_eq!(press(&mut h, Key::L, Modifiers::COMMAND), Some(true));
+    assert!(h.state().full_screen);
+    assert_eq!(press(&mut h, Key::L, Modifiers::COMMAND), Some(true), "leaving full screen mode keeps the full-screen window");
+    assert!(!h.state().full_screen && h.state().window_full_screen);
+
+    press(&mut h, Key::L, Modifiers::COMMAND);
+    assert_eq!(press(&mut h, Key::F11, Modifiers::NONE), Some(false), "F11 in full screen mode goes back to a standard window");
+    assert!(!h.state().full_screen && !h.state().window_full_screen);
+}
+
+/// The rail's page controls have a Full screen mode button under the zoom buttons (upstream
+/// #2995), shown pressed while the mode is on.
+#[test]
+fn the_rail_full_screen_button_enters_full_screen_mode() {
+    let mut h = harness();
+    h.get_by_label("Full screen mode").click();
+    h.run_steps(3);
+    assert!(h.state().full_screen, "the button enters full screen mode");
+}

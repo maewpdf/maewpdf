@@ -743,6 +743,8 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     items.push(item(RightPanel::Tags, "tag", "Tags", None));
     let view = &mut app.views[index];
     let mut page_display = None;
+    let full_screen_on = app.full_screen;
+    let mut full_screen_click = false;
     let rail = Rail::new(egui::Id::unique("rail"))
         .edge(app.side_panels.rail_edge())
         .width(49.0)
@@ -776,6 +778,10 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     view.fit = if view.fit == Fit::Width { Fit::Page } else { Fit::Width };
                     view.goto = Some((view.current, 0.0));
                 }
+                // Full screen mode, right under the zoom buttons (upstream #2995). The monitor
+                // icon, since the corner brackets are the fit toggle's. Runs once `view` is free.
+                let tip = crate::commands::key_tip(ui.ctx(), tl!("Full screen mode ({key})"), crate::commands::FULL_SCREEN);
+                full_screen_click = icons::labeled_button(ui, "monitor", 32.0, full_screen_on, tl!("Full screen mode"), &tip).clicked();
                 // Out and in side by side right under the zoom field, so they are found with it.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -884,6 +890,9 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     if let Some(id) = page_display {
         app.execute(id);
+    }
+    if full_screen_click {
+        app.execute("view.full_screen");
     }
 }
 
