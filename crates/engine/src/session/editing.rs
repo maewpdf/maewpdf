@@ -19,6 +19,15 @@ fn deletes_pages(edit: &Edit) -> bool {
     }
 }
 
+/// The page's lines a paragraph's edit takes, as the interface read them when it opened (Thai
+/// edition): only for an edit that is that paragraph's alone, so nothing changed the page first.
+pub(crate) fn held_lines(edit: &Edit, editor: &Editor) -> Option<(usize, Arc<Vec<pdfcraft_edit::TextLine>>)> {
+    match edit {
+        Edit::EditTextBlock { page, .. } => editor.held_text_lines(*page).map(|lines| (*page, lines)),
+        _ => None,
+    }
+}
+
 /// Keep edits to the working copy until both the operation and its script callbacks succeed.
 fn run_checked_edit(next: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut EditCtx) -> Result<(), EditError> {
     let result = guard(|| run_edit(next, edit, cx))
@@ -126,6 +135,7 @@ impl Session {
         }
         doc.edit_notices.clear();
         doc.font_fallbacks.clear();
+        doc.push_blocked.clear();
         let name = doc.name.clone();
         let is_xfa = doc.info.xfa.is_some();
         let mut scope = scope_of(&edit);
@@ -166,6 +176,7 @@ impl Session {
             runner.doc.page = doc.js_page;
             cx.js = Some(runner);
         }
+        cx.held_lines = held_lines(&edit, editor);
         cx.renamed_fields.clear();
         cx.redaction_overlays.clear();
         cx.redaction_marks.clear();
@@ -347,6 +358,7 @@ impl Session {
         doc.generation += 1;
         doc.edit_notices = notices;
         doc.font_fallbacks = std::mem::take(&mut cx.font_fallbacks);
+        doc.push_blocked = std::mem::take(&mut cx.push_blocked);
         // Only this edit's exits are skipped on the next focus loss: one an earlier change ran is
         // no reason to skip a later one.
         doc.xfa_exited.clear();
@@ -393,6 +405,7 @@ impl Session {
         }
         doc.edit_notices.clear();
         doc.font_fallbacks.clear();
+        doc.push_blocked.clear();
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
             && let Some((_, previous, _, _)) = editor.redo.last()
@@ -431,6 +444,7 @@ impl Session {
         }
         doc.edit_notices.clear();
         doc.font_fallbacks.clear();
+        doc.push_blocked.clear();
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
             && let Some((_, previous, _, _)) = editor.undo.last()

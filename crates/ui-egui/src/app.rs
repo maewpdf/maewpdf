@@ -14,6 +14,7 @@ mod control;
 mod crosshair;
 mod files;
 mod frame;
+mod held_input;
 mod input;
 mod keys;
 mod links;
@@ -24,6 +25,7 @@ pub(crate) use clipboard::{ObjectClipMark, copy_refused, print_refused};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use files::same_file;
 use frame::migrate_panel_state;
+pub(crate) use held_input::HeldInput;
 pub(crate) use prefs::{MAX_AUTHOR_CHARS, date_text_for_pdf};
 
 impl Default for PdfCraftApp {
@@ -117,6 +119,7 @@ impl PdfCraftApp {
             #[cfg(target_os = "linux")]
             desktop_theme_enabled: false,
             scroll_speed: scroll_speed::ScrollSpeed::default(),
+            held_input: Default::default(),
             invert_middle_drag: false,
             animation_effects: motion::AnimationEffects::default(),
             full_screen_escape_exits: true,
@@ -575,6 +578,11 @@ impl eframe::App for PdfCraftApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // The button's release a window move or resize kept from egui.
         window_controls::release_after_desktop_grab(ctx, raw);
+        // Thai edition: after a slow frame, each press and release in a frame of its own, so a
+        // click lands where it was made, not where the pointer moved on to meanwhile.
+        if self.held_input.split(&mut raw.events) {
+            ctx.request_repaint();
+        }
         // The wheel after Alt+Tab back, before the mouse has moved (#1518).
         let known = ctx.input(|i| i.pointer.latest_pos().is_some());
         let size = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Vec2::ZERO, |r| r.size());
@@ -613,6 +621,9 @@ impl eframe::App for PdfCraftApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Thai edition: this pass consumes its input; eframe gives events again only after a
+        // pass that runs `logic` alone.
+        self.held_input.consumed();
         self.begin_ui();
         self.guarded_frame(|app| app.ui_unguarded(ui));
         self.draw_own_crosshair(ui.ctx());

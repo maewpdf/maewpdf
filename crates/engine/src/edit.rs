@@ -33,6 +33,11 @@ pub struct TextRun {
     /// or three fonts keeps each of them through the format painter and a paste). `None`: the
     /// family of the text it is given to.
     pub family: Option<crate::FontFamily>,
+    /// The part's horizontal scale, in percent, and its character spacing, in points (Thai
+    /// edition): a copy dropped by Ctrl+drag keeps them, so letters drawn narrower than their
+    /// face (97 % beside Thai) don't come out wider and wrap. `None`: as the text's own.
+    pub scale: Option<f64>,
+    pub char_spacing: Option<f64>,
 }
 
 impl TextRun {
@@ -44,6 +49,8 @@ impl TextRun {
             && self.bold == other.bold
             && self.italic == other.italic
             && self.underline == other.underline
+            && self.scale == other.scale
+            && self.char_spacing == other.char_spacing
     }
 }
 

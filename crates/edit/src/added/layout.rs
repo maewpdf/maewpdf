@@ -113,7 +113,7 @@ fn thai_lines(t: &AddedText, para: &str, width: f64) -> Result<Vec<String>, Edit
 /// `words` (each a list of text and advance, with the spaces that follow it) laid into rows no
 /// wider than `width`: a word that doesn't fit what is left of a row starts the next one, and only
 /// a word wider than a whole row is split, between its clusters.
-fn wrap_words(words: Vec<Vec<(String, f64)>>, width: f64) -> Vec<String> {
+pub(super) fn wrap_words(words: Vec<Vec<(String, f64)>>, width: f64) -> Vec<String> {
     let blank = |s: &str| s.chars().all(char::is_whitespace);
     let mut lines: Vec<String> = Vec::new();
     let (mut line, mut used) = (String::new(), 0.0);
@@ -151,7 +151,7 @@ fn wrap_words(words: Vec<Vec<(String, f64)>>, width: f64) -> Vec<String> {
 /// The shaped clusters `atoms` (text and advance) grouped into words: a word starts after spaces,
 /// or where [`crate::linebreak::breaks`] lets a row end inside a run without spaces, and keeps the
 /// spaces that follow it. A break that falls inside a cluster is not one.
-fn thai_words(atoms: Vec<(String, f64)>) -> Vec<Vec<(String, f64)>> {
+pub(super) fn thai_words(atoms: Vec<(String, f64)>) -> Vec<Vec<(String, f64)>> {
     let text: String = atoms.iter().map(|(s, _)| s.as_str()).collect();
     let mut cuts = Vec::new();
     let mut run_start: Option<usize> = None;

@@ -301,6 +301,8 @@ pub(crate) struct EditCtx {
     pub(crate) redaction_overlays: Vec<pdfcraft_cos::ObjRef>,
     /// Paragraphs rewritten in their own font but drawn in another face (Thai edition).
     pub(crate) font_fallbacks: Vec<crate::FontFallback>,
+    /// Pages where a paragraph grew but the content below it couldn't follow (Thai edition).
+    pub(crate) push_blocked: Vec<usize>,
     /// The marks the edit's applied redactions took out (a batch's included), as they were when
     /// each apply ran, for the renderer's check.
     /// Each applied mark with the page object it was drawn on, which a later page move changes the
@@ -314,6 +316,10 @@ pub(crate) struct EditCtx {
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for
     /// [`Session::prepare_text`](crate::Session::prepare_text).
     pub(crate) prepared: Option<pdfcraft_edit::text::forms::Preparation>,
+    /// The lines of a page (0-based) of the document as the edit starts, already read (Thai
+    /// edition): a paragraph's edit run on that document takes them in place of reading them
+    /// again. Set only for an edit that is that one paragraph's, so nothing changed the page first.
+    pub(crate) held_lines: Option<(usize, Arc<Vec<pdfcraft_edit::TextLine>>)>,
 }
 
 impl EditCtx {
@@ -364,10 +370,12 @@ impl EditCtx {
             renamed_fields: Vec::new(),
             redaction_overlays: Vec::new(),
             font_fallbacks: Vec::new(),
+            push_blocked: Vec::new(),
             redaction_marks: Vec::new(),
             redaction_elsewhere: None,
             redaction_identification: pdfcraft_redact::Identification::default(),
             prepared: None,
+            held_lines: None,
         }
     }
 
@@ -1040,9 +1048,18 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::EditTextBlock { page, block, text, style } => {
             // Thai edition: a paragraph kept in its own font names that font when another face had
             // to draw it, so the interface can say which font to install. Deleting draws nothing.
-            let own = (style.family.is_none() && style.resource.is_none() && !text.is_empty())
-                .then(|| pdfcraft_edit::text_blocks(doc, *page).ok()?.get(*block).map(|b| b.base_font.clone()))
-                .flatten()
+            // The page's paragraphs, read once for all three questions below (Thai edition): read
+            // for each, a long page spent a quarter of a second of each edit reading it again.
+            // As grouped from the page's lines, which the rewrite and the push are given too: read
+            // for each, a long page spent most of a second of each edit on them (Thai edition).
+            let held = cx.held_lines.take().filter(|(p, _)| p == page).map(|(_, lines)| Arc::unwrap_or_clone(lines));
+            let lines = held.or_else(|| pdfcraft_edit::text_lines(doc, *page).ok());
+            let blocks = (style.family.is_none() && style.resource.is_none() && !text.is_empty())
+                .then(|| lines.as_deref().map(pdfcraft_edit::paragraphs_of_lines))
+                .flatten();
+            let own = blocks
+                .as_ref()
+                .and_then(|blocks| blocks.get(*block).map(|b| b.base_font.clone()))
                 .filter(|font| font != pdfcraft_fonts::thai_text::INVISIBLE_NAME);
             // A word of an OCR layer is rewritten in a font that draws: its own has only empty
             // glyphs, though it can encode anything. A row of the Thai layer whose English words it
@@ -1050,18 +1067,16 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             // same (Thai edition): rewritten as Helvetica it lost the stretch and came out far
             // smaller than the scan. A row of English alone keeps the OCR word edits, which
             // rewrite only the words changed, each as wide as the scan shows it.
-            let ocr_word = !text.is_empty()
-                && style.family.is_none()
-                && style.resource.is_none()
-                && pdfcraft_edit::text_blocks(doc, *page)
-                    .ok()
-                    .and_then(|b| b.get(*block).map(|b| thai_ocr_row(b) || b.base_font == pdfcraft_fonts::thai_text::INVISIBLE_NAME))
-                    .unwrap_or(false);
+            let ocr_word = blocks
+                .as_ref()
+                .and_then(|b| b.get(*block).map(|b| thai_ocr_row(b) || b.base_font == pdfcraft_fonts::thai_text::INVISIBLE_NAME))
+                .unwrap_or(false);
             let family =
                 if crate::FontFamily::Sarabun.craft(false, false).is_some() { crate::FontFamily::Sarabun } else { crate::FontFamily::Helvetica };
             // An OCR row first drawn is fitted to the scanned row's width (Thai edition).
+            // Read in full (its underlines too), as fitting it was made for.
             let read = (ocr_word && style.size.is_none())
-                .then(|| pdfcraft_edit::text_blocks(doc, *page).ok()?.into_iter().nth(*block))
+                .then(|| pdfcraft_edit::text_blocks(doc, *page).ok()?.get(*block).cloned())
                 .flatten()
                 .filter(|b| b.rows.len() == 1);
             // Its first drawing has room past the row, as a reveal's, so it isn't broken at the box's
@@ -1079,7 +1094,28 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             let asked = read.is_some() && (style.scale.is_some() || style.char_spacing.is_some());
             let plain = crate::BlockStyle { scale: None, char_spacing: None, ..drawn.clone() };
             let first = if asked { &plain } else { &drawn };
-            let edit = pdfcraft_edit::rewrite_block(doc, *page, *block, Some(text), if ocr_word { first } else { style })?;
+            // Where it ends now, so the content below can follow it (Thai edition): only when asked.
+            let end = (style.push_below && !ocr_word && !text.is_empty())
+                .then(|| match &lines {
+                    Some(lines) => pdfcraft_edit::paragraph_end_with_lines(doc, *page, *block, lines),
+                    None => pdfcraft_edit::paragraph_end(doc, *page, *block),
+                })
+                .flatten();
+            let used = if ocr_word { first } else { style };
+            let edit = match lines {
+                Some(lines) => pdfcraft_edit::rewrite_block_with_lines(doc, *page, *block, lines, Some(text), used)?,
+                None => pdfcraft_edit::rewrite_block(doc, *page, *block, Some(text), used)?,
+            };
+            // A push that can't be made leaves the text edit as it is, and says so.
+            if let Some(end) = end
+                && !matches!(
+                    pdfcraft_edit::follow_paragraph(doc, &end),
+                    Ok(pdfcraft_edit::Followed::Still | pdfcraft_edit::Followed::Pushed(_) | pdfcraft_edit::Followed::Pulled(_))
+                )
+                && !cx.push_blocked.contains(page)
+            {
+                cx.push_blocked.push(*page);
+            }
             if let Some(read) = read {
                 let fitted = fit_ocr_row(doc, *page, &read, first)?;
                 if asked && let Some((index, size, text)) = fitted {
@@ -1226,13 +1262,24 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                         // box's rule isn't read back as the paragraph's underline, so a copy
                         // recoloured part by part came out without it.
                         underline: r.underline.then_some(true),
-                        char_spacing: None,
-                        scale: None,
+                        char_spacing: r.char_spacing.filter(|c| c.is_finite()),
+                        scale: r.scale.filter(|s| s.is_finite() && *s > 0.0),
                         rise: None,
                     })
                     .filter(|r| r.range.start < r.range.end)
                     .collect();
-                let style = pdfcraft_edit::BlockStyle { ranges, ..Default::default() };
+                // Laid out at the box's own width (Thai edition): left to the page, its parts
+                // were laid out again at the room left before its right edge, and a copy dropped
+                // where its row ran past that edge wrapped by itself (owner's report). Room to
+                // lay the rows out in, not a box for them to keep (`fit_box`).
+                // A third of an em past it (Thai edition): spaces the copy draws in its letters'
+                // face (Arial's, where the paragraph had TH Sarabun's beside its Thai) ran 1.6 pt
+                // past a one-row paragraph, which wrapped. Less than the shortest word, so no
+                // word of a next row comes up.
+                let own = (text.rect[2] - text.rect[0]).abs();
+                let room = 1.0f64.max(text.size * 0.3);
+                let width = (own.is_finite() && own > 0.0 && room.is_finite()).then_some(own + room);
+                let style = pdfcraft_edit::BlockStyle { ranges, width, fit_box: width.is_some(), ..Default::default() };
                 pdfcraft_edit::rewrite_block(doc, *page, block, Some(&b.editor_text), &style)?;
             }
         }

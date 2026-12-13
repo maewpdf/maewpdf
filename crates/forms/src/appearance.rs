@@ -902,7 +902,7 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
         Some((o, enc)) => (da.font.clone(), o, enc),
         None => ("Helv".to_string(), helvetica(), FontText::WinAnsi),
     };
-    let shaping = Shaping::of(face, thai);
+    let shaping = Shaping::of(face, thai, &da.font);
     let width_of = |text: &str, size: f64| shaping.width(text, size, &enc);
     // How far a line's ink reaches below and above its baseline (em), where Thai stacks or
     // descenders reach past the form font's (Helvetica's) -0.207 and 0.718; `None` otherwise.
@@ -1050,20 +1050,36 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
     (Stream::flate(d, &content), unencodable, overflow)
 }
 
-/// What [`draw_lines`] shapes: nothing, Thai beside the field's font, or everything a chosen face
-/// has (Thai edition).
+/// Thai edition: the bold or italic Thai face for a field whose font is a standard font's bold or
+/// italic (`font` is its `/DA` name, such as HeBo); `None` for a regular one, or when the build has
+/// no Thai face in that style.
+fn styled_thai_face(font: &str) -> Option<pdfcraft_fonts::ShapedScript> {
+    let (_, bold, italic) = crate::author::FieldFont::of_standard(font)?;
+    let family = pdfcraft_fonts::document_thai_font()?.family;
+    if !(bold || italic) || pdfcraft_fonts::document_family_style(family, bold, italic) != Some((bold, italic)) {
+        return None;
+    }
+    pdfcraft_fonts::document_family_font(family, bold, italic)
+}
+
+/// What [`draw_lines`] shapes: nothing, Thai beside the field's font (in the Thai face, or in one
+/// of its styles), or everything a chosen face has (Thai edition).
 #[derive(Clone, Copy)]
 enum Shaping {
     None,
     Thai,
+    ThaiFace(pdfcraft_fonts::ShapedScript),
     Face(pdfcraft_fonts::ShapedScript),
 }
 
 impl Shaping {
-    fn of(face: Option<pdfcraft_fonts::ShapedScript>, thai: bool) -> Self {
+    /// For a field drawn in `face` (a chosen one) or with `thai` beside its `/DA` font `font`.
+    fn of(face: Option<pdfcraft_fonts::ShapedScript>, thai: bool, font: &str) -> Self {
         match face {
             Some(face) => Shaping::Face(face),
-            None if thai => Shaping::Thai,
+            // A bold or italic standard font (HeBo, TiIt...) draws its Thai in the Thai face's own
+            // bold or italic, when the build has it (Thai edition): its Latin was bold and its Thai not.
+            None if thai => styled_thai_face(font).map_or(Shaping::Thai, Shaping::ThaiFace),
             None => Shaping::None,
         }
     }
@@ -1074,6 +1090,9 @@ impl Shaping {
             Shaping::Face(face) => shaped_text::face_pieces(text, face)
                 .map(|p| shaped_text::pieces_width(&p, size, 0.0, |s, size| enc.width(s, size)))
                 .unwrap_or_else(|_| enc.width(text, size)),
+            Shaping::ThaiFace(face) => shaped_text::thai_face_pieces(text, face)
+                .map(|p| shaped_text::pieces_width(&p, size, 0.0, |s, size| enc.width(s, size)))
+                .unwrap_or_else(|_| shaped_text::thai_width(text, size, |s, size| enc.width(s, size))),
             Shaping::Thai => shaped_text::thai_width(text, size, |s, size| enc.width(s, size)),
             Shaping::None => enc.width(text, size),
         }
@@ -1084,6 +1103,9 @@ impl Shaping {
     fn reach(self, line: &str) -> Option<[f64; 2]> {
         match self {
             Shaping::Face(face) => shaped_text::face_pieces(line, face).ok().and_then(|p| shaped_text::pieces_reach(&p)),
+            Shaping::ThaiFace(face) => {
+                shaped_text::thai_face_pieces(line, face).ok().and_then(|p| shaped_text::pieces_reach(&p)).or_else(|| shaped_text::thai_reach(line))
+            }
             Shaping::Thai => shaped_text::thai_reach(line),
             Shaping::None => None,
         }
@@ -1107,6 +1129,7 @@ fn draw_lines(
     let lines: Vec<String> = shown.iter().map(|(_, _, text)| text.clone()).collect();
     let (pieces, shaped) = match shaping {
         Shaping::Thai => shaped_text::appearance_lines(&lines, &mut fonts),
+        Shaping::ThaiFace(face) => shaped_text::thai_face_appearance_lines(&lines, face, &mut fonts),
         Shaping::Face(face) => shaped_text::face_appearance_lines(&lines, face, &mut fonts),
         Shaping::None => (lines.into_iter().map(|l| vec![Piece::Latin(l)]).collect(), ShapedFonts::default()),
     };

@@ -25,7 +25,7 @@ mod regions;
 #[path = "text_session.rs"]
 mod session;
 pub use fallback::strip_subset_tag;
-use regions::{alignment_frame, group_blocks, is_centred, rewrite_changed_words, rewrite_styled_block};
+use regions::{alignment_frame, group_blocks, is_centred, rejoined_wraps, rewrite_changed_words, rewrite_styled_block};
 pub use session::TextSession;
 
 mod blocks;
@@ -34,6 +34,7 @@ mod fallback;
 pub mod forms;
 mod interp;
 mod lines;
+mod push;
 mod rewrite;
 mod underline;
 
@@ -45,7 +46,7 @@ pub(crate) fn underline_ops(doc: &Document, page: usize, ops: &[Op], indexes: &[
     let mut found = Vec::new();
     for b in indexes.iter().filter_map(|i| blocks.get(*i)) {
         let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
-        for range in underline::own_underlines(ops, &members) {
+        for range in underline::own_underlines(ops, &lines, &members) {
             found.extend(range);
         }
     }
@@ -56,17 +57,17 @@ pub(crate) fn underline_ops(doc: &Document, page: usize, ops: &[Op], indexes: &[
 use blocks::wrap;
 pub use blocks::{
     BlockKey, BlockStyle, RangeStyle, ReadingBlocks, RunSources, TextBlock, block_overlapping, clear_block, reading_blocks, reading_blocks_checked,
-    replace_block, text_blocks,
+    replace_block, text_blocks, text_blocks_of_lines,
 };
 use blocks::{kept_words, paragraph_separator, row_break};
 use editor::layout_draft;
-pub use editor::{TextEditLayout, TextEditorFont, register_text_font, text_edit_layout, text_editor_fonts};
+pub use editor::{TextEditLayout, TextEditorFont, font_resource_encodes, register_text_font, text_edit_layout, text_editor_fonts};
 use fallback::{
     MAX_TYPE3_GLYPHS, Type3Glyph, fallback_face, needs_type3, no_fallback_font, no_glyph_for, same_base_font, same_font, source_encodes,
     source_family, source_program, source_show, source_space, source_width, type3_faces, type3_font, type3_glyph, write_type3_glyphs,
 };
 #[cfg(test)]
-pub(crate) use fallback::{SOURCE_SPACE_CALLS, take_source_character_measurements};
+pub(crate) use fallback::{SOURCE_SPACE_CALLS, SOURCE_SPACE_FONTS_READ, take_source_character_measurements};
 #[cfg(test)]
 use fallback::{add_type3_font, is_type3_fallback};
 pub(crate) use fallback::{glyph_path, type3_font_dict, unique_font_name};
@@ -76,14 +77,23 @@ use interp::{Origin, Paint, Shown, TextState, union};
 #[cfg(test)]
 pub(crate) use lines::dropped_advances_within;
 pub(crate) use lines::{
-    ContentStream, FormBudget, Read, content_streams, content_streams_within, dict_in_place, drawn_before_damage, dropped_advances,
-    dropped_side_effects, first_op_after_damage, form_call, joined, reopen_text_object, resource_dict, rewritten_contents, splice,
+    ContentStream, Emptied, FormBudget, Read, content_streams, content_streams_within, dict_in_place, drawn_before_damage, dropped_advances,
+    dropped_side_effects, emptied_groups, first_op_after_damage, form_call, in_space, joined, reopen_text_object, resource_dict, rewritten_contents,
+    splice, splice_removing,
 };
 pub use lines::{MAX_FORM_DEPTH, MAX_FORM_VISITS, glyph_text_lines, lift_paragraph, paragraph_stream, text_lines};
 use lines::{page_dict, word_lines};
-pub use rewrite::{LineEdit, replace_line, rewrite_block};
+pub use push::{Followed, PUSHED_KEY, ParagraphEnd, follow_paragraph, paragraph_end, paragraph_end_with_lines};
+pub use rewrite::{LineEdit, replace_line, rewrite_block, rewrite_block_with_lines};
+
+/// The paragraphs `lines` make (Thai edition): as [`text_blocks`] groups a page's lines (the same
+/// paragraphs, in the same order), without looking for their underlines or justification, which
+/// reads the page's content again.
+pub fn paragraphs_of_lines(lines: &[TextLine]) -> Vec<TextBlock> {
+    group_blocks(lines)
+}
 pub(crate) use rewrite::{blocks_in_streams, group_text, paragraph_ops, reveal_ops, selectable_blocks, show_starts, translate_blocks, wrap_in_marks};
-pub(crate) use rewrite::{box_marks, boxed_style, coincident_underlines};
+pub(crate) use rewrite::{box_marks, boxed_style, coincident_underlines, source_justified};
 use rewrite::{coincident_ops, rewrite_block_from};
 #[cfg(test)]
 pub(crate) use rewrite::{replace_line_with_limit, rewrite_block_with_limit};
@@ -121,6 +131,9 @@ pub struct TextLine {
     /// The content stream piece the line starts in, and its operators (indices into the page's
     /// streams parsed joined).
     stream: usize,
+    /// Thai edition: that piece is a text box typed onto the page (an added item, `/PCMark
+    /// /Added`), each its own stream: it never joins another stream's text into a paragraph.
+    added: bool,
     ops: Vec<usize>,
     /// Where the line starts: text matrix (text space), the state there, and its `BT`.
     origin: Origin,
@@ -161,6 +174,8 @@ pub struct TextLine {
     /// The box size its paragraph was given (Thai edition: [`interp::TEXT_BOX_TAG`]): width and
     /// height in user space. Lines in another box, or none, are never one line or paragraph.
     boxed: Option<[f64; 4]>,
+    /// The operator its paragraph's box opened at (Thai edition): lines in one box share it.
+    box_at: Option<usize>,
 }
 
 /// A show of a [`TextLine`] as drawn: its operator (and those an `/ActualText` span joined to it),
@@ -190,6 +205,18 @@ impl Placed {
 }
 
 impl TextLine {
+    /// The character spacing where the line starts, in points (Thai edition), as a paragraph's
+    /// rewrite takes it: Format text shows it, so a step from there changes it by one step.
+    pub fn char_spacing(&self) -> f64 {
+        self.origin.state.char_spacing * self.origin.k
+    }
+
+    /// The horizontal scale where the line starts, in percent (Thai edition); see
+    /// [`TextLine::char_spacing`].
+    pub fn horizontal_scale(&self) -> f64 {
+        self.origin.state.scale * 100.0
+    }
+
     /// Refuses editing a line whose font's writing mode couldn't be read (§9.7.4.3).
     fn ensure_editable(&self) -> Result<(), EditError> {
         self.unreadable_mode.as_ref().map_or(Ok(()), |why| Err(EditError::Invalid(why.clone())))
@@ -290,6 +317,7 @@ mod tests {
             underlined_parts: Vec::new(),
             group: None,
             frame: None,
+            justified: false,
         }
     }
 

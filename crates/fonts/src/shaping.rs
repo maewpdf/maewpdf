@@ -93,6 +93,19 @@ pub fn document_family_font(family: &str, bold: bool, italic: bool) -> Option<Sh
     face(script).map(|_| script)
 }
 
+/// The style (bold, italic) of the face [`document_family_font`] draws `family` in when asked
+/// for `bold` and `italic` (Thai edition): that style, else regular.
+pub fn document_family_style(family: &str, bold: bool, italic: bool) -> Option<(bool, bool)> {
+    let style = match (bold, italic) {
+        (false, false) => "Regular",
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (true, true) => "Bold Italic",
+    };
+    let has = |style: &str| crate::CRAFT_FONTS.iter().any(|f| f.family == family && f.style == style);
+    if has(style) { Some((bold, italic)) } else { has("Regular").then_some((false, false)) }
+}
+
 /// Whether the face behind `script` has a glyph for `c` (false without the face).
 pub fn face_has(script: ShapedScript, c: char) -> bool {
     face(script).is_some_and(|(font, _)| font.charmap().map(c).is_some())

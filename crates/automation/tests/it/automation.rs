@@ -15456,3 +15456,51 @@ fn grouped_existing_thai_body_edits_saves_reopens_and_undo_restores_original_gly
     assert_eq!(page_text(&mut a, reopened), [new, old]);
     assert_eq!(ok(&mut a, "content_list", json!({"doc":reopened}))["count"], 0, "editing existing text must not create Add Text objects");
 }
+
+/// Thai edition: `text_edit` with `push_below` pushes the paragraph below down when the edit makes
+/// its paragraph taller and brings it back when it is shorter again; without it nothing else moves.
+#[test]
+fn text_edit_push_below_moves_the_paragraph_below_with_it() {
+    let dir = workdir("text-edit-push-below");
+    let body = "/P BMC BT /F1 12 Tf 40 500 Td (Alpha beta gamma) Tj ET EMC\n/P BMC BT /F1 12 Tf 40 470 Td (Second paragraph) Tj ET EMC";
+    let objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 400 600] >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    std::fs::write(dir.join("push.pdf"), out).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "push.pdf" }))["doc"].as_u64().unwrap();
+    // The top of the "Second" line, from the page's top (view space, y down).
+    let second = |a: &mut Automation| {
+        let lines = ok(a, "text_lines", json!({ "doc": doc, "page": 1 }));
+        let line = lines["lines"].as_array().unwrap().iter().find(|l| l["text"].as_str().unwrap().starts_with("Second")).cloned().unwrap();
+        line["rect"][1].as_f64().unwrap()
+    };
+    let start = second(&mut a);
+    let long = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+    // Without push_below the paragraph below stays where it is.
+    ok(&mut a, "text_edit", json!({ "doc": doc, "page": 1, "paragraph": 1, "text": long, "width": 120 }));
+    assert!((second(&mut a) - start).abs() < 0.01);
+    ok(&mut a, "edit_undo", json!({ "doc": doc }));
+    let r = ok(&mut a, "text_edit", json!({ "doc": doc, "page": 1, "paragraph": 1, "text": long, "width": 120, "push_below": true }));
+    assert!(r.get("push_blocked").is_none(), "{r}");
+    let pushed = second(&mut a) - start;
+    assert!(pushed > 30.0, "pushed down by the rows it gained: {pushed}");
+    ok(&mut a, "text_edit", json!({ "doc": doc, "page": 1, "paragraph": 1, "text": "Alpha beta gamma", "width": 120, "push_below": true }));
+    assert!((second(&mut a) - start).abs() < 0.01, "back where it was");
+}

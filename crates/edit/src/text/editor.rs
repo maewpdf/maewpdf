@@ -16,6 +16,19 @@ pub struct TextEditorFont {
     pub choice_only: bool,
 }
 
+/// Thai edition: whether the page's font `resource` can write `text` as it is, the test an edit
+/// that picks it must pass. A page font can hold a complete program yet encode only the letters it
+/// was given, so a program having a letter is not enough ("cannot show U+0E2B").
+pub fn font_resource_encodes(doc: &Document, page: usize, resource: &str, text: &str) -> bool {
+    let Ok(p) = page_dict(doc, page) else { return false };
+    let resources = p.dict.get(b"Resources").and_then(|o| doc.dict(o)).unwrap_or_default();
+    let fonts = resources.get(b"Font").and_then(|o| doc.dict(o)).unwrap_or_default();
+    fonts
+        .get(resource.as_bytes())
+        .and_then(|f| doc.resolve(f).as_dict().cloned())
+        .is_some_and(|font| super::fallback::source_encodes(&Metrics::from_dict(doc, &font), text))
+}
+
 /// Reserved document-font choice for explicitly replacing text with the bundled Thai face.
 /// This is a selector, never a font resource written into a PDF.
 const BUILTIN_THAI_FONT: &str = "builtin:thai";
@@ -49,7 +62,8 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
         {
             let copy = TextEditorFont {
                 resource: String::from_utf8_lossy(name).into_owned(),
-                face: Metrics::from_dict(doc, &font).base_font.rsplit('+').next().unwrap_or_default().to_owned(),
+                // Its name alone (Thai edition): read in full, each copy cost its widths and maps.
+                face: pdfcraft_fonts::pdf::base_font_name(doc, &font).rsplit('+').next().unwrap_or_default().to_owned(),
                 bytes: first.bytes.clone(),
                 choice_only: first.choice_only,
             };

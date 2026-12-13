@@ -4,7 +4,7 @@ use super::fallback::{
     source_character_advance, source_encodes, source_fallback_runs, source_family, source_program_completes, source_show, source_space, source_width,
     type3_encode, type3_font,
 };
-use super::interp::{Carry, Origin, TextState, interpret};
+use super::interp::{Carry, Origin, TextState, fake_style, interpret, set_fill, synthetic_style};
 use super::lines::{
     content_streams, dropped_advances, dropped_side_effects, joined, page_dict, reopen_text_object, rewritten_contents, show_side_effects, splice,
     text_lines,
@@ -66,7 +66,7 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
     // A line deleted takes its underlines, and those of the copies going with it (Thai edition):
     // boxes selected together are deleted line by line, and their underlines stayed on the page.
     if text.trim().is_empty() {
-        drops.extend(super::underline::indexes(&super::underline::own_underlines(&ops, &[&target])));
+        drops.extend(super::underline::indexes(&super::underline::own_underlines(&ops, &lines, &[&target])));
         drops.extend(coincident_underlines(&ops, &lines, &[&target]));
     }
     // The line's own font, when it can show every character.
@@ -212,7 +212,7 @@ pub(crate) fn coincident_lines<'a>(lines: &'a [TextLine], targets: &[&TextLine])
 /// nothing owned them any more and they couldn't be selected or deleted.
 pub(crate) fn coincident_underlines(ops: &[pdfcraft_content::Op], lines: &[TextLine], targets: &[&TextLine]) -> Vec<usize> {
     let copies = coincident_lines(lines, targets);
-    super::underline::indexes(&super::underline::own_underlines(ops, &copies)).collect()
+    super::underline::indexes(&super::underline::own_underlines(ops, lines, &copies)).collect()
 }
 
 fn overlaps_half(a: [f64; 4], b: [f64; 4], area: impl Fn([f64; 4]) -> f64) -> bool {
@@ -244,6 +244,21 @@ pub fn rewrite_block(doc: &mut Document, page: usize, block: usize, text: Option
     Ok(edit)
 }
 
+/// [`rewrite_block`] with the page's lines as just read from `doc` ([`text_lines`]), for a caller
+/// that has read them already (Thai edition; see [`TextSession::open_with_lines`]).
+pub fn rewrite_block_with_lines(
+    doc: &mut Document,
+    page: usize,
+    block: usize,
+    lines: Vec<TextLine>,
+    text: Option<&str>,
+    style: &BlockStyle,
+) -> Result<LineEdit, EditError> {
+    let edit = TextSession::open_with_lines(doc, page, block, lines)?.commit_with_limit(doc, text, style, MAX_TYPE3_GLYPHS)?;
+    drop_unused_fallback_fonts(doc, page);
+    Ok(edit)
+}
+
 /// [`rewrite_block`] with the most unique characters one generated font may hold (tests lower it).
 pub(crate) fn rewrite_block_with_limit(
     doc: &mut Document,
@@ -268,13 +283,22 @@ pub(crate) fn boxed_style(b: &TextBlock, lines: &[TextLine], style: &BlockStyle)
     let had = b.frame.map(|f| [f[2] - f[0], f[3] - f[1]]);
     // The room left of the text it had (Thai edition): its box's left edge out past the text.
     let room = b.frame.map_or(0.0, |f| (b.rect[0] - f[0]).max(0.0));
-    // Where its text sits in the box: as asked, else as it was written (0 left, 1 centred, 2 right).
+    // Where its text sits in the box: as asked, else as it was written (0 left, 1 centred, 2 right,
+    // 3 justified: at its left, as left-aligned text is laid out).
     let was = b.lines.iter().filter_map(|i| lines.get(*i)).find_map(|l| l.boxed).map_or(0.0, |f| f[2]);
-    if style.width.is_none() && style.height.is_none() && style.left_room.is_none() && had.is_none() {
+    let justify = Some(crate::added::Align::Justify);
+    let justified = style.align == justify || (style.align.is_none() && was >= 2.5);
+    let was = if was >= 2.5 { 0.0 } else { was };
+    // Justified text keeps a box even when it had none, so the next edit remembers it.
+    if style.width.is_none() && style.height.is_none() && style.left_room.is_none() && had.is_none() && style.align != justify {
         return style;
     }
     let w = style.width.or(had.map(|h| h[0])).unwrap_or(b.rect[2] - b.rect[0]);
-    let h = style.height.or(had.map(|h| h[1])).unwrap_or(0.0).max(0.0);
+    // The height its box was given, not the box as read (never smaller than its text, Thai
+    // edition): kept as the height, a box its text had grown stayed that tall when the text got
+    // shorter again, and the content below it could never come back up.
+    let given = b.lines.iter().filter_map(|i| lines.get(*i)).find_map(|l| l.boxed).map(|f| f[1]);
+    let h = style.height.or(given).unwrap_or(0.0).max(0.0);
     let a = match style.align {
         Some(crate::added::Align::Center) => 1.0,
         Some(crate::added::Align::Right) => 2.0,
@@ -294,6 +318,10 @@ pub(crate) fn boxed_style(b: &TextBlock, lines: &[TextLine], style: &BlockStyle)
     if style.align.is_none() && a >= 0.5 {
         style.align = Some(if a >= 1.5 { crate::added::Align::Right } else { crate::added::Align::Center });
     }
+    // Justified stays justified when nothing else is asked, a colour or a font changed say.
+    if justified {
+        style.align = justify;
+    }
     // Centred or right-aligned text is laid out across the whole box: from its left edge, not the
     // text's (which is the room further right).
     // The box's left edge just dragged counts as its room (Thai edition): centred text in a box
@@ -303,7 +331,7 @@ pub(crate) fn boxed_style(b: &TextBlock, lines: &[TextLine], style: &BlockStyle)
         let [dx, dy] = style.offset.unwrap_or([0.0, 0.0]);
         style.offset = Some([dx - room_now, dy]);
     }
-    style.frame = (w.is_finite() && w > 0.0 && h.is_finite()).then_some([w, h, a, x]);
+    style.frame = (w.is_finite() && w > 0.0 && h.is_finite()).then_some([w, h, if justified { 3.0 } else { a }, x]);
     style
 }
 
@@ -371,8 +399,17 @@ fn choose_rewrite_path(
     // are guesses it is redrawn in one size of (#3313).
     let parts_keep_their_look = !block.invisible
         && ((style.color.is_none() && members.iter().any(|line| line.color != first.color))
-            || (style.size.is_none() && members.iter().any(|line| line.size != first.size)));
-    let face_changes = style.family.is_some() || style.bold.is_some();
+            || (style.size.is_none() && members.iter().any(|line| line.size != first.size))
+            // So do parts in bold or italic, or in another font, when the paragraph's face isn't
+            // being changed (Thai edition): a letter typed into Thai with a bold word in it
+            // redrew all of it in one face, the bold gone.
+            || (!face_changes_asked(style)
+                && members.iter().any(|line| {
+                    line.bold != first.bold
+                        || line.italic != first.italic
+                        || super::fallback::strip_subset_tag(&line.base_font) != super::fallback::strip_subset_tag(&first.base_font)
+                })));
+    let face_changes = face_changes_asked(style);
     Ok(RewriteDispatch {
         upright,
         use_styled_path: upright
@@ -381,6 +418,11 @@ fn choose_rewrite_path(
             && ((!thai_fallback && (explicit_styled_text || (source_requires_styled_path && !face_changes)))
                 || ((face_changes || thai_fallback) && parts_keep_their_look)),
     })
+}
+
+/// Whether `style` sets the whole paragraph's face: a family, or bold for all of it.
+fn face_changes_asked(style: &BlockStyle) -> bool {
+    style.family.is_some() || style.bold.is_some()
 }
 
 /// How far right of the paragraph's other rows its first row starts, in points (Thai edition): a
@@ -616,12 +658,116 @@ fn chosen_face(phrase: Option<f64>, style: &BlockStyle) -> bool {
     phrase.is_some() && (style.family.is_some() || style.resource.is_some())
 }
 
+/// Where text kept from `old` is in `new` (Thai edition): what they start and end with alike, and
+/// the change between. A single edit, as typing makes, is told exactly; anything else keeps the
+/// letters on either side of all the changes in place.
+struct Moved {
+    /// How many bytes they start with alike, and end with alike.
+    same_start: usize,
+    same_end: usize,
+    old_len: usize,
+    new_len: usize,
+}
+
+impl Moved {
+    fn between(old: &str, new: &str) -> Self {
+        let same_start = old.char_indices().zip(new.chars()).take_while(|((_, a), b)| a == b).map(|((_, a), _)| a.len_utf8()).sum::<usize>();
+        let room = old.len().min(new.len()) - same_start;
+        let mut same_end = 0;
+        for (a, b) in old.chars().rev().zip(new.chars().rev()) {
+            if a != b || same_end + a.len_utf8() > room {
+                break;
+            }
+            same_end += a.len_utf8();
+        }
+        Moved { same_start, same_end, old_len: old.len(), new_len: new.len() }
+    }
+
+    /// Where the old text's changed part ends, and the new text's.
+    fn tails(&self) -> (usize, usize) {
+        (self.old_len - self.same_end, self.new_len - self.same_end)
+    }
+
+    /// Where a part starting at byte `at` of the old text starts in the new one. Letters typed
+    /// right before it are not its own; when its first letters went, it starts at the next kept.
+    fn start(&self, at: usize) -> usize {
+        let (old_tail, new_tail) = self.tails();
+        if at < self.same_start {
+            at
+        } else if at >= old_tail {
+            at - old_tail + new_tail
+        } else {
+            new_tail
+        }
+    }
+
+    /// Where a part ending at byte `at` of the old text ends in the new one. Letters typed right
+    /// after it are its own, as a letter typed takes the look of the one before it; when its last
+    /// letters went, it ends at the last kept.
+    fn end(&self, at: usize) -> usize {
+        let (old_tail, new_tail) = self.tails();
+        if at < self.same_start {
+            at
+        } else if at >= old_tail {
+            at - old_tail + new_tail
+        } else {
+            self.same_start
+        }
+    }
+}
+
+/// Keeps the underline of `part` (letters that had one) among the `ranges` asked for (Thai
+/// edition). A range over it is split at its edges: only its letters inside `part` keep the
+/// underline. The letters of `part` that no range covers get a range of their own. Before, a range
+/// reaching past the part underlined all of it, and the part's letters outside the range lost
+/// theirs: making "hij" bigger, with only "ij" underlined, underlined "h" too.
+fn keep_underline(ranges: &mut Vec<crate::RangeStyle>, part: std::ops::Range<usize>) {
+    let mut out: Vec<crate::RangeStyle> = Vec::with_capacity(ranges.len() + 2);
+    for r in ranges.drain(..) {
+        let (from, to) = (r.range.start.max(part.start), r.range.end.min(part.end));
+        if from >= to || r.underline.is_some() {
+            out.push(r);
+            continue;
+        }
+        for (range, underline) in [(r.range.start..from, None), (from..to, Some(true)), (to..r.range.end, None)] {
+            if range.start < range.end {
+                out.push(crate::RangeStyle { range, underline, ..r.clone() });
+            }
+        }
+    }
+    let mut covered: Vec<std::ops::Range<usize>> = out.iter().map(|r| r.range.clone()).filter(|r| r.start < part.end && part.start < r.end).collect();
+    covered.sort_by_key(|r| r.start);
+    let mut at = part.start;
+    let mut gaps = Vec::new();
+    for c in covered {
+        if c.start > at {
+            gaps.push(at..c.start.min(part.end));
+        }
+        at = at.max(c.end);
+    }
+    if at < part.end {
+        gaps.push(at..part.end);
+    }
+    out.extend(gaps.into_iter().map(|range| crate::RangeStyle {
+        range,
+        family: None,
+        resource: None,
+        size: None,
+        color: None,
+        underline: Some(true),
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    }));
+    *ranges = out;
+}
+
 /// `tm` with its x axis as long as its y axis, its direction and origin kept (Thai edition): an
 /// OCR phrase's first word is stretched across to its box (English words of the Thai layer), and
 /// letters drawn in that matrix came out squeezed or stretched with it, and a width asked for in
 /// Format text started from that stretch, not from the letters' own 100%.
 fn upright_matrix(tm: [f64; 6]) -> [f64; 6] {
-    let (across, up) = (tm[0].hypot(tm[1]), tm[2].hypot(tm[3]));
+    let (across, up) = (tm[0].hypot(tm[1]), super::interp::upright_height(&tm));
     if !(across > 1e-9 && up.is_finite() && up > 1e-9) {
         return tm;
     }
@@ -726,6 +872,9 @@ struct LineWriter<'a> {
     /// How far right of the rows after it the paragraph's first row starts, in text space (Thai
     /// edition): a first-line indent, which the rows after it don't take.
     indent: f64,
+    /// How far the text matrix leans (Thai edition: a fake italic, [`synthetic_style`]): a
+    /// move down a row would carry the next row left by as much, so it is moved back.
+    slant: f64,
 }
 
 /// What carries over from one line to the next.
@@ -733,6 +882,26 @@ struct LineCursor {
     x: f64,
     tw_set: f64,
     shown_font: String,
+}
+
+/// `s` cut into its letters (Thai edition), each with the Thai vowel and tone marks written above
+/// or below it: what a letter-by-letter spread moves apart.
+fn thai_letters(s: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    for (at, c) in s.char_indices() {
+        let mark = matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}');
+        if at > 0 && !mark {
+            if let Some(letter) = s.get(start..at) {
+                out.push(letter);
+            }
+            start = at;
+        }
+    }
+    if let Some(letter) = s.get(start..).filter(|l| !l.is_empty()) {
+        out.push(letter);
+    }
+    out
 }
 
 impl LineWriter<'_> {
@@ -749,6 +918,19 @@ impl LineWriter<'_> {
         let interior = body.matches(' ').count();
         if justify && !last && interior > 0 && self.scale.abs() > 1e-6 {
             Some((self.width - self.advance.of(body)).max(0.0) / self.k / self.scale / interior as f64).filter(|tw| tw.is_finite()).unwrap_or(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Justify a Thai row without spaces (Thai edition): Thai is written without spaces between
+    /// its words, so a justified row with none to stretch is spread letter by letter, as a word
+    /// processor justifies Thai: the room left, in text space, after each letter (with the marks
+    /// above and below it) but the last. Nothing for any other row ([`Self::stretch`]).
+    fn spread(&self, body: &str, last: bool, justify: bool) -> f64 {
+        let letters = thai_letters(body).len();
+        if justify && !last && !body.contains(' ') && body.chars().any(super::fallback::is_thai) && letters >= 2 && self.scale.abs() > 1e-6 {
+            Some((self.width - self.advance.of(body)).max(0.0) / self.k / self.scale / (letters - 1) as f64).filter(|v| v.is_finite()).unwrap_or(0.0)
         } else {
             0.0
         }
@@ -786,8 +968,9 @@ impl LineWriter<'_> {
         let body = line.trim_matches(' ');
         let interior = body.matches(' ').count();
         let tw = self.stretch(body, last, line_align == Some(crate::added::Align::Justify));
-        let (shown, visible) = self.shown(line, body, tw);
-        let dx = if tw > 0.0 { 0.0 } else { self.alignment.offset(visible, line_align) };
+        let spread = if tw > 0.0 { 0.0 } else { self.spread(body, last, line_align == Some(crate::added::Align::Justify)) };
+        let (shown, visible) = if spread > 0.0 { (body, self.advance.of(body)) } else { self.shown(line, body, tw) };
+        let dx = if tw > 0.0 || spread > 0.0 { 0.0 } else { self.alignment.offset(visible, line_align) };
         // The rows after an indented first row start at the paragraph's left edge (Thai edition):
         // a rewrite gave every row the first row's indent.
         let dx =
@@ -808,7 +991,8 @@ impl LineWriter<'_> {
             ops.push(Op::new("EMC", vec![]));
         }
         if index > 0 || dx != 0.0 {
-            ops.push(Op::new("Td", vec![n(dx - cursor.x), n(if index > 0 { -self.lead } else { 0.0 })]));
+            let down = if index > 0 { self.lead } else { 0.0 };
+            ops.push(Op::new("Td", vec![n(dx - cursor.x + self.slant * down), n(-down)]));
         }
         cursor.x = dx;
         // Word spacing reaches only single-byte code 32 (ISO 32000-1 §9.3.3), so where a space is
@@ -822,8 +1006,18 @@ impl LineWriter<'_> {
         }
         // Each wrapped line in typing order; drawn left to right (right-to-left runs reversed).
         let visual = crate::bidi::to_visual(shown);
+        // Spread letter by letter (Thai edition): each letter shown with its marks, then moved on,
+        // so no mark leaves the letter it sits on (character spacing would move each mark too).
+        if spread > 0.0 {
+            let letters = thai_letters(&visual);
+            for (i, letter) in letters.iter().enumerate() {
+                self.show_piece(letter, line, 0.0, cursor, ops)?;
+                if i + 1 < letters.len() {
+                    ops.push(Op::new("TJ", vec![Object::Array(vec![n(-1000.0 * spread / self.size)])]));
+                }
+            }
         // Partial reuse must reach show_piece: its missing spaces and glyphs belong to the fallback.
-        if let Some(metrics) = self.source.filter(|m| self.partial_chars.is_none() && m.encode(" ").is_none()) {
+        } else if let Some(metrics) = self.source.filter(|m| self.partial_chars.is_none() && m.encode(" ").is_none()) {
             let indic_line = if metrics.visual_order { crate::indic::to_visual(&visual) } else { visual };
             ops.extend(source_show(metrics, &indic_line, self.size, self.space, self.char_spacing, tw + stretch)?);
         } else {
@@ -838,7 +1032,8 @@ impl LineWriter<'_> {
         }
         let tw = tw + stretch;
         // Underlined to the line's last word, over its stretched gaps.
-        let w = (visible + tw * interior as f64 * self.scale * self.k) / self.k;
+        let gaps = tw * interior as f64 + spread * thai_letters(body).len().saturating_sub(1) as f64;
+        let w = (visible + gaps * self.scale * self.k) / self.k;
         Ok((dx, dx + w, -(index as f64) * self.lead - self.size * 0.12))
     }
 
@@ -873,8 +1068,11 @@ impl LineWriter<'_> {
         Ok(())
     }
 
-    /// Writes every wrapped line, returning their underlines.
+    /// Writes every wrapped line, returning their underlines. A paragraph of one line has no last
+    /// line to leave short (Thai edition): a PDF line is often a paragraph of its own whose
+    /// paragraph goes on in the next one, so justified it fills the width.
     fn write_all(&self, wrapped: &[(String, bool, usize)], cursor: &mut LineCursor, ops: &mut Vec<Op>) -> Result<Vec<(f64, f64, f64)>, EditError> {
+        let single = wrapped.len() == 1;
         let mut row = 0usize;
         wrapped
             .iter()
@@ -883,7 +1081,7 @@ impl LineWriter<'_> {
                 if i > 0 && !soft {
                     row = row.saturating_add(1);
                 }
-                self.write_line(i, line, (row, *soft, *gap), i + 1 == wrapped.len(), cursor, ops)
+                self.write_line(i, line, (row, *soft, *gap), !single && i + 1 == wrapped.len(), cursor, ops)
             })
             .collect()
     }
@@ -914,19 +1112,24 @@ fn block_ops(plan: &BlockPlan<'_>, writer: &LineWriter<'_>, wrapped: &[(String, 
         ops.push(Op::new("cm", vec![n(1.0), n(0.0), n(0.0), n(1.0), n(ax), n(ay)]));
         ctm = Matrix([1.0, 0.0, 0.0, 1.0, ax, ay]).then(&ctm);
     }
-    // Painted as the paragraph was, including what its text object set before the first show.
-    ops.extend(plan.state.paint_ops(plan.after, ctm.0));
-    ops.push(Op::new("BT", vec![]));
     let mut state = plan.state.clone();
+    if let Some([r, g, bl]) = plan.style.color {
+        set_fill(&mut state, vec![Op::new("rg", vec![n(r), n(g), n(bl)])]);
+    }
+    // Thai edition: bold or italic a chosen family has no face for, drawn by hand.
+    let mut tm = plan.tm;
+    if plan.style.family.is_some() {
+        synthetic_style(&mut state, &mut tm, plan.size, fake_style(plan.style.family));
+    }
+    // Painted as the paragraph was, including what its text object set before the first show.
+    ops.extend(state.paint_ops(plan.after, ctm.0));
+    ops.push(Op::new("BT", vec![]));
     state.word_spacing = 0.0;
     // The font the next run is shown in: the one the BT sets, until a run of another fallback subset.
     let mut cursor = LineCursor { x: 0.0, tw_set: 0.0, shown_font: show_font.clone() };
     state.font = Some((show_font, plan.size));
-    if let Some([r, g, bl]) = plan.style.color {
-        state.fill = vec![Op::new("rg", vec![n(r), n(g), n(bl)])];
-    }
     ops.extend(state.ops());
-    ops.push(Op::new("Tm", plan.tm.iter().map(|v| n(*v)).collect()));
+    ops.push(Op::new("Tm", tm.iter().map(|v| n(*v)).collect()));
     let underlines = writer.write_all(wrapped, &mut cursor, &mut ops)?;
     ops.push(Op::new("ET", vec![]));
     if plan.underline {
@@ -946,6 +1149,41 @@ fn shows_before_paragraph(ops: &[Op], from: usize, to: usize, dropped: &std::col
         .iter()
         .enumerate()
         .any(|(i, op)| matches!(op.op.as_slice(), b"Tj" | b"TJ" | b"'" | b"\"") && !dropped.contains(&(from + i)))
+}
+
+/// Whether the paragraph was set justified (Thai edition): a word processor such as Word draws a
+/// justified row word by word, with the gaps between its words wider than its spaces, and a
+/// rewrite that showed plain spaces again would pull the row in from its margin. Every row but the
+/// last (the only one, when there is one) has its gaps, on average, at least twice its font's
+/// space and at least `MIN_EM` of an em. `em` is the type size in user space and `space` the
+/// font's space in ems.
+pub(crate) fn source_justified(block: &TextBlock, lines: &[TextLine], em: f64, space: f64) -> bool {
+    const MIN_EM: f64 = 0.45;
+    if !(em.is_finite() && em > 0.0) {
+        return false;
+    }
+    let natural = if space.is_finite() && space > 0.0 { space } else { 0.25 };
+    let least = (natural * 2.0).max(MIN_EM) * em;
+    let checked = if block.rows.len() > 1 { block.rows.len() - 1 } else { block.rows.len() };
+    let mut seen = 0usize;
+    for row in block.rows.iter().take(checked) {
+        let row_lines: Vec<&TextLine> = row.iter().filter_map(|i| lines.get(*i)).collect();
+        let text: String = row_lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+        // Every space typed between the words: a run of them is as wide as they are, not stretched.
+        let spaces = text.trim_matches(' ').matches(' ').count();
+        if spaces == 0 {
+            continue;
+        }
+        let mut inks: Vec<[f64; 4]> = row_lines.iter().flat_map(|l| l.ink.iter().copied()).collect();
+        inks.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        // Gaps that draw nothing between words; touching runs of one word are not gaps.
+        let gaps: f64 = inks.windows(2).map(|w| w[1][0] - w[0][2]).filter(|g| g.is_finite() && *g > 0.05 * em).sum();
+        if gaps / (spaces as f64) < least {
+            return false;
+        }
+        seen = seen.saturating_add(1);
+    }
+    seen > 0
 }
 
 /// A paragraph's single style, with the text-space values read from where it starts.
@@ -1053,7 +1291,8 @@ pub(crate) fn rewrite_block_from(
     let ops = pieces.parse().ops;
     // The underline drawn under it goes with it, and it stays underlined unless asked otherwise
     // (Thai edition).
-    let underlines = super::underline::own_underlines(&ops, &members);
+    let drawn = super::underline::drawn_rules(&ops, &lines);
+    let underlines = super::underline::underlines_with(&ops, &drawn, &members);
     dropped.extend(super::underline::indexes(&underlines));
     // And those of the copies drawn over it, which go with it.
     dropped.extend(coincident_underlines(&ops, &lines, &members));
@@ -1063,7 +1302,7 @@ pub(crate) fn rewrite_block_from(
     // Thai edition: only what had an underline keeps it, a part underlined on its own included;
     // the whole paragraph is underlined again only when all of it was.
     let parts: std::collections::HashMap<usize, Vec<std::ops::Range<usize>>> =
-        b.lines.iter().filter_map(|&i| lines.get(i).map(|l| (i, super::underline::underlined_parts(&ops, l)))).collect();
+        b.lines.iter().filter_map(|&i| lines.get(i).map(|l| (i, super::underline::underlined_parts_with(&ops, &drawn, l)))).collect();
     let whole = b.lines.iter().all(|i| {
         lines.get(*i).is_some_and(|l| {
             let p = parts.get(i).map(Vec::as_slice).unwrap_or_default();
@@ -1080,37 +1319,35 @@ pub(crate) fn rewrite_block_from(
             kept.underline = Some(true);
         } else {
             let draft = text.unwrap_or(&b.editor_text);
-            for (span, line) in b.edited_spans(draft) {
-                let Some(line_parts) = parts.get(&line) else { continue };
-                // The span shows the line's text from its start: a part's place in it is its place in the line.
-                let lead = lines.get(line).map_or(0, |l| l.text.len() - l.text.trim_start().len());
+            // Each part where it was in the paragraph as read, then where those letters are in
+            // the text as typed (Thai edition): placed at the same offset, a letter typed or
+            // deleted before it moved the underline onto the letters beside it.
+            let moved = Moved::between(&b.editor_text, draft);
+            for (span, line) in &b.spans {
+                let Some(line_parts) = parts.get(line) else { continue };
+                // The line's text the span leaves out at its start: blank space the paragraph
+                // dropped. A span that shows its line's space (Thai edition: " S", a part after a
+                // space underlined) has none, and taken for one, the underline of "S" went to the
+                // space before it and "S" lost its own.
+                let shown = b.editor_text.get(span.clone()).unwrap_or_default();
+                let lead = lines.get(*line).map_or(0, |l| {
+                    if l.text.starts_with(shown) {
+                        0
+                    } else if l.text.ends_with(shown) {
+                        l.text.len() - shown.len()
+                    } else {
+                        l.text.len() - l.text.trim_start().len()
+                    }
+                });
                 for part in line_parts {
                     let start = (span.start + part.start.saturating_sub(lead)).min(span.end);
                     let end = (span.start + part.end.saturating_sub(lead)).min(span.end);
+                    let (start, end) = (moved.start(start), moved.end(end));
                     let (Some(start), Some(end)) = (floor_boundary(draft, start), floor_boundary(draft, end)) else { continue };
                     if start >= end {
                         continue;
                     }
-                    let range = start..end;
-                    // A part already styled takes the underline with its style; the rest gets one of its own.
-                    let mut covered = false;
-                    for r in kept.ranges.iter_mut().filter(|r| r.range.start < range.end && range.start < r.range.end) {
-                        r.underline = r.underline.or(Some(true));
-                        covered = true;
-                    }
-                    if !covered {
-                        kept.ranges.push(crate::RangeStyle {
-                            range,
-                            family: None,
-                            resource: None,
-                            size: None,
-                            color: None,
-                            underline: Some(true),
-                            char_spacing: None,
-                            scale: None,
-                            rise: None,
-                        });
-                    }
+                    keep_underline(&mut kept.ranges, start..end);
                 }
             }
             kept.ranges.sort_by_key(|r| r.range.start);
@@ -1121,9 +1358,6 @@ pub(crate) fn rewrite_block_from(
         style
     };
     let dispatch = choose_rewrite_path(doc, &fonts_res, &b, &members, first, text, style)?;
-    if dispatch.use_styled_path && style.align == Some(crate::added::Align::Justify) {
-        return Err(EditError::Invalid("justification of mixed-style existing paragraphs is not supported".into()));
-    }
     if dispatch.use_styled_path {
         return rewrite_styled_block(doc, page, &b, &lines, text, style, max_glyphs);
     }
@@ -1182,10 +1416,11 @@ pub(crate) fn rewrite_block_from(
     let centred = upright && !rtl && style.width.is_none() && style.align.is_none() && is_centred(&b, &lines, (crop[0] + crop[2]) / 2.0, first.size);
     // One row of several runs is one line too (Thai edition: Thai a Word subset can't draw comes
     // here, not to the styled path, which grows such a row the same way).
-    let single_line = members.len() == 1 || b.rows.len() == 1;
+    let single_line = members.len() == 1 || b.rows.len() == 1 || b.one_wrapped_line(&lines);
     let geometry = ParaGeometry { rect: b.rect, frame, crop, upright, k, size, dx, single_line, anchored_right, centred };
     let width = geometry.width(style.width)?;
-    let align = if centred { Some(crate::added::Align::Center) } else { style.align.or(rtl.then_some(crate::added::Align::Right)) };
+    // A paragraph set justified stays justified when no alignment is asked for (Thai edition).
+    let justified = upright && !rtl && !centred && style.align.is_none() && source_justified(&b, &lines, old_size * k, source.space);
     // Where a right-aligned line ends, from the paragraph's left edge (user space).
     let right_edge = if anchored_right { (b.rect[2] - b.rect[0]).max(0.0) } else { width };
     let movement = drawn_movement(emit.ctm, dx, dy)?;
@@ -1230,6 +1465,21 @@ pub(crate) fn rewrite_block_from(
         turned_line_width(first, crop, [dx, dy], width, &text, &advance)
     } else {
         width
+    };
+    // A single line set justified keeps its own box, which it fills, while its text still fits
+    // there; longer, it grows as any single line does, left-aligned (Thai edition). A width given
+    // only as room to lay the row out in (`fit_box`, a new face or colour for selected boxes) is
+    // not a box to fill: stretched to it, a Word-justified row ran on over the boxes beside it.
+    let (width, justified) = if justified && single_line && (style.width.is_none() || style.fit_box) {
+        let own = (b.rect[2] - b.rect[0]).max(size * k);
+        if !text.contains('\n') && advance.of(&text) <= own + 0.5 { (own, true) } else { (width, false) }
+    } else {
+        (width, justified)
+    };
+    let align = if centred {
+        Some(crate::added::Align::Center)
+    } else {
+        style.align.or(rtl.then_some(crate::added::Align::Right)).or(justified.then_some(crate::added::Align::Justify))
     };
     let right_edge = if anchored_right { right_edge } else { width };
     let wrapped = wrap(&text, width + 0.5, |s| advance.of(s));
@@ -1276,6 +1526,8 @@ pub(crate) fn rewrite_block_from(
         char_spacing: o_state.char_spacing,
         lead,
         indent: first_row_indent(&b, &lines, upright, style) / k,
+        // The lean the rows are drawn in: the chosen style's, else the paragraph's own.
+        slant: super::interp::row_lean(&if style.family.is_some() { super::interp::styled_tm(tm, fake_style(style.family).1) } else { tm }),
     };
     let at = if split { start } else { emit.bt_op };
     // Revealed OCR text that something is painted over goes on top of the page, where it starts
@@ -1300,14 +1552,26 @@ pub(crate) fn rewrite_block_from(
     let mut block_ops = block_ops(&plan, &writer, &wrapped, font.show_font.clone())?;
     wrap_in_marks(&mut block_ops, b.group, style.frame);
     let on_top = crate::lift_on_top(over, &mut block_ops);
-    block_ops.extend(after.ops().into_iter().filter(|op| !op.is("Tf") || after.font.is_some()));
+    // The groups this edit leaves drawing nothing go too, and the paragraph takes the place of the
+    // one it was drawn in (Thai edition): before, every edit left its shell behind.
+    let emptied = if split { super::Emptied { removed: HashSet::new(), at, space: None } } else { super::emptied_groups(&ops, &dropped, at) };
+    // Put there, what the text after it expects is already in force: nothing was set between
+    // there and where it was, and the group it leaves restored the rest. Written anyway, it
+    // stayed behind after every edit.
+    if emptied.at == at {
+        block_ops.extend(after.ops().into_iter().filter(|op| !op.is("Tf") || after.font.is_some()));
+    }
     if split {
         block_ops.insert(0, Op::new("ET", vec![]));
         block_ops.extend(reopen_text_object(emit.tlm, emit.tm, after.font.as_ref().map(|(_, size)| *size), after.scale));
     }
+    super::in_space(&mut block_ops, emptied.space);
     let mut advances = dropped_advances(doc, &ops, &res, &dropped);
-    let new_data = splice(&pieces, &ops, |i| {
-        let mut insert = if i == at { std::mem::take(&mut block_ops) } else { Vec::new() };
+    let new_data = super::splice_removing(&pieces, &ops, &emptied.removed, |i| {
+        let mut insert = if i == emptied.at { std::mem::take(&mut block_ops) } else { Vec::new() };
+        if emptied.removed.contains(&i) {
+            return (insert, false);
+        }
         let keep = !dropped.contains(&i);
         insert.extend(dropped_side_effects(&ops, i, keep, split.then_some(start)));
         insert.extend(advances.remove(&i));
@@ -1592,6 +1856,8 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
     }
     let shown = interpret(doc, &ops, &res, &mut HashMap::new(), &mut Carry::new(), None, None)?;
     let mut patches = HashMap::new();
+    // Rises left by an earlier move that the new one sets again at once.
+    let mut dead = Vec::new();
     // Keep full precision: a tiny rounded text-space change can be magnified by a CTM,
     // and restoring rise/spacing must not alter following unselected text.
     let n = Object::Real;
@@ -1640,6 +1906,14 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
         } else {
             original.clone()
         };
+        // A rise set right before it (an earlier move's) is set again here at once, so it goes,
+        // and so does the rise put back after it when another follows at once: moved again and
+        // again (Thai edition: a paragraph above growing and shrinking), the text kept gaining a
+        // pair of them each time.
+        if dy != 0.0 && s.op > 0 && ops.get(s.op - 1).is_some_and(|o| o.is("Ts")) && !selected.contains(&(s.op - 1)) {
+            dead.push(s.op - 1);
+        }
+        let rise_follows = ops.get(s.op + 1).is_some_and(|o| o.is("Ts")) || (dy != 0.0 && selected.contains(&(s.op + 1)));
         if dy != 0.0 {
             replacement.push(Op::new("Ts", vec![n(rise)]));
         }
@@ -1650,7 +1924,7 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
         if shift != 0.0 {
             replacement.push(Op::new("TJ", vec![Object::Array(vec![n(-shift)])]));
         }
-        if dy != 0.0 {
+        if dy != 0.0 && !rise_follows {
             replacement.push(Op::new("Ts", vec![n(s.state.rise)]));
         }
         patches.insert(s.op, replacement);
@@ -1658,11 +1932,14 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
     if patches.len() != selected.len() {
         return Err(EditError::Invalid("a selected text operation cannot be moved".into()));
     }
+    for i in dead {
+        patches.entry(i).or_insert_with(Vec::new);
+    }
     // Their underlines move with them (Thai edition), in the space the text they follow is drawn in.
     for index in indexes {
         let Some(b) = blocks.get(*index) else { continue };
         let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
-        for range in super::underline::own_underlines(&ops, &members) {
+        for range in super::underline::own_underlines(&ops, &lines, &members) {
             let (open, close) = (*range.start(), *range.end());
             let Some(ctm) = members.iter().find(|l| l.ops.iter().any(|i| *i < open)).map(|l| l.origin.ctm) else { continue };
             let inverse = Matrix(ctm).invert().ok_or_else(|| EditError::Invalid("a selected paragraph has no area".into()))?;
@@ -1673,8 +1950,15 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
             }
             let (Some(start), Some(end)) = (ops.get(open), ops.get(close)) else { continue };
             let shift = Op::new("cm", vec![n(1.0), n(0.0), n(0.0), n(1.0), n(dx), n(dy)]);
-            patches.insert(open, vec![start.clone(), Op::new("q", vec![]), shift]);
-            patches.insert(close, vec![Op::new("Q", vec![]), end.clone()]);
+            // Inside a tagged underline's `BMC … EMC`; round a rule another program drew, whose
+            // path must be built in the moved space and painted right after (Thai edition).
+            if start.is("BMC") {
+                patches.insert(open, vec![start.clone(), Op::new("q", vec![]), shift]);
+                patches.insert(close, vec![Op::new("Q", vec![]), end.clone()]);
+            } else {
+                patches.insert(open, vec![Op::new("q", vec![]), shift, start.clone()]);
+                patches.insert(close, vec![end.clone(), Op::new("Q", vec![])]);
+            }
         }
     }
     let data = splice(&pieces, &ops, |i| patches.remove(&i).map_or((Vec::new(), true), |v| (v, false)));
@@ -1718,7 +2002,13 @@ pub(crate) fn wrap_in_marks(ops: &mut Vec<Op>, group: Option<u32>, frame: Option
         if h > 0.0 {
             props.set(b"H".to_vec(), Object::Real((h * 1000.0).round() / 1000.0));
         }
-        if a >= 0.5 {
+        if a >= 2.5 {
+            // Justified (Thai edition): at the box's left, so the room left of it stays too.
+            props.set(b"A".to_vec(), Object::Int(3));
+            if x.is_finite() && x > 0.0 {
+                props.set(b"X".to_vec(), Object::Real((x * 1000.0).round() / 1000.0));
+            }
+        } else if a >= 0.5 {
             props.set(b"A".to_vec(), Object::Int(if a >= 1.5 { 2 } else { 1 }));
         } else if x.is_finite() && x > 0.0 {
             props.set(b"X".to_vec(), Object::Real((x * 1000.0).round() / 1000.0));

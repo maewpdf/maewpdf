@@ -93,6 +93,10 @@ pub(crate) enum ObjectsPart {
     Held,
     /// A press with Shift or ⌘ on a page whose objects can't be selected together: it says so.
     Refused,
+    /// The left (`false`) or right (`true`) side of the frame round several text boxes selected
+    /// together (Thai edition): a drag puts that side of every one of them where the frame's goes,
+    /// so they end in line.
+    Side(bool),
 }
 
 /// The part of a paragraph a hit is on.

@@ -19,7 +19,7 @@ use crate::{
     xfa_sync_datasets,
 };
 
-mod editing;
+pub(crate) mod editing;
 mod files;
 mod save;
 mod view;

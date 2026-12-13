@@ -186,7 +186,18 @@ fn format_text_previews_on_every_selected_paragraph() {
     for _ in 0..6 {
         tick(&mut h);
     }
-    let (a, b, c) = reds(&mut h);
+    // The preview is the page rendered with the change (Thai edition), which takes a moment on
+    // the renderer's own thread: wait for it, but not forever.
+    let mut seen = reds(&mut h);
+    for _ in 0..100 {
+        if seen.0 > 30 && seen.1 > 30 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        tick(&mut h);
+        seen = reds(&mut h);
+    }
+    let (a, b, c) = seen;
     assert!(a > 30 && b > 30, "both selected paragraphs preview the colour: {a}, {b}");
     assert_eq!(c, 0, "the paragraph left out doesn't");
     h.hover_at(egui::pos2(r.right() - 10.0, r.bottom() - 10.0));
@@ -716,4 +727,141 @@ fn ctrl_a_selects_every_paragraph_and_bold_formats_them_all() {
         assert_eq!(look(&all, name).0, "Helvetica-Bold", "{all:?}");
     }
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Edit text"), "one step");
+}
+
+/// Owner's report (Thai edition): a colour only took when the pointer had rested on it long enough
+/// for the preview to show. A hand still moving as it clicks slid a few points between press and
+/// release, which egui counts as a drag, not a click, so the swatch did nothing.
+#[test]
+fn a_colour_clicked_while_the_pointer_still_moves_is_picked() {
+    let _gpu = crate::gpu();
+    let mut h = harness();
+    let alpha = at(&h, 280.0);
+    click(&mut h, alpha, Modifiers::NONE);
+    h.get_by_label("Colour").click();
+    h.run_steps(2);
+    let red = h.get_all_by_label("Red").last().unwrap().rect();
+    let (from, to) = (red.center() - egui::vec2(8.0, 0.0), red.center() + egui::vec2(8.0, 0.0));
+    h.event(egui::Event::PointerMoved(from));
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(to));
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(4);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).unwrap();
+    let alpha = doc.text_lines(0).into_iter().find(|l| l.text == "Alpha").unwrap();
+    assert!(alpha.color[0] > 0.5 && alpha.color[1] < 0.5, "the paragraph turned red: {:?}", alpha.color);
+}
+
+/// Owner's report (Thai edition): a row's last word ran just past its line, and the scale or
+/// spacing that fitted it couldn't be set: a drag moved too far and the lists hold round values.
+/// Each field's arrows step it by 1 % or 0.1 pt a click, from where the last click left it.
+#[test]
+fn the_scale_and_spacing_arrows_step_a_selected_paragraph_finely() {
+    use egui::accesskit::Role;
+    let mut h = harness_with(page_with("BT /F1 12 Tf 20 220 Td (The quick brown fox jumps) Tj ET"));
+    let width = |h: &Harness<'static, PdfCraftApp>| {
+        let app = h.state();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        let all = doc.text_lines(0);
+        assert_eq!(all.len(), 1, "one row: {:?}", all.iter().map(|l| &l.text).collect::<Vec<_>>());
+        all[0].rect[2] - all[0].rect[0]
+    };
+    let shown = |h: &Harness<'static, PdfCraftApp>, label: &str| {
+        egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_role_and_label(Role::SpinButton, label)).numeric_value()
+    };
+    let before = width(&h);
+    let row = at(&h, 220.0);
+    click(&mut h, row, Modifiers::NONE);
+    let step = |h: &mut Harness<'static, PdfCraftApp>, label: &str, which: usize| {
+        h.get_all_by_label(label).nth(which).unwrap().click();
+        h.run_steps(5);
+    };
+    for n in 1..=2 {
+        step(&mut h, "Decrease", 0);
+        let scaled = width(&h);
+        let want = 1.0 - 0.01 * f64::from(n);
+        assert!((scaled / before - want).abs() < 0.002, "{want} as wide: {scaled} from {before}");
+        assert_eq!(shown(&h, "Horizontal scale"), Some(100.0 - f64::from(n)));
+    }
+    let scaled = width(&h);
+    step(&mut h, "Decrease", 1);
+    let spaced = width(&h);
+    // 25 letters, 0.1 pt closer each (the last one's spacing past the text, or not).
+    assert!((scaled - spaced - 2.45).abs() < 0.2, "0.1 pt closer: {spaced} from {scaled}");
+    assert_eq!(shown(&h, "Character spacing"), Some(-0.1));
+}
+
+/// Owner's request (Thai edition): the wheel over the scale or spacing field steps it, as over
+/// the font size, a notch a step.
+#[test]
+fn the_wheel_over_the_scale_field_steps_a_selected_paragraph() {
+    use egui::accesskit::Role;
+    let mut h = harness_with(page_with("BT /F1 12 Tf 20 220 Td (The quick brown fox jumps) Tj ET"));
+    let width = |h: &Harness<'static, PdfCraftApp>| {
+        let app = h.state();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        let all = doc.text_lines(0);
+        assert_eq!(all.len(), 1);
+        all[0].rect[2] - all[0].rect[0]
+    };
+    let before = width(&h);
+    let row = at(&h, 220.0);
+    click(&mut h, row, Modifiers::NONE);
+    let field = h.get_by_role_and_label(Role::SpinButton, "Horizontal scale").rect().center();
+    h.hover_at(field);
+    h.run_steps(2);
+    // One notch, then two at once (a quick turn comes as one event of two lines).
+    for lines in [1.0, 2.0] {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -lines),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        h.run_steps(3);
+    }
+    let shown = egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_role_and_label(Role::SpinButton, "Horizontal scale")).numeric_value();
+    assert_eq!(shown, Some(97.0));
+    let scaled = width(&h);
+    assert!((scaled / before - 0.97).abs() < 0.002, "97 % as wide: {scaled} from {before}");
+}
+
+/// Thai edition: a paragraph edited in the app pushes the one below it down as it gets taller and
+/// brings it back as it gets shorter; with a rule in the way and no room above it, nothing moves
+/// and the app says so.
+#[test]
+fn a_paragraph_made_taller_in_the_app_pushes_the_one_below() {
+    let base = |h: &Harness<'static, PdfCraftApp>, start: &str| {
+        let app = h.state();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        doc.text_lines(0).iter().find(|l| l.text.starts_with(start)).map(|l| l.rect[1]).unwrap()
+    };
+    let edit = |h: &mut Harness<'static, PdfCraftApp>, text: &str| {
+        let style = pdfcraft_engine::BlockStyle { width: Some(120.0), ..Default::default() };
+        h.state_mut().apply_edit(pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text: text.into(), style });
+        h.run_steps(2);
+    };
+    let long = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+    let mut h = harness_with(page_with(
+        "/P BMC BT /F1 12 Tf 20 260 Td (Alpha beta gamma) Tj ET EMC\n/P BMC BT /F1 12 Tf 20 230 Td (Second paragraph) Tj ET EMC",
+    ));
+    let start = base(&h, "Second");
+    edit(&mut h, long);
+    assert!(base(&h, "Second") < start - 30.0, "pushed down: {start} → {}", base(&h, "Second"));
+    edit(&mut h, "Alpha beta gamma");
+    assert!((base(&h, "Second") - start).abs() < 0.01, "back: {start} → {}", base(&h, "Second"));
+
+    let mut h = harness_with(page_with(
+        "/P BMC BT /F1 12 Tf 20 260 Td (Alpha beta gamma) Tj ET EMC\n/P BMC BT /F1 12 Tf 20 230 Td (Second paragraph) Tj ET EMC\n20 222 m 180 222 l S",
+    ));
+    let start = base(&h, "Second");
+    edit(&mut h, long);
+    assert!((base(&h, "Second") - start).abs() < 0.01, "a rule right under it: nothing moves");
+    let toast = h.state().toast.clone().map(|t| t.0).unwrap_or_default();
+    assert!(toast.contains("couldn't move down"), "{toast}");
 }

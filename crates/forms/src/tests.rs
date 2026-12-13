@@ -2537,6 +2537,55 @@ fn a_field_font_is_set_bold_and_italic() {
     assert_ne!(regular, heavy, "the family's own bold face draws it");
 }
 
+/// Thai edition: a field in a standard font's bold (Helvetica-Bold) draws its Thai in the Thai
+/// face's bold too: its Latin was bold and its Thai regular.
+#[test]
+fn thai_a_bold_field_draws_its_thai_bold() {
+    let Some(family) = pdfcraft_fonts::document_thai_font().map(|f| f.family) else {
+        return; // built without craft-fonts
+    };
+    if pdfcraft_fonts::document_family_style(family, true, false) != Some((true, false)) {
+        return; // the Thai face has no bold
+    }
+    let mut doc = one_page();
+    add_field(&mut doc, 0, [50.0, 700.0, 300.0, 724.0], &NewField::Text { multiline: false }, Some("b")).unwrap();
+    add_field(&mut doc, 0, [50.0, 600.0, 300.0, 624.0], &NewField::Text { multiline: false }, Some("r")).unwrap();
+    let props = FieldProps { appearance: Some(LookPatch { bold: Some(true), ..LookPatch::default() }), ..FieldProps::default() };
+    set_props(&mut doc, "b", &props).unwrap();
+    for name in ["b", "r"] {
+        set_value(&mut doc, name, &FieldValue::Text("ทดสอบ Bold".into())).unwrap();
+    }
+    let doc = reopen(&doc);
+    // The outlines the Thai fonts of a field's appearance draw.
+    let glyphs = |name: &str| -> Vec<Vec<u8>> {
+        let all = fields(&doc);
+        let w = &field(&all, name).widgets[0];
+        let wd = doc.get(w.obj).as_dict().unwrap().clone();
+        let n = wd.get(b"AP").unwrap().as_dict().unwrap().reference(b"N").unwrap();
+        let Object::Stream(s) = &*doc.get(n) else { panic!() };
+        let fonts = s.dict.get(b"Resources").and_then(|r| doc.resolve(r).as_dict().cloned()).unwrap();
+        let fonts = fonts.get(b"Font").and_then(|f| doc.resolve(f).as_dict().cloned()).unwrap();
+        let mut out = Vec::new();
+        for (key, font) in fonts.iter() {
+            if !key.starts_with(b"PCTh") {
+                continue;
+            }
+            let font = doc.resolve(font).as_dict().cloned().unwrap();
+            let procs = font.get(b"CharProcs").and_then(|p| doc.resolve(p).as_dict().cloned()).unwrap();
+            for (_, g) in procs.iter() {
+                let Object::Stream(g) = &*doc.resolve(g) else { panic!() };
+                out.push(g.decoded().unwrap());
+            }
+        }
+        out.sort();
+        out
+    };
+    let (bold, regular) = (glyphs("b"), glyphs("r"));
+    assert!(!bold.is_empty() && !regular.is_empty(), "Thai drawn from the Thai face");
+    assert_ne!(bold, regular, "the bold field's Thai comes from the Thai face's bold");
+    assert!(field(&fields(&doc), "b").da.contains("/HeBo "), "its Latin stays Helvetica-Bold");
+}
+
 /// Thai edition: a font name for a field picks a standard font or a document family; a family
 /// neither this build nor this machine has is refused with the fonts that can be used.
 #[test]
@@ -4438,6 +4487,21 @@ fn detection_test_shapes(content: &[u8]) -> crate::detect::Shapes {
     let stream = doc.add(Object::Stream(pdfcraft_cos::Stream::flate(Default::default(), content)));
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(stream))).unwrap();
     crate::detect::page_shapes(&doc, 0)
+}
+
+/// Thai edition: what an OCR row edited over a scan paints in the OCR layer (`/OCR` BMC) is its
+/// cover, the scanned word's paper, not a box of the form: counted, detection took the scanned page
+/// for a drawn one and missed its check boxes. Boxes drawn outside the layer still count, and a
+/// marked-content sequence nested in it, or closed before it, keeps the count right.
+#[test]
+fn thai_page_shapes_skip_the_ocr_layers_covers() {
+    let cover = b"/OCR BMC q BT 3 Tr ET q 1 1 1 rg 10 10 m 300 10 l 300 30 l 10 30 l h 20 12 m 27 12 l 27 19 l 20 19 l h f Q \
+/Span BMC 40 40 7 7 re f EMC 0 Tr BT ET EMC";
+    assert_eq!(detection_test_shapes(cover), crate::detect::Shapes::default(), "nothing but covers");
+    let mut both = b"/P BMC EMC ".to_vec();
+    both.extend_from_slice(cover);
+    both.extend_from_slice(b" 50 100 20 20 re S");
+    assert_eq!(detection_test_shapes(&both).boxes, [[50.0, 100.0, 70.0, 120.0]], "a box after the layer still counts");
 }
 
 #[test]

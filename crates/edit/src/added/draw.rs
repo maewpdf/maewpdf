@@ -54,8 +54,7 @@ pub(super) type LaidLine = (String, bool, usize, Vec<Piece>, f64);
 fn placed(t: &AddedText, r: [f64; 4], paragraphs: &[usize], i: usize, w: f64, spaces: usize, rtl: bool) -> (f64, f64) {
     let paragraph = paragraphs.get(i).copied().unwrap_or(0);
     let align = t.paragraph_align(paragraph);
-    let ends_paragraph = paragraphs.get(i + 1) != Some(&paragraph);
-    let tw = if align == Align::Justify && !ends_paragraph && spaces > 0 { ((r[2] - r[0]) - w).max(0.0) / spaces as f64 } else { 0.0 };
+    let tw = if align == Align::Justify && stretched(paragraphs, i) && spaces > 0 { ((r[2] - r[0]) - w).max(0.0) / spaces as f64 } else { 0.0 };
     let x = match align {
         // A right-to-left paragraph's unstretched last line ends at the right edge.
         Align::Justify if rtl => r[2] - w - tw * spaces as f64,
@@ -64,6 +63,31 @@ fn placed(t: &AddedText, r: [f64; 4], paragraphs: &[usize], i: usize, w: f64, sp
         Align::Right => r[2] - w,
     };
     (x, tw)
+}
+
+/// Whether line `i` of a justified paragraph is stretched to its box: every line but the
+/// paragraph's last, as a word processor justifies. Thai edition: a box of a single line is
+/// stretched too, as a rewrite of page text of a single row is (`rewrite.rs`, `write_line`): a box
+/// split one per line kept its rows short of the right edge that Justify reached on the page. Only
+/// a box of one line: a short paragraph among others (a heading) stays as it is.
+fn stretched(paragraphs: &[usize], i: usize) -> bool {
+    let paragraph = paragraphs.get(i).copied().unwrap_or(0);
+    let ends_paragraph = paragraphs.get(i + 1) != Some(&paragraph);
+    !ends_paragraph || paragraphs.len() == 1
+}
+
+/// Thai edition: the spacing added after each letter of line `i` (`w` wide unstretched, with
+/// `spaces` spaces and `letters` letters) of Thai in a justified paragraph that has no spaces to
+/// stretch, as Thai is written without spaces between its words: spread letter by letter to the
+/// box's width, as a word processor justifies Thai. Nothing for any other line ([`placed`]
+/// stretches spaces).
+fn letter_spread(t: &AddedText, r: [f64; 4], paragraphs: &[usize], i: usize, w: f64, spaces: usize, letters: usize) -> f64 {
+    let paragraph = paragraphs.get(i).copied().unwrap_or(0);
+    if t.paragraph_align(paragraph) != Align::Justify || !stretched(paragraphs, i) || spaces > 0 || letters < 2 {
+        return 0.0;
+    }
+    let spare = (r[2] - r[0]) - w;
+    if spare > 0.0 && spare.is_finite() { spare / (letters - 1) as f64 } else { 0.0 }
 }
 
 /// Draw a text item that has Arabic, Hebrew or Thai in it. Each line is laid out in display order; their glyphs
@@ -119,6 +143,14 @@ pub(super) fn draw_laid_shaped(
         out.extend(format!("/Span <</ActualText <FEFF{logical}>>> BDC\n").bytes());
         let spaces = word_spaces(line);
         let (x, tw) = placed(t, r, &paragraphs, i, *w, spaces, *rtl);
+        let letters: usize = pieces
+            .iter()
+            .map(|p| match p {
+                Piece::Latin(s) => s.chars().count(),
+                Piece::Shaped(clusters) => clusters.len(),
+            })
+            .sum();
+        let cs = if *rtl || !line.chars().any(is_thai) { 0.0 } else { letter_spread(t, r, &paragraphs, i, *w, spaces, letters) };
         let y = r[3] - i as f64 * t.line_advance() - 0.95 * t.size;
         let mut pen = x;
         let mut current = None;
@@ -128,12 +160,18 @@ pub(super) fn draw_laid_shaped(
         for piece in pieces {
             match piece {
                 Piece::Latin(s) => {
+                    if cs != 0.0 {
+                        out.extend(format!("{} Tc ", n(t.char_spacing + cs)).bytes());
+                    }
                     out.extend(format!("/{latin} {} Tf {} Tw 1 0 0 1 {} {} Tm ", n(t.size), n(tw), n(pen), n(y)).bytes());
                     out.extend(literal(&win_ansi(s)));
                     out.extend_from_slice(b" Tj\n");
+                    if cs != 0.0 {
+                        out.extend(format!("{} Tc\n", n(t.char_spacing)).bytes());
+                    }
                     current = None;
-                    ink = merge_ink(ink, ink_extent(t, s, pen, tw));
-                    pen += latin_width(t, s) + tw * word_spaces(s) as f64;
+                    ink = merge_ink(ink, ink_extent(t, s, pen, tw, cs));
+                    pen += latin_width(t, s) + tw * word_spaces(s) as f64 + cs * s.chars().count() as f64;
                 }
                 Piece::Shaped(clusters) => {
                     // Each letter's reach, stepped as `show` steps the pen: the rule skips the
@@ -144,9 +182,9 @@ pub(super) fn draw_laid_shaped(
                         if !c.text.trim().is_empty() {
                             ink = merge_ink(ink, Some((at.min(at + width), at.max(at + width))));
                         }
-                        at += width + t.char_spacing + if c.text == " " { tw } else { 0.0 };
+                        at += width + t.char_spacing + cs + if c.text == " " { tw } else { 0.0 };
                     }
-                    pen = shaped.show(out, clusters, pen, y, t.size, t.char_spacing, tw, &mut current);
+                    pen = shaped.show(out, clusters, pen, y, t.size, t.char_spacing + cs, tw, &mut current);
                 }
             }
         }
@@ -176,22 +214,46 @@ fn draw_parts(doc: &mut Document, t: &AddedText, taken: &Dict, existing: bool, o
         let widths: Vec<f64> = pieces.iter().map(|(text, look)| super::runs::piece_width(look, text)).collect();
         let w: f64 = widths.iter().sum();
         let (mut x, _) = placed(t, r, &paragraphs, i, w, 0, false);
+        // Thai edition: a justified line (not its paragraph's last) reaches the box's right edge
+        // as one of a single look does: its spaces stretched, or a Thai line without spaces
+        // spread letter by letter.
+        let spaces = word_spaces(line);
+        let (_, tw) = placed(t, r, &paragraphs, i, w, spaces, false);
+        let cs = if line.chars().any(is_thai) { letter_spread(t, r, &paragraphs, i, w, spaces, spread_letters(line)) } else { 0.0 };
         let mut chars_before = 0;
         // The line's baseline, as a single-look line has it.
         let y = r[3] - i as f64 * t.line_advance() - 0.95 * t.size;
+        // A stretched space of an underlined part, waiting for the word after it: (where its
+        // word's letters end, its baseline, its look). Each word's rule stops at its letters, so
+        // the rule under the stretch is drawn on its own, as a word processor underlines it.
+        let mut gap: Option<(f64, f64, &AddedText)> = None;
         for ((text, look), width) in pieces.iter().zip(widths) {
-            if !text.is_empty() {
-                // Its own top over the shared baseline (raised or lowered by its rise), wide
-                // enough never to wrap.
+            // Stretched spaces move what follows each one: a piece is drawn a word at a time.
+            let words: Vec<&str> = if tw > 0.0 { text.split_inclusive([' ', '\t']).collect() } else { vec![text.as_str()] };
+            for word in words {
+                let width = if tw > 0.0 { super::runs::piece_width(look, word) } else { width };
+                if word.is_empty() {
+                    continue;
+                }
+                // Its own top over the shared baseline, wide enough never to wrap. Its rise is the
+                // text rise (`Ts`) it is drawn with, as a rewrite of page text writes one: moved
+                // instead, a lowered part the size of the letters before it read back as part of
+                // their line, on their baseline, and lost its drop once the box was page text.
                 let rise = super::runs::rise_at(t, starts.get(i).copied().unwrap_or(0) + chars_before);
-                let top = y + rise + 0.95 * look.size;
+                if let Some((from, base, under)) = gap.take()
+                    && x > from
+                {
+                    gap_rule(out, under, from, x, base);
+                }
+                let top = y + 0.95 * look.size;
                 let piece = AddedText {
-                    text: text.clone(),
+                    text: word.to_owned(),
                     rect: [x, top - 1.2 * look.size, x + width + 10.0 * look.size.max(1.0), top],
                     align: Align::Left,
                     aligns: Vec::new(),
                     direction: TextDirection::Horizontal,
                     fixed_height: false,
+                    char_spacing: look.char_spacing + cs,
                     ..look.clone()
                 };
                 let mut names = taken.clone();
@@ -199,18 +261,54 @@ fn draw_parts(doc: &mut Document, t: &AddedText, taken: &Dict, existing: bool, o
                     names.set(k.clone(), v.clone());
                 }
                 let (bytes, res) = draw(doc, &Content::Text(piece), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &names, existing)?;
-                out.extend(bytes);
+                if rise == 0.0 {
+                    out.extend(bytes);
+                } else {
+                    // Text state set outside the text object holds in it, and `Q` ends it.
+                    out.extend(format!("q {} Ts\n", n(rise)).bytes());
+                    out.extend(bytes);
+                    out.extend_from_slice(b"Q\n");
+                }
                 if let Some(Object::Dict(f)) = res.get(b"Font") {
                     for (k, v) in f.iter() {
                         fonts.set(k.clone(), v.clone());
                     }
                 }
+                if tw > 0.0 && look.underline && word_spaces(word) > 0 {
+                    gap = Some((x + super::runs::piece_width(look, word.trim_end_matches([' ', '\t'])), y, look));
+                }
+                x += width + tw * word_spaces(word) as f64 + cs * spread_letters(word) as f64;
+                chars_before += word.chars().count();
             }
-            x += width;
-            chars_before += text.chars().count();
         }
     }
     Ok(fonts)
+}
+
+/// Thai edition: the rule under a stretched space of underlined text `look`, from `from` to `to`
+/// on the baseline `y`: as [`underline_rules`] draws a word's, in the look's colour.
+fn gap_rule(out: &mut Vec<u8>, look: &AddedText, from: f64, to: f64, y: f64) {
+    let thickness = (look.size * 0.06).max(0.4);
+    let [r, g, b] = look.color;
+    out.extend(
+        format!(
+            "/PCUnderline BMC\nq {} {} {} rg\n{} {} {} {} re f\nQ\nEMC\n",
+            n(r),
+            n(g),
+            n(b),
+            n(from),
+            n(y - look.size * 0.12 - thickness / 2.0),
+            n(to - from),
+            n(thickness)
+        )
+        .bytes(),
+    );
+}
+
+/// Thai edition: the letters of `s` a letter-by-letter spread puts space after: every character
+/// but the Thai vowel and tone marks written above or below the letter before them.
+fn spread_letters(s: &str) -> usize {
+    s.chars().filter(|c| !matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')).count()
 }
 
 /// The spaces of `s` as drawn: WinAnsi writes a tab as a space, so the PDF's word spacing (`Tw`)
@@ -223,7 +321,7 @@ fn word_spaces(s: &str) -> usize {
 /// the least and the most any non-space glyph reaches. Taken glyph by glyph, so white space at
 /// either end, the spacing after the last character, and a character spacing so negative that the
 /// pen moves left all come out right. `None` for a line of white space alone.
-fn ink_extent(t: &AddedText, s: &str, x: f64, tw: f64) -> Option<(f64, f64)> {
+fn ink_extent(t: &AddedText, s: &str, x: f64, tw: f64, cs: f64) -> Option<(f64, f64)> {
     let face = t.family.std14(t.bold, t.italic);
     let mut pen = x;
     let mut ink: Option<(f64, f64)> = None;
@@ -233,7 +331,7 @@ fn ink_extent(t: &AddedText, s: &str, x: f64, tw: f64) -> Option<(f64, f64)> {
         if !c.is_whitespace() {
             ink = merge_ink(ink, Some((pen.min(pen + glyph), pen.max(pen + glyph))));
         }
-        pen += glyph + t.char_spacing + if matches!(c, ' ' | '\t') { tw } else { 0.0 };
+        pen += glyph + t.char_spacing + cs + if matches!(c, ' ' | '\t') { tw } else { 0.0 };
     }
     ink
 }
@@ -345,7 +443,7 @@ pub(super) fn draw(doc: &mut Document, c: &Content, view: [f64; 6], taken: &Dict
                 out.extend(format!("1 0 0 1 {} {} Tm {} Tw ", n(x), n(y), n(tw)).bytes());
                 out.extend(literal(&win_ansi(line)));
                 out.extend_from_slice(b" Tj\n");
-                if let Some((from, to)) = ink_extent(t, line, x, tw) {
+                if let Some((from, to)) = ink_extent(t, line, x, tw, 0.0) {
                     rules.push((from, to, y));
                 }
             }

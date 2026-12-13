@@ -165,40 +165,93 @@ pub(crate) struct Editor {
     pub(crate) field_appearances: pdfcraft_forms::FieldAppearanceCache,
     /// The text blocks last computed for one page, reused while the document is unchanged.
     pub(crate) text_blocks: TextBlocksCache,
+    /// The text lines last read for one page, reused the same way (Thai edition): the side
+    /// panel read the page's lines a few times a frame while a paragraph was selected, 40 ms
+    /// each on a long page, and every frame took a sixth of a second.
+    pub(crate) text_lines: TextLinesCache,
+    /// The fonts an open paragraph's editor offers for one page, kept the same way (Thai edition):
+    /// the Format text panel asks for them every frame while a paragraph is open, and on a page of
+    /// many embedded fonts reading them took most of each frame.
+    pub(crate) text_editor_fonts: PageCache<Vec<pdfcraft_edit::text::TextEditorFont>>,
 }
 
 /// One page's text blocks ([`pdfcraft_edit::text_blocks`]) and the document state they were read
 /// from. Opening a paragraph and applying its edit both need them, and grouping a long page is not
 /// cheap. The state ([`pdfcraft_cos::ReadState`]) changes with every edit and save and returns
 /// with undo, so a stale entry never matches, also after the document has been edited.
-#[derive(Default)]
-pub(crate) struct TextBlocksCache(std::sync::Mutex<Option<CachedTextBlocks>>);
+pub(crate) struct PageCache<T>(std::sync::Mutex<Option<Cached<T>>>);
 
-/// The document state, the page (0-based) and its text blocks.
-type CachedTextBlocks = (pdfcraft_cos::ReadState, usize, Arc<Vec<pdfcraft_edit::TextBlock>>);
+/// The text blocks of one page; see [`PageCache`].
+pub(crate) type TextBlocksCache = PageCache<Vec<pdfcraft_edit::TextBlock>>;
+/// The text lines of one page; see [`PageCache`].
+pub(crate) type TextLinesCache = PageCache<Vec<pdfcraft_edit::TextLine>>;
 
-impl Clone for TextBlocksCache {
+/// The document state, the page (0-based) and what was read from it.
+type Cached<T> = (pdfcraft_cos::ReadState, usize, Arc<T>);
+
+impl<T> Default for PageCache<T> {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+}
+
+impl<T> Clone for PageCache<T> {
     fn clone(&self) -> Self {
-        // A poisoned cache only loses the cached blocks.
+        // A poisoned cache only loses what it held.
         Self(std::sync::Mutex::new(self.0.lock().ok().and_then(|c| c.clone())))
+    }
+}
+
+impl<T> PageCache<T> {
+    /// What `read` gives for `page` of `cos`, from the cache while the document is unchanged.
+    /// What is held for `page` of `cos`, without reading anything when nothing is (Thai edition).
+    fn peek(&self, cos: &pdfcraft_cos::Document, page: usize) -> Option<Arc<T>> {
+        let cache = self.0.lock().ok()?;
+        let (state, p, value) = cache.as_ref()?;
+        (*p == page && state.matches(cos)).then(|| value.clone())
+    }
+
+    fn get<E>(&self, cos: &pdfcraft_cos::Document, page: usize, read: impl FnOnce() -> Result<T, E>) -> Result<Arc<T>, E> {
+        if let Ok(cache) = self.0.lock()
+            && let Some((state, p, value)) = cache.as_ref()
+            && *p == page
+            && state.matches(cos)
+        {
+            return Ok(value.clone());
+        }
+        let value = Arc::new(read()?);
+        if let Ok(mut cache) = self.0.lock() {
+            *cache = Some((cos.read_state(), page, value.clone()));
+        }
+        Ok(value)
     }
 }
 
 impl Editor {
     /// The text blocks on `page` (0-based), from the cache when the document hasn't changed.
+    /// Grouped from the page's lines as [`Self::text_lines`] holds them (Thai edition): read again
+    /// for the paragraphs, a long page spent another twentieth of a second after each edit.
     pub(crate) fn text_blocks(&self, page: usize) -> Result<Arc<Vec<pdfcraft_edit::TextBlock>>, EditError> {
-        if let Ok(cache) = self.text_blocks.0.lock()
-            && let Some((state, p, blocks)) = cache.as_ref()
-            && *p == page
-            && state.matches(&self.cos)
-        {
-            return Ok(blocks.clone());
-        }
-        let blocks = Arc::new(pdfcraft_edit::text_blocks(&self.cos, page)?);
-        if let Ok(mut cache) = self.text_blocks.0.lock() {
-            *cache = Some((self.cos.read_state(), page, blocks.clone()));
-        }
-        Ok(blocks)
+        self.text_blocks.get(&self.cos, page, || {
+            let lines = self.text_lines(page)?;
+            Ok(pdfcraft_edit::text_blocks_of_lines(&self.cos, page, &lines)?)
+        })
+    }
+
+    /// The text lines on `page` (0-based), from the cache when the document hasn't changed.
+    pub(crate) fn text_lines(&self, page: usize) -> Result<Arc<Vec<pdfcraft_edit::TextLine>>, EditError> {
+        self.text_lines.get(&self.cos, page, || Ok(pdfcraft_edit::text_lines(&self.cos, page)?))
+    }
+
+    /// [`Self::text_lines`] when they are held already, else `None`: nothing is read (Thai edition).
+    pub(crate) fn held_text_lines(&self, page: usize) -> Option<Arc<Vec<pdfcraft_edit::TextLine>>> {
+        self.text_lines.peek(&self.cos, page)
+    }
+
+    /// The fonts an open paragraph's editor offers for `page` (0-based), from the cache when the
+    /// document hasn't changed.
+    pub(crate) fn text_editor_fonts(&self, page: usize) -> Result<Arc<Vec<pdfcraft_edit::text::TextEditorFont>>, EditError> {
+        self.text_editor_fonts.get(&self.cos, page, || Ok(pdfcraft_edit::text::text_editor_fonts(&self.cos, page)?))
     }
 }
 

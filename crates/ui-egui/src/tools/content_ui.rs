@@ -344,7 +344,7 @@ pub(crate) fn screen_rect(xf: &PageXform, info: &DocInfo, page: usize, r: [f64; 
 }
 
 /// Screen point → display space.
-fn to_display(xf: &PageXform, info: &DocInfo, page: usize, p: Pos2) -> [f64; 2] {
+pub(crate) fn to_display(xf: &PageXform, info: &DocInfo, page: usize, p: Pos2) -> [f64; 2] {
     let (vx, vy) = xf.screen_to_view(p);
     [vx as f64, info.pages[page].height as f64 - vy as f64]
 }
@@ -1221,7 +1221,7 @@ pub(crate) fn paint_page(
             && cv.grab.is_none()
             && cv.draft.is_none()
             && let AddedContent::Text(t) = &a.content
-            && let Some(previewed) = paint_look_preview(ui, painter, xf, page, info, t, &[])
+            && let Some(previewed) = paint_look_preview(ui, painter, xf, page, info, t, &PreviewPlace::default())
         {
             r = previewed;
         }
@@ -1562,7 +1562,10 @@ pub(crate) fn editor(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, in
                     .show(ui);
                 crate::edit_text_ui::narrow_double_click(ui, input, &t.text, &output);
                 let resp = output.response;
-                if let Some(cursor) = output.cursor_range {
+                // Only while the box has the focus, as the paragraph editor does (Thai edition): a
+                // click on the Format text panel takes it, and the caret egui keeps then would drop
+                // the selection the panel's next choice (subscript after superscript) is for.
+                if let Some(cursor) = output.cursor_range.filter(|_| ui.ctx().memory(|m| m.has_focus(input))) {
                     let chars = cursor.as_sorted_char_range();
                     let byte = |index: usize| t.text.char_indices().nth(index).map_or(t.text.len(), |(at, _)| at);
                     t.selection = Some(byte(chars.start.into())..byte(chars.end.into()));
@@ -1695,6 +1698,8 @@ pub(crate) fn toggle_draft_rise(d: &mut TextDraft, script: pdfcraft_engine::text
     // The parts are for the text as it is now.
     d.style.text = d.text.clone();
     d.style.runs = runs;
+    // Back to the box with the same characters selected, to type on or choose again (Thai edition).
+    d.focus = true;
     true
 }
 
@@ -1949,12 +1954,13 @@ pub(crate) fn family_list_with(
 ) -> Option<FontFamily> {
     ui.set_min_width(240.0);
     // Opening the menu starts a new search with the caret in the box, so the font's name
-    // can be typed straight away.
-    let now = ui.input(|i| i.time);
+    // can be typed straight away. Opened: not shown in the pass before this one. Thai edition:
+    // it was a time, so a slow pass (a page drawn after an edit) cleared a search being typed,
+    // and a click meant for Britannic Bold took the font the full list had there.
+    let now = ui.ctx().cumulative_pass_nr();
     let seen_id = search_id.with("seen");
-    let opened = ui.data(|d| d.get_temp::<f64>(seen_id)).is_none_or(|seen| now - seen > 0.3);
+    let opened = ui.data(|d| d.get_temp::<u64>(seen_id)).is_none_or(|seen| seen.saturating_add(1) < now);
     ui.data_mut(|d| d.insert_temp(seen_id, now));
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     let mut query: String = if opened { String::new() } else { ui.data(|d| d.get_temp(search_id)).unwrap_or_default() };
     let search = ui.add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search")).desired_width(f32::INFINITY));
     if opened {
@@ -2249,11 +2255,82 @@ pub(crate) fn previewed_look(ctx: &egui::Context) -> Option<LookPreview> {
     (now - since >= HOVER_DWELL).then_some(look)
 }
 
+/// Thai edition: where a [`paint_look_preview`] of a paragraph of the page goes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PreviewPlace {
+    /// The parts of a paragraph of several colours or sizes, which keep their own where the
+    /// preview doesn't change them.
+    pub runs: Vec<pdfcraft_engine::TextRun>,
+    /// The paragraph's own box on screen: its text runs to here (a justified row to its right
+    /// edge), so the cover hides all of it, and a justified preview is spread to its width.
+    pub source: Option<Rect>,
+    /// The page's other paragraphs on screen, which the cover keeps off.
+    pub others: Vec<Rect>,
+}
+
+/// What hides the old text under a preview (Thai edition): `wanted`, grown over the paragraph's
+/// own box, but kept off the paragraphs above and below it, whose rows it cut in half.
+fn preview_cover(wanted: Rect, place: &PreviewPlace) -> Rect {
+    let own = place.source.unwrap_or(wanted);
+    let mut cover = place.source.map_or(wanted, |s| wanted.union(s.expand(1.0)));
+    for o in &place.others {
+        if o.max.x <= cover.min.x || o.min.x >= cover.max.x {
+            continue;
+        }
+        if o.center().y < own.top() {
+            cover.min.y = cover.min.y.max(o.bottom()).min(own.top());
+        } else if o.center().y > own.bottom() {
+            cover.max.y = cover.max.y.min(o.top()).max(own.bottom());
+        }
+    }
+    cover
+}
+
+/// Byte ranges of `text`'s words, each with the spaces after it (Thai edition).
+fn word_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let (mut from, mut in_space) = (0, false);
+    for (i, c) in text.char_indices() {
+        let space = c == ' ';
+        if in_space && !space {
+            out.push(from..i);
+            from = i;
+        }
+        in_space = space;
+    }
+    if from < text.len() {
+        out.push(from..text.len());
+    }
+    out
+}
+
+/// The part `range` of `job`, in the looks it has there, on one row (Thai edition).
+fn sub_job(job: &egui::text::LayoutJob, range: &std::ops::Range<usize>) -> egui::text::LayoutJob {
+    let mut out = egui::text::LayoutJob::default();
+    out.wrap.max_width = f32::INFINITY;
+    for s in &job.sections {
+        let (a, b) = (s.byte_range.start.0.max(range.start), s.byte_range.end.0.min(range.end));
+        if a < b
+            && let Some(text) = job.text.get(a..b)
+        {
+            out.append(text, 0.0, s.format.clone());
+        }
+    }
+    out
+}
+
+/// How much wider each space between words is drawn for a row `natural` wide to fill `width`,
+/// as the justified change sets it; `None` when there is nothing to spread (Thai edition).
+fn justify_extra(words: usize, natural: f32, width: f32) -> Option<f32> {
+    let gaps = words.checked_sub(1).filter(|g| *g > 0)?;
+    let spare = width - natural;
+    (spare > 0.5 && spare.is_finite()).then(|| spare / gaps as f32)
+}
+
 /// The selected text as it would look with what the pointer rests on in Format text, drawn over
 /// the page until the pointer moves on. Nothing is changed in the document.
 /// Returns the box the previewed text takes, for the selection frame to follow.
-/// `runs` (Thai edition): the parts of a paragraph of several colours or sizes, which keep their
-/// own where the preview doesn't change them.
+/// `place` (Thai edition): a paragraph of the page's parts, its own box and its neighbours'.
 pub(crate) fn paint_look_preview(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -2261,8 +2338,9 @@ pub(crate) fn paint_look_preview(
     page: usize,
     info: &DocInfo,
     t: &AddedText,
-    runs: &[pdfcraft_engine::TextRun],
+    place: &PreviewPlace,
 ) -> Option<Rect> {
+    let runs = place.runs.as_slice();
     let preview = previewed_look(ui.ctx())?;
     let mut look = t.clone();
     preview.apply(&mut look);
@@ -2276,8 +2354,8 @@ pub(crate) fn paint_look_preview(
     let font = crate::theme::document_font(ui.ctx(), look.family, look.bold, look.italic, (look.size as f32 * zoom).max(4.0));
     let [cr, cg, cb] = look.color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
     let color = Color32::from_rgb(cr, cg, cb);
-    let galley = if runs.is_empty() {
-        painter.layout(t.text.clone(), font, color, new.width().max(8.0))
+    let job = if runs.is_empty() {
+        egui::text::LayoutJob::simple(t.text.clone(), font, color, new.width().max(8.0))
     } else {
         let mut job = egui::text::LayoutJob::default();
         // Thai edition: a row of parts in several sizes stays one row, as the change will draw it.
@@ -2310,22 +2388,43 @@ pub(crate) fn paint_look_preview(
         if at < t.text.len() {
             job.append(t.text.get(at..).unwrap_or_default(), 0.0, egui::TextFormat { font_id: font.clone(), color, ..Default::default() });
         }
-        painter.layout_job(job)
+        job
     };
+    let galley = painter.layout_job(job.clone());
+    // A justified row (Thai edition) is spread over its paragraph's width, as the change sets it:
+    // drawn from the left, its words came out closer together than they will be.
+    let justify_width = place.source.map_or(new.width(), |s| s.width());
+    let words = if look.align == TextAlign::Justify && galley.rows.len() == 1 { word_ranges(&job.text) } else { Vec::new() };
+    let extra = justify_extra(words.len(), galley.size().x, justify_width);
+    let width = if extra.is_some() { justify_width } else { galley.size().x };
+    let left = place.source.filter(|_| extra.is_some()).map_or(new.left(), |s| s.left());
     let x = match t.align {
-        TextAlign::Left | TextAlign::Justify => new.left(),
-        TextAlign::Center => new.center().x - galley.size().x / 2.0,
-        TextAlign::Right => new.right() - galley.size().x,
+        TextAlign::Left | TextAlign::Justify => left,
+        TextAlign::Center => new.center().x - width / 2.0,
+        TextAlign::Right => new.right() - width,
     };
     // Thai edition: a row of parts in several sizes is taller than the box fitted to its ink: set
     // in the box's middle, not hanging from its top. The cover reaches over the marks and vowels
-    // that stand above or below the box, so none of the old text shows around the preview.
+    // that stand above or below the box, so none of the old text shows around the preview, but
+    // not over the paragraphs above and below.
     let several = !runs.is_empty() && !t.text.contains('\n');
     let top = if several { new.center().y - galley.size().y / 2.0 } else { new.top() };
-    let text = Rect::from_min_size(Pos2::new(x, top), galley.size());
+    let text = Rect::from_min_size(Pos2::new(x, top), egui::vec2(width, galley.size().y));
     let reach = if several { egui::vec2(2.0, old.height() * 0.4 + 2.0) } else { egui::vec2(2.0, 2.0) };
-    painter.rect_filled(old.expand2(reach).union(new).union(text).expand(2.0), CornerRadius::ZERO, Color32::WHITE);
-    painter.galley(text.min, galley, color);
+    let cover = preview_cover(old.expand2(reach).union(new).union(text).expand(2.0), place);
+    painter.rect_filled(cover, CornerRadius::ZERO, Color32::WHITE);
+    match extra {
+        Some(extra) => {
+            let mut at = x;
+            for range in &words {
+                let piece = painter.layout_job(sub_job(&job, range));
+                let advance = piece.size().x;
+                painter.galley(Pos2::new(at, top), piece, color);
+                at += advance + extra;
+            }
+        }
+        None => painter.galley(text.min, galley, color),
+    }
     Some(new.union(text))
 }
 
@@ -2345,23 +2444,71 @@ struct PartLook {
 /// `job` (one section, starting at byte `offset` of the whole text) with `part` drawn in its own
 /// look where it falls in it (Thai edition).
 fn show_part(job: &mut egui::text::LayoutJob, part: &PartLook, offset: usize) {
-    let Some(base) = job.sections.first().map(|s| s.format.clone()) else { return };
+    restyle_range(job, part.range.clone(), offset, |format| {
+        format.font_id = part.font.clone();
+        format.color = part.color;
+        format.underline = if part.underline { Stroke::new(1.0, part.color) } else { Stroke::NONE };
+    });
+}
+
+/// `job` (starting at byte `offset` of the whole text) with the bytes `range` of the whole text
+/// restyled by `restyle`, its sections split where the range starts and ends (Thai edition).
+fn restyle_range(job: &mut egui::text::LayoutJob, range: std::ops::Range<usize>, offset: usize, restyle: impl Fn(&mut egui::TextFormat)) {
     let len = job.text.len();
-    let (a, b) = (part.range.start.saturating_sub(offset).min(len), part.range.end.saturating_sub(offset).min(len));
+    let (a, b) = (range.start.saturating_sub(offset).min(len), range.end.saturating_sub(offset).min(len));
     if a >= b || !job.text.is_char_boundary(a) || !job.text.is_char_boundary(b) {
         return;
     }
-    let shown = egui::TextFormat {
-        font_id: part.font.clone(),
-        color: part.color,
-        underline: if part.underline { Stroke::new(1.0, part.color) } else { Stroke::NONE },
-        ..base.clone()
-    };
-    job.sections = [(0..a, base.clone()), (a..b, shown), (b..len, base)]
-        .into_iter()
-        .filter(|(r, _)| r.start < r.end)
-        .map(|(r, format)| egui::text::LayoutSection { leading_space: 0.0, byte_range: r.start.into()..r.end.into(), format })
-        .collect();
+    let mut sections = Vec::with_capacity(job.sections.len() + 2);
+    for section in std::mem::take(&mut job.sections) {
+        let (start, end) = (section.byte_range.start.0, section.byte_range.end.0);
+        for (piece, inside) in [(start..start.max(a).min(end), false), (start.max(a)..end.min(b), true), (start.max(b).min(end)..end, false)] {
+            if piece.start >= piece.end {
+                continue;
+            }
+            let mut format = section.format.clone();
+            if inside {
+                restyle(&mut format);
+            }
+            let leading_space = if piece.start == start { section.leading_space } else { 0.0 };
+            sections.push(egui::text::LayoutSection { leading_space, byte_range: piece.start.into()..piece.end.into(), format });
+        }
+    }
+    job.sections = sections;
+}
+
+/// `job` (starting at byte `offset` of `text`, the whole text) with the parts of `style` drawn
+/// as the page will draw them (Thai edition): each in its size, colour, font and underline, and
+/// a raised one (superscript) set at the top of its row. Typing a box, they showed only once it
+/// was done.
+fn show_runs(ctx: &egui::Context, job: &mut egui::text::LayoutJob, text: &str, style: &AddedText, zoom: f32, offset: usize) {
+    if style.runs.is_empty() {
+        return;
+    }
+    // The parts were set for `style.text`; typing since moved them on.
+    let runs = if style.text == text { style.runs.clone() } else { pdfcraft_engine::remap_runs(&style.text, text, &style.runs) };
+    let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(at, _)| at);
+    for run in &runs {
+        let look = AddedText {
+            family: run.family.unwrap_or(style.family),
+            bold: run.bold,
+            italic: run.italic,
+            size: run.size,
+            color: run.color,
+            ..style.clone()
+        };
+        let font = crate::edit_text_ui::editor_font(ctx, &look, (run.size as f32 * zoom).clamp(1.0, 300.0));
+        let [r, g, b] = run.color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
+        let color = Color32::from_rgb(r, g, b);
+        let italics = run.italic && look.family.craft(run.bold, run.italic).is_none();
+        restyle_range(job, byte(run.chars.start)..byte(run.chars.end), offset, |format| {
+            format.font_id = font.clone();
+            format.color = color;
+            format.italics = italics;
+            format.underline = if run.underline { Stroke::new(1.0, color) } else { Stroke::NONE };
+            format.valign = if run.rise > 0.05 { egui::Align::TOP } else { egui::Align::BOTTOM };
+        });
+    }
 }
 
 /// `text` laid out as added text with `style` is drawn: each paragraph (line typed with Enter) wrapped
@@ -2385,9 +2532,12 @@ fn aligned_galley(
     // Lines as far apart as the page sets them, when the spacing isn't the ordinary one.
     let line_height = (style.line_spacing != 0.0).then(|| font.size * (style.line_advance() / style.size.max(f64::EPSILON)) as f32);
     // `text` starts at byte `offset` of the whole text.
-    let job = |text: &str, align: TextAlign, offset: usize| {
-        let mut job = spaced_job(text, font, color, letter_spacing, style.underline, line_width, egui::Align::Min);
+    // The page's size to the screen's, for the parts drawn in sizes of their own.
+    let zoom = font.size / (style.size as f32).max(f32::EPSILON);
+    let job = |piece: &str, align: TextAlign, offset: usize| {
+        let mut job = spaced_job(piece, font, color, letter_spacing, style.underline, line_width, egui::Align::Min);
         job.justify = align == TextAlign::Justify && !hugs;
+        show_runs(ui.ctx(), &mut job, text, style, zoom, offset);
         if let Some(part) = part {
             show_part(&mut job, part, offset);
         }
@@ -2398,7 +2548,9 @@ fn aligned_galley(
     };
     let uniform = text.split('\n').enumerate().all(|(i, _)| style.paragraph_align(i) == style.align);
     if uniform && style.align != TextAlign::Center && style.align != TextAlign::Right {
-        return ui.fonts_mut(|f| f.layout_job(job(text, style.align, 0)));
+        // Made before the fonts are locked: a part's font is looked up through them.
+        let job = job(text, style.align, 0);
+        return ui.fonts_mut(|f| f.layout_job(job));
     }
     // Each paragraph on its own (egui aligns a whole job one way), its rows moved within the
     // box's width, then joined in order: the caret and selection see one text.
@@ -2409,7 +2561,8 @@ fn aligned_galley(
         // The last paragraph keeps a trailing break, as egui's own split does.
         let last = end + 1 == text.len();
         let piece = if last { text.get(start..).unwrap_or_default() } else { paragraph };
-        let mut galley = ui.fonts_mut(|f| f.layout_job(job(piece, style.paragraph_align(i), start)));
+        let piece_job = job(piece, style.paragraph_align(i), start);
+        let mut galley = ui.fonts_mut(|f| f.layout_job(piece_job));
         let g = std::sync::Arc::make_mut(&mut galley);
         for placed in &mut g.rows {
             let free = (wrap - placed.row.size.x).max(0.0);
@@ -3047,6 +3200,46 @@ fn spaced_job(
 
 #[cfg(test)]
 mod part_preview_tests {
+    /// Thai edition: a box being typed shows its parts as the page will draw them: a "2" made
+    /// superscript (x², or Ctrl+Shift+=) smaller and at the top of its row, in each paragraph it
+    /// is in. It showed only once the box was done.
+    #[test]
+    fn a_box_being_typed_shows_its_raised_part() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        let font = egui::FontId::proportional(24.0);
+        let run = |chars: std::ops::Range<usize>, rise: f64| pdfcraft_engine::AddedRun {
+            chars,
+            color: [1.0, 0.0, 0.0],
+            size: 7.8,
+            bold: false,
+            italic: false,
+            underline: false,
+            family: None,
+            rise,
+        };
+        // Typed at twice the page's size: "CO2", then on a line of its own "H2O".
+        let style =
+            pdfcraft_engine::AddedText { text: "CO2\nH2O".into(), size: 12.0, runs: vec![run(2..3, 4.0), run(5..6, -1.7)], ..Default::default() };
+        let looks = |job: &egui::text::LayoutJob| -> Vec<_> {
+            job.sections
+                .iter()
+                .map(|s| (usize::from(s.byte_range.start)..usize::from(s.byte_range.end), s.format.font_id.size, s.format.valign))
+                .collect()
+        };
+        let mut first = super::spaced_job("CO2", &font, egui::Color32::BLACK, 0.0, false, 100.0, egui::Align::Min);
+        super::show_runs(&ctx, &mut first, &style.text, &style, 2.0, 0);
+        assert_eq!(looks(&first), vec![(0..2, 24.0, egui::Align::BOTTOM), (2..3, 15.6, egui::Align::TOP)]);
+        assert_eq!(first.sections[1].format.color, egui::Color32::RED);
+        let mut second = super::spaced_job("H2O", &font, egui::Color32::BLACK, 0.0, false, 100.0, egui::Align::Min);
+        super::show_runs(&ctx, &mut second, &style.text, &style, 2.0, 4);
+        assert_eq!(looks(&second), vec![(0..1, 24.0, egui::Align::BOTTOM), (1..2, 15.6, egui::Align::BOTTOM), (2..3, 24.0, egui::Align::BOTTOM)]);
+        // Typing since the parts were set moves them on: "xCO2" has the 2 at byte 3.
+        let mut typed = super::spaced_job("xCO2", &font, egui::Color32::BLACK, 0.0, false, 100.0, egui::Align::Min);
+        super::show_runs(&ctx, &mut typed, "xCO2\nH2O", &style, 2.0, 0);
+        assert_eq!(looks(&typed).last(), Some(&(3..4, 15.6, egui::Align::TOP)));
+    }
+
     /// Thai edition: a Format text preview over a selected part of an added box shows on that
     /// part only, in each paragraph it reaches.
     #[test]
@@ -3328,6 +3521,47 @@ mod tests {
 
     use super::*;
 
+    /// Thai edition: the cover under a preview hid the bottom of the row above and the marks of
+    /// the row below; it now stops at their boxes, and still hides all of its own paragraph.
+    #[test]
+    fn a_preview_cover_keeps_off_the_paragraphs_around_it() {
+        let own = Rect::from_min_max(Pos2::new(100.0, 200.0), Pos2::new(500.0, 230.0));
+        let place = PreviewPlace {
+            runs: Vec::new(),
+            source: Some(own),
+            others: vec![
+                Rect::from_min_max(Pos2::new(90.0, 160.0), Pos2::new(510.0, 195.0)),
+                Rect::from_min_max(Pos2::new(90.0, 236.0), Pos2::new(510.0, 270.0)),
+                // Beside it on its own row, which it may reach over.
+                Rect::from_min_max(Pos2::new(520.0, 200.0), Pos2::new(600.0, 230.0)),
+            ],
+        };
+        let wanted = Rect::from_min_max(Pos2::new(98.0, 186.0), Pos2::new(420.0, 244.0));
+        let cover = preview_cover(wanted, &place);
+        assert_eq!(cover.top(), 195.0);
+        assert_eq!(cover.bottom(), 236.0);
+        // Out to the paragraph's own right edge, where a justified row's last letters are.
+        assert!(cover.right() >= own.right());
+        assert!(cover.left() <= wanted.left());
+    }
+
+    /// Thai edition: a justified row's preview is spread over its width at the spaces between words.
+    #[test]
+    fn a_justified_preview_spreads_its_words_over_the_width() {
+        assert_eq!(word_ranges("ab  cd e"), vec![0..4, 4..7, 7..8]);
+        assert_eq!(word_ranges("  ab"), vec![0..2, 2..4]);
+        assert_eq!(justify_extra(3, 100.0, 120.0), Some(10.0));
+        assert_eq!(justify_extra(1, 100.0, 120.0), None);
+        assert_eq!(justify_extra(3, 120.0, 100.0), None);
+        let mut job = egui::text::LayoutJob::default();
+        job.append("ab ", 0.0, egui::TextFormat { color: Color32::RED, ..Default::default() });
+        job.append("cd", 0.0, egui::TextFormat::default());
+        let part = sub_job(&job, &(1..4));
+        assert_eq!(part.text, "b c");
+        assert_eq!(part.sections.len(), 2);
+        assert_eq!(part.sections.first().map(|s| s.format.color), Some(Color32::RED));
+    }
+
     /// Thai edition: the font size box holds the largest size, three digits, inside its margins,
     /// so "72" or "500" shows whole.
     #[test]
@@ -3557,5 +3791,31 @@ mod tests {
         let shrunk = dragged(r, Grab::Corner(Some(false), Some(false)), egui::vec2(-40.0, 2.0), true);
         assert!((shrunk.width() - 60.0).abs() < 1e-3, "width shrinks by 40%: {shrunk:?}");
         assert!((shrunk.height() - 30.0).abs() < 1e-3, "height shrinks proportionally by 40%: {shrunk:?}");
+    }
+    /// Thai edition: a search typed in the font menu stays however long a pass takes (owner's
+    /// report: "bri" was cleared by a slow pass after an edit, and a click meant for Britannic Bold
+    /// took Angsana UPC); the menu shown again after being closed starts a new search.
+    #[test]
+    fn a_slow_pass_keeps_the_font_search() {
+        let ctx = egui::Context::default();
+        let search = egui::Id::unique("font-search-test");
+        let shown = |time: f64, show: bool| {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                if show {
+                    let mut hovered = None;
+                    family_list_with(ui, search, None, &mut hovered, |_, _| {});
+                }
+            })
+            .drop_without_applying_deltas();
+        };
+        let query = || ctx.data(|d| d.get_temp::<String>(search)).unwrap_or_default();
+        shown(0.0, true);
+        ctx.data_mut(|d| d.insert_temp(search, "bri".to_owned()));
+        shown(2.0, true);
+        assert_eq!(query(), "bri", "a pass two seconds later is the same menu");
+        shown(2.1, false);
+        shown(2.2, true);
+        assert_eq!(query(), "", "closed and opened again: a new search");
     }
 }

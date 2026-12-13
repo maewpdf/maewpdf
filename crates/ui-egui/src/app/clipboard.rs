@@ -468,7 +468,7 @@ impl PdfCraftApp {
                 let block = doc.text_blocks(page).get(target.index)?.clone();
                 let xf = view.page_xform(page)?;
                 let text = edit_text_ui::paragraph_as_added(&xf, &doc.info, page, &block)?;
-                let runs = edit_text_ui::paragraph_runs(&block, &doc.text_lines(page));
+                let runs = edit_text_ui::copied_runs(&block, &doc.text_lines(page));
                 Some(TextClip { text, page, runs, pastes: 0 })
             }
             _ => None,
@@ -555,7 +555,7 @@ impl PdfCraftApp {
         let shift = PASTE_STEP * f64::from(steps.min(40));
         let r = clip.text.rect;
         let text = pdfcraft_engine::AddedText { rect: [r[0] + shift, r[1] - shift, r[2] + shift, r[3] - shift], ..clip.text.clone() };
-        let text = pdfcraft_engine::fitted_text(&text, page_width);
+        let text = edit_text_ui::refitted(&text, page_width);
         let before = doc.added().iter().filter(|a| a.page == page).count();
         clip.pastes = clip.pastes.saturating_add(1);
         // Thai edition: a paragraph of several colours or sizes is pasted as one, as text of the page.

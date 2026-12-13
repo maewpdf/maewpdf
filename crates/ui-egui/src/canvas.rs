@@ -698,6 +698,8 @@ pub struct DocView {
     /// The part of that paragraph to select once it opens (bytes of its text; Thai edition).
     pub(crate) pending_text_selection: Option<std::ops::Range<usize>>,
     pub(crate) text_background: crate::edit_text_ui::TextBackground,
+    /// What the pointer rests on in Format text, rendered as the engine will draw it (Thai edition).
+    pub(crate) look_render: crate::restyle::LookRender,
     pub(crate) move_background: crate::content_ui::MoveBackground,
     /// Edit text & images: the images per page (by document generation), and the selected one.
     pub(crate) edit_images: HashMap<usize, (u64, Vec<pdfcraft_engine::PageImage>)>,
@@ -1168,6 +1170,7 @@ impl DocView {
             pending_text_open: None,
             pending_text_selection: None,
             text_background: Default::default(),
+            look_render: Default::default(),
             move_background: Default::default(),
             edit_images: HashMap::new(),
             objects: Default::default(),
@@ -3738,6 +3741,10 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     }
     view.objects.prepare(doc, tool == QuickTool::EditText && can_modify, ui.ctx(), keys);
     view.text_background.prepare(ui.ctx(), doc, view.line_editor.as_ref(), view.content.draft.as_ref(), scale);
+    // Thai edition: what the pointer rests on in Format text, rendered as the change will be drawn.
+    let mut look_render = std::mem::take(&mut view.look_render);
+    look_render.prepare(ui.ctx(), doc, view, scale);
+    view.look_render = look_render;
     let added = if editing_content { doc.added().to_vec() } else { Vec::new() };
     let doc_links = if tool == QuickTool::Link { doc.links().to_vec() } else { Vec::new() };
     // The selected added item's layer, for the Arrange keys (Thai edition).

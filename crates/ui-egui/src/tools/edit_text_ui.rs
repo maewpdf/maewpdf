@@ -18,10 +18,14 @@ use crate::page_pointer::PagePointer;
 use crate::page_router::{Hit, Owner, PagePress, ParagraphPart};
 
 mod background;
+#[cfg(test)]
+mod box_sweep_tests;
+#[cfg(test)]
+mod copy_sweep_tests;
 mod image;
 mod layout;
 use layout::shown_look;
-pub(crate) use layout::{paragraph_as_added, paragraph_runs};
+pub(crate) use layout::{copied_runs, paragraph_as_added, paragraph_runs, refitted};
 
 pub(crate) use background::TextBackground;
 pub use image::{CropMode, DragTarget, ImageAction, ImageDrag, ImageHandle, ImageSelection};
@@ -394,12 +398,28 @@ impl LineEditor {
         let invisible = self.source.as_ref().is_some_and(|(block, _)| block.invisible);
         // An OCR layer's font is nobody's choice: the paragraph shows as what draws it (Thai edition:
         // a row of English words read in Helvetica too).
+        // Its style said (Thai edition), so a family named with a style word keeps it: "Britannic
+        // Bold" showed as "Britannic".
         if self.look.family != self.look0.family || self.family_chosen || base == pdfcraft_fonts::thai_text::INVISIBLE_NAME || invisible {
-            return self.look.family.label().to_string();
+            return crate::panels::face_label(self.look.family.label(), self.look.bold, self.look.italic);
         }
         // "ABCDEF+Calibri" is a subset of Calibri.
-        let name = crate::panels::readable_font_name(base);
-        if name.is_empty() { tl!("Keep source fonts").to_string() } else { name }
+        if crate::panels::readable_font_name(base).is_empty() {
+            tl!("Keep source fonts").to_string()
+        } else {
+            crate::panels::face_label(base, self.look0.bold, self.look0.italic)
+        }
+    }
+
+    /// A standard family was picked from the font list (Thai edition).
+    pub(crate) fn family_chosen(&self) -> bool {
+        self.family_chosen
+    }
+
+    /// Whether a font was picked for the text (Thai edition): not, the parts keep their own
+    /// fonts when made bold or italic.
+    fn font_changed(&self) -> bool {
+        self.family_chosen || self.look.family != self.look0.family
     }
 
     /// Back to the paragraph's own font: no page font chosen and the family it started with.
@@ -483,7 +503,10 @@ impl LineEditor {
                 // A weight or slant not changed stays each part's own: italic for all of "Dell
                 // Latitude" with "Latitude" bold kept it bold.
                 let (bold, italic) = (if l.bold != o.bold { l.bold } else { run.bold }, if l.italic != o.italic { l.italic } else { run.italic });
-                let family = style.family.map(|(f, _, _)| (f, bold, italic)).filter(|own| Some(*own) != style.family);
+                // A font not changed stays each part's own too: italic for all of a paragraph with
+                // one word in Angsana UPC drew that word in TH Sarabun PSK.
+                let font = |f: pdfcraft_engine::FontFamily| if self.font_changed() { f } else { run.family.unwrap_or(f) };
+                let family = style.family.map(|(f, _, _)| (font(f), bold, italic)).filter(|own| Some(*own) != style.family);
                 if range.start < range.end && (color.is_some() || size.is_some() || family.is_some()) {
                     style.ranges.push(pdfcraft_engine::RangeStyle {
                         range,
@@ -537,7 +560,7 @@ impl LineEditor {
                 || style.char_spacing.is_some()
                 || style.scale.is_some())
         {
-            style.ranges.push(pdfcraft_engine::RangeStyle {
+            let one = pdfcraft_engine::RangeStyle {
                 range: range.clone(),
                 family: style.family.take(),
                 resource: style.resource.take(),
@@ -547,9 +570,55 @@ impl LineEditor {
                 char_spacing: style.char_spacing.take(),
                 scale: style.scale.take(),
                 rise: None,
-            });
+            };
+            style.ranges.extend(self.parts_keep_their_style(one));
         }
         style
+    }
+
+    /// Thai edition: `range` (a new face for a selected part) cut where the paragraph's parts
+    /// are, each keeping the weight or slant the change leaves alone: Bold on " Com" with only
+    /// "m" italic made "m" upright, the selection's mixed slant read as upright. Its file face
+    /// (`resource`) stays only on the pieces in the face the panel shows.
+    fn parts_keep_their_style(&self, range: pdfcraft_engine::RangeStyle) -> Vec<pdfcraft_engine::RangeStyle> {
+        let (l, o) = (&self.look, &self.look0);
+        let (Some((family, _, _)), Some((block, lines))) = (range.family, &self.source) else { return vec![range] };
+        if self.text != self.original {
+            return vec![range];
+        }
+        let text = &self.text;
+        let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
+        let changed = self.font_changed();
+        let mut cuts: Vec<(std::ops::Range<usize>, pdfcraft_engine::FontFamily, bool, bool)> = Vec::new();
+        for run in paragraph_runs(block, lines) {
+            let (start, end) = (byte(run.chars.start).max(range.range.start), byte(run.chars.end).min(range.range.end));
+            if start < end {
+                let bold = if l.bold != o.bold { l.bold } else { run.bold };
+                let italic = if l.italic != o.italic { l.italic } else { run.italic };
+                // The font too, unless one was picked: italic for "Compu", "C" in Angsana UPC
+                // and the rest in TH Sarabun PSK, drew "C" in TH Sarabun PSK.
+                let font = if changed { family } else { run.family.unwrap_or(family) };
+                cuts.push((start..end, font, bold, italic));
+            }
+        }
+        // Each run's weight and slant here; the selection's own where the runs don't reach.
+        let covered: usize = cuts.iter().map(|(r, ..)| r.len()).sum();
+        if cuts.is_empty() || covered != range.range.len() || cuts.windows(2).any(|w| w[0].0.end != w[1].0.start) {
+            return vec![range];
+        }
+        let first = (cuts[0].1, cuts[0].2, cuts[0].3);
+        if cuts.iter().all(|(_, f, b, i)| (*f, *b, *i) == first) {
+            let resource = range.resource.clone().filter(|_| first.0 == family);
+            return vec![pdfcraft_engine::RangeStyle { family: Some(first), resource, ..range }];
+        }
+        cuts.into_iter()
+            .map(|(r, font, bold, italic)| pdfcraft_engine::RangeStyle {
+                range: r,
+                family: Some((font, bold, italic)),
+                resource: range.resource.clone().filter(|_| font == family && (bold, italic) == (l.bold, l.italic)),
+                ..range.clone()
+            })
+            .collect()
     }
 
     /// Thai edition: the parts of the paragraph by colour and size, for the format painter to
@@ -715,6 +784,22 @@ impl LineEditor {
         }
     }
 
+    /// The page font the selection (else the paragraph) is drawn in, when it is all one
+    /// (Thai edition): B or I on a font of the file with no such face draws it bold or slanted by
+    /// hand, not in a standard family in its place.
+    pub(crate) fn selection_resource(&self) -> Option<(String, String)> {
+        let (block, lines) = self.source.as_ref()?;
+        let range = self.selection.clone().filter(|r| r.start < r.end);
+        let spans = block.edited_spans(&self.text);
+        let mut fonts = spans
+            .iter()
+            .filter(|(span, _)| range.as_ref().is_none_or(|r| span.start < r.end && span.end > r.start))
+            .filter_map(|(_, i)| lines.get(*i))
+            .map(|l| (l.font.clone(), l.base_font.clone()));
+        let first = fonts.next()?;
+        fonts.all(|f| f.0 == first.0).then_some(first)
+    }
+
     pub fn selection_formatting(&self, sources: &[(String, String)]) -> SelectionFormatting {
         let Some((block, lines)) = &self.source else {
             return self.current_formatting(sources);
@@ -745,7 +830,12 @@ impl LineEditor {
             let name = pdfcraft_engine::strip_subset_tag(base);
             // The page's fonts are named as people read them (Thai edition).
             let readable = crate::panels::readable_font_name(name);
-            if let Some((_, face)) = sources.iter().find(|(_, face)| face.as_str() == name || *face == readable) {
+            // The page's fonts say their style (Thai edition): "Angsana UPC Bold" is "Angsana UPC Bold".
+            let styled = crate::panels::face_label(name, l.bold, l.italic);
+            let wanted = crate::panels::family_and_style(&styled);
+            if let Some((_, face)) =
+                sources.iter().find(|(_, face)| face.as_str() == name || *face == readable || crate::panels::family_and_style(face) == wanted)
+            {
                 return face.clone();
             }
             let look = look_of_line(l);
@@ -753,7 +843,9 @@ impl LineEditor {
             if ["times", "serif", "roman", "courier", "helvetica", "arial"].iter().any(|s| lower.contains(s)) {
                 return look.family.label().to_string();
             }
-            if name.is_empty() { tl!("Keep source fonts").to_string() } else { name.to_string() }
+            // Named as people read it, its style said for B and I (Thai edition): the raw
+            // "BritannicBold-Regular" showed in the font box.
+            if name.is_empty() { tl!("Keep source fonts").to_string() } else { styled }
         };
 
         let first_font = line_font(first);
@@ -917,6 +1009,13 @@ pub struct BlockDrag {
     grip: Grip,
 }
 
+/// The margin (screen points) a paragraph's box is drawn with round its text.
+const BOX_MARGIN: f32 = 2.0;
+
+/// How far (screen points) a press on an edge grip moves before smart guides pull the edge (Thai
+/// edition): within it, it is a click.
+const RESIZE_UNMOVED: f32 = 3.0;
+
 /// How far an edge grip reaches either side of a box's edge (screen pixels). Wide enough to
 /// catch without aiming for the hairline (#2203); a narrow box still keeps its middle for moving.
 const EDGE_REACH: f32 = 8.0;
@@ -931,10 +1030,21 @@ pub(crate) const FRAME_REACH: f32 = 8.0;
 /// it a height (the text keeps its size), and a top edge moved moves the text with it. On a page
 /// upside down the screen's top is the box's bottom.
 fn resized(page: usize, d: BlockDrag, l: &pdfcraft_engine::TextBlock, from: [f64; 4], to: [f64; 4]) -> Edit {
+    resized_block(page, d.block, l, matches!(d.grip, Grip::Top | Grip::Bottom), from, to)
+}
+
+/// The edit paragraph `block` (`l`) of `page` gets when its box (user space) is dragged from
+/// `from` to `to`: by an edge (`vertical`: its top or bottom), alone or (Thai edition) with the
+/// other text boxes selected together.
+pub(crate) fn resized_block(page: usize, block: usize, l: &pdfcraft_engine::TextBlock, vertical: bool, from: [f64; 4], to: [f64; 4]) -> Edit {
     let own = l.frame.unwrap_or(l.rect);
     let width = (own[2] - own[0]) + (to[2] - to[0]) - (from[2] - from[0]);
-    let vertical = matches!(d.grip, Grip::Top | Grip::Bottom);
-    let height = vertical.then(|| (own[3] - own[1]) + (to[3] - to[1]) - (from[3] - from[1]));
+    // A box only as tall as the rows it holds (Thai edition) took its height from them: an edge
+    // dragged across fits it to its text again, or widened until its rows rejoined, it kept the
+    // old height, empty below the text (owner's report). One made taller than its text (its
+    // bottom edge dragged) keeps its height.
+    let fitted = l.frame.is_some_and(|f| (f[3] - f[1]) <= (l.rect[3] - l.rect[1]) + l.size * 0.5);
+    let height = if vertical { Some((own[3] - own[1]) + (to[3] - to[1]) - (from[3] - from[1])) } else { fitted.then_some(0.0) };
     // The box's left edge (Thai edition): out past the text, the box grows and the text stays
     // where it is (room left of it); in past the text's left, the text moves in with it. The text
     // went with the edge either way, so a box could not be widened to the left.
@@ -955,7 +1065,7 @@ fn resized(page: usize, d: BlockDrag, l: &pdfcraft_engine::TextBlock, from: [f64
     // `editor_text` has a newline for every visual row, so a wrap would come back as a hard break
     // and a wider box would not reflow it. `reflow_text` rejoins a wrap and keeps a newline that
     // was typed.
-    Edit::EditTextBlock { page, block: d.block, text: l.reflow_text.clone(), style }
+    Edit::EditTextBlock { page, block, text: l.reflow_text.clone(), style }
 }
 
 /// Thai edition: the edit a double click on a grip (`owner`, a part other than its body) of a
@@ -1041,6 +1151,17 @@ fn edge_at(b: Rect, p: Pos2) -> Option<Grip> {
     }
 }
 
+/// The side of `b` (screen) whose edge `p` grabs (Thai edition): `true` for the right, `false`
+/// for the left, as a paragraph's rewrap handles are reached; `None` off both, or on the top or
+/// bottom.
+pub(crate) fn side_at(b: Rect, p: Pos2) -> Option<bool> {
+    match edge_at(b, p)? {
+        Grip::Left => Some(false),
+        Grip::Right => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether `p` takes the rewrap handle on the left or right edge of the paragraph box `b`.
 pub(crate) fn on_rewrap_edge(b: Rect, p: Pos2) -> bool {
     edge_at(b, p).is_some()
@@ -1069,7 +1190,7 @@ fn grab_at(boxes: &[Rect], p: Pos2, upright: bool) -> Option<(usize, Grip)> {
 
 /// A paragraph's box on screen: its text rect (user space), with a little room around it.
 fn paragraph_box(xf: &PageXform, info: &DocInfo, page: usize, rect: [f64; 4]) -> Rect {
-    xf.user_rect(info, page, rect.map(|v| v as f32)).expand(2.0)
+    xf.user_rect(info, page, rect.map(|v| v as f32)).expand(BOX_MARGIN)
 }
 
 /// Thai edition: whether paragraph `b` on `page` is the text of added text boxes of `added`
@@ -1163,6 +1284,9 @@ fn open_editor(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::TextBlock], bo
     // page's right edge, a multi-line paragraph rewraps to its own width.
     let right = xf.rect.right().min(view.viewport_rect().right()) - 6.0;
     let max_width = if l.rows.len() == 1 { (right - b.left()).max(b.width()) } else { b.width() };
+    let (scale0, spacing0) = crate::restyle::spacing_of_block(l, &source_lines).unwrap_or((100.0, 0.0));
+    let shown_extras =
+        Extras { underline: underlined_at(l, &l.editor_text, &(0..l.editor_text.len())), char_spacing: spacing0, scale: scale0, ..Extras::default() };
     view.line_editor = Some(LineEditor {
         selection,
         font_resource: None,
@@ -1188,8 +1312,9 @@ fn open_editor(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::TextBlock], bo
         color_chosen: false,
         // An underline PdfCraft drew under all of it shows as on, so it can be turned off (Thai
         // edition); one under a part shows on that part when it is selected.
-        extras: Extras { underline: underlined_at(l, &l.editor_text, &(0..l.editor_text.len())), ..Extras::default() },
-        extras0: Extras { underline: underlined_at(l, &l.editor_text, &(0..l.editor_text.len())), ..Extras::default() },
+        // Its scale and spacing as the page has them too (Thai edition), for the arrows to step from.
+        extras: shown_extras,
+        extras0: shown_extras,
         typing_from: None,
     });
 }
@@ -1287,10 +1412,25 @@ pub(crate) fn page_input(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::Text
                 crate::content_ui::paint_offset(&painter, xf, p, shift);
                 moved
             }
-            Grip::Left => Rect::from_min_max(Pos2::new((b.left() + dx).min(b.right() - 12.0), b.min.y), b.max),
-            Grip::Right => Rect::from_min_max(b.min, Pos2::new((b.right() + dx).max(b.left() + 12.0), b.max.y)),
-            Grip::Top => Rect::from_min_max(Pos2::new(b.min.x, (b.top() + dy).min(b.bottom() - 8.0)), b.max),
-            Grip::Bottom => Rect::from_min_max(b.min, Pos2::new(b.max.x, (b.bottom() + dy).max(b.top() + 8.0))),
+            Grip::Left | Grip::Right | Grip::Top | Grip::Bottom => {
+                let (to, x, y) = match d.grip {
+                    Grip::Left => (Rect::from_min_max(Pos2::new((b.left() + dx).min(b.right() - 12.0), b.min.y), b.max), Some(true), None),
+                    Grip::Right => (Rect::from_min_max(b.min, Pos2::new((b.right() + dx).max(b.left() + 12.0), b.max.y)), Some(false), None),
+                    Grip::Top => (Rect::from_min_max(Pos2::new(b.min.x, (b.top() + dy).min(b.bottom() - 8.0)), b.max), None, Some(true)),
+                    _ => (Rect::from_min_max(b.min, Pos2::new(b.max.x, (b.bottom() + dy).max(b.top() + 8.0))), None, Some(false)),
+                };
+                // Smart guides while resizing (Thai edition, as the owner asked), as for pictures
+                // and added boxes: the edge dragged snaps onto other boxes' edges and centres. A
+                // press that hasn't moved yet is a click: it snaps nothing, so it changes nothing.
+                if (p - d.start).length() <= RESIZE_UNMOVED {
+                    to
+                } else {
+                    // The text's own edge lines up, not the box's margin round it.
+                    let inner = crate::content_ui::snap_resize(ui, xf.rect, b.shrink(BOX_MARGIN), to.shrink(BOX_MARGIN), x, y, false);
+                    crate::content_ui::paint_guides(&painter, xf.rect, b.shrink(BOX_MARGIN), inner);
+                    inner.expand(BOX_MARGIN)
+                }
+            }
         };
         painter.rect_stroke(preview, CornerRadius::same(2), Stroke::new(1.5, ACCENT), egui::StrokeKind::Outside);
         let resizing = d.grip != Grip::Move;
@@ -1451,11 +1591,19 @@ pub(crate) fn overlay(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, i
         .as_ref()
         .and_then(|ed| view.text_background.draft_rect_for(ed.page, ed.block))
         .map(|r| xf.user_rect(info, page, r.map(|v| v as f32)));
+    // The paragraph's own box (Thai edition: `/PCBox`), which its text may not fill: a larger font
+    // wrapped a row, its text then ended short of the box, and the outline followed the text in,
+    // as if the box had shrunk.
+    let own_box =
+        view.line_editor.as_ref().and_then(|ed| ed.source.as_ref()).and_then(|(b, _)| b.frame).map(|f| xf.user_rect(info, page, f.map(|v| v as f32)));
     // The editor draws on its page only, as the page itself does: a paragraph running past the
     // page's edge (a converter relying on the page clip) must not cover the next page or the
     // tool bars (#3061).
     let viewport = view.viewport_rect();
     let page_clip = xf.rect.intersect(viewport);
+    let previewing = crate::content_ui::previewed_look(ctx).is_some();
+    let rendered = previewing && view.look_render.shown(page);
+    let rendering = previewing && view.look_render.pending(page);
     let ed = view.line_editor.as_mut()?;
     if hold {
         ed.focus = true;
@@ -1518,6 +1666,7 @@ pub(crate) fn overlay(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, i
             // Unsupported source programs use an interface fallback whose glyph advances
             // can differ from the PDF's. Keep every visible row inside the growing frame.
             let live = draft_rect.map_or(visible, |bounds| bounds.union(visible));
+            let live = own_box.map_or(live, |own| own.union(live));
             ui.painter().rect_stroke(live.expand(2.0), CornerRadius::ZERO, Stroke::new(1.5, ACCENT), egui::StrokeKind::Outside);
             // On the frame, a press takes hold of the box (a click selects it, a drag moves it):
             // the pointer says so there, and reads as text inside. Once the text is changed, a
@@ -1542,8 +1691,12 @@ pub(crate) fn overlay(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, i
             // decided after this frame's typing, in places kept under the editor's text.
             let cover = ui.painter().add(egui::Shape::Noop);
             // A preview from Format text shows in the editor, as a change would (Thai edition).
-            let previewing = crate::content_ui::previewed_look(ui.ctx()).is_some();
-            let unchanged = !ed.has_changes() && !previewing;
+            // Thai edition: once the page is rendered with the change (`restyle::LookRender`), the
+            // preview is that render, under an editor showing only its frame and caret; while it
+            // renders the paragraph stays as it is, and only when it can't be rendered does the
+            // editor draw the preview itself.
+            let previewing = previewing && !rendered && !rendering;
+            let unchanged = rendered || !ed.has_changes() && !previewing;
             egui::Frame::NONE.show(ui, |ui| {
                 // A textless PDF preview, or the page itself, keeps its real background through
                 // the transparent editor. The temporary opaque cover uses the shared caret-contrast rule.
@@ -1565,7 +1718,7 @@ pub(crate) fn overlay(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, i
                 let snapshot = ed.clone();
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
                     let galley = editor_galley(ui, &snapshot, text.as_str(), scale, wrap_width);
-                    if previewing || snapshot.changes_with(text.as_str()) { galley } else { unseen(galley) }
+                    if !rendered && (previewing || snapshot.changes_with(text.as_str())) { galley } else { unseen(galley) }
                 };
                 let before = ed.text.clone();
                 let input = input_id(place);
@@ -1582,7 +1735,7 @@ pub(crate) fn overlay(ctx: &egui::Context, keys: PageKeys, view: &mut DocView, i
                     .show(ui);
                 // The editor paints over the page with no visible label; name it for assistive tech.
                 output.response.response.clone().accessible_name(tl!("Text editing line"));
-                if ed.has_changes() || previewing {
+                if !rendered && (ed.has_changes() || previewing) {
                     if background_ready {
                         reveal = true;
                     } else {
@@ -1655,6 +1808,55 @@ pub(crate) fn finished_edit(ed: LineEditor) -> Option<Edit> {
     })
 }
 
+/// Thai edition: the edit this paragraph would make were `preview` picked in Format text now, as
+/// the panel's click makes it, so the preview can be drawn as the page will draw the change.
+/// `None` for what the open paragraph doesn't take that way (a direction) or when it changes nothing.
+pub(crate) fn previewed_edit(ed: &LineEditor, preview: &crate::content_ui::LookPreview) -> Option<Edit> {
+    if preview.direction.is_some() {
+        return None;
+    }
+    let mut ed = ed.clone();
+    preview.apply(&mut ed.look);
+    if preview.clear {
+        ed.choose_family(crate::panels::plain_family());
+        ed.look.bold = false;
+        ed.look.italic = false;
+        ed.look.color = [0.0; 3];
+        ed.choose_color();
+        ed.extras.underline = false;
+        ed.clear_rise();
+    }
+    if let Some(family) = preview.family {
+        ed.choose_family(family);
+    }
+    if let Some(size) = preview.size {
+        ed.choose_size(size);
+    }
+    if preview.color.is_some() {
+        ed.choose_color();
+    }
+    if let Some(underline) = preview.underline {
+        ed.extras.underline = underline;
+    }
+    if let Some(v) = preview.line_spacing {
+        ed.extras.line_spacing = v;
+    }
+    if let Some(v) = preview.char_spacing {
+        ed.extras.char_spacing = v;
+    }
+    if let Some(v) = preview.scale {
+        ed.extras.scale = v;
+    }
+    finished_edit(ed)
+}
+
+impl LineEditor {
+    /// The paragraph's box in user space (Thai edition: where a rendered preview of it is drawn).
+    pub(crate) fn source_rect(&self) -> [f32; 4] {
+        self.source_rect
+    }
+}
+
 /// Where the keyboard is: the centre of the widget that has it. A text box that loses it to a
 /// widget reached by Tab or a screen reader (the Format text panel's controls) judges where it
 /// went by this, as it judges a click by where the click landed.
@@ -1688,6 +1890,41 @@ mod tests {
     }
 
     use super::*;
+
+    /// Thai edition (owner's report): a box as tall as the rows it held, widened until they
+    /// rejoin, fits its height to the text again: it kept the old height, an empty space below
+    /// the text over the paragraph under it.
+    #[test]
+    fn a_widened_box_fits_its_height_to_fewer_rows() {
+        let mut s = pdfcraft_engine::Session::new();
+        let pdf = s.create_blank(595.0, 842.0, 1).unwrap();
+        let id = s.open("blank.pdf", None, pdf, None).unwrap();
+        let text = pdfcraft_engine::AddedText {
+            text: "aaa bbb ccc ddd eee fff".into(),
+            rect: [72.0, 700.0, 400.0, 716.0],
+            size: 12.0,
+            ..Default::default()
+        };
+        s.apply(id, Edit::AddText { page: 0, text }).unwrap();
+        s.apply(id, Edit::ReleaseContent { page: 0, index: 0 }).unwrap();
+        let narrow = pdfcraft_engine::BlockStyle { width: Some(60.0), ..Default::default() };
+        s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: s.get(id).unwrap().text_blocks(0)[0].reflow_text.clone(), style: narrow })
+            .unwrap();
+        let b = s.get(id).unwrap().text_blocks(0).remove(0);
+        assert!(b.rows.len() > 1, "wrapped: {:?}", b.editor_text);
+        // Its box as tall as those rows, as a box keeps the height its text took.
+        let tall = pdfcraft_engine::BlockStyle { height: Some(b.rect[3] - b.rect[1]), ..Default::default() };
+        s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: b.reflow_text.clone(), style: tall }).unwrap();
+        let b = s.get(id).unwrap().text_blocks(0).remove(0);
+        let from = b.frame.unwrap_or(b.rect);
+        let to = [from[0], from[1], from[2] + 400.0, from[3]];
+        let d = BlockDrag { page: 0, block: 0, generation: 0, start: Pos2::ZERO, grip: Grip::Right };
+        s.apply(id, resized(0, d, &b, from, to)).unwrap();
+        let b = s.get(id).unwrap().text_blocks(0).remove(0);
+        assert_eq!(b.rows.len(), 1, "one row again: {:?}", b.editor_text);
+        let frame = b.frame.unwrap_or(b.rect);
+        assert!((frame[3] - frame[1]) - (b.rect[3] - b.rect[1]) < 1.0, "the box as tall as its one row: frame {frame:?}, text {:?}", b.rect);
+    }
 
     #[test]
     fn a_double_click_at_a_word_edge_means_that_word() {
@@ -2144,6 +2381,62 @@ C", &picked
         assert!((turn_degrees_delta(c, start, p_35, false) + 10.0).abs() < 1e-2);
     }
 
+    /// Thai edition: "บริษัท สมิติเวช จำกัด (มหาชน)   Samitivej Public Company Limited" with
+    /// "บริษัท" pink, copied as Ctrl+drag and Copy make it (part by part), is one row as wide as
+    /// the paragraph. The Thai, unmeasurable in the face it was drawn in, made the English read
+    /// narrow: the copy was drawn at 140%, wrapped, and ran over the paragraph below it.
+    #[test]
+    fn a_thai_and_english_paragraph_with_a_coloured_part_copies_as_wide_as_it_is() {
+        if pdfcraft_engine::FontFamily::Sarabun.craft(false, false).is_none() {
+            return; // built without craft-fonts
+        }
+        let mut s = pdfcraft_engine::Session::new();
+        let pdf = s.create_from_images(&[("scan.png".into(), pdfcraft_engine::export::encode_png(2, 2, &[200; 16]).unwrap())]).unwrap();
+        let id = s.open("scan.pdf", None, pdf, None).unwrap();
+        let words = "บริษัท สมิติเวช จำกัด (มหาชน)   Samitivej Public Company Limited";
+        let text = pdfcraft_engine::AddedText {
+            text: words.into(),
+            rect: [10.0, 300.0, 500.0, 320.0],
+            family: pdfcraft_engine::FontFamily::Sarabun,
+            bold: true,
+            size: 16.0,
+            ..Default::default()
+        };
+        let text = pdfcraft_engine::fitted_text(&text, 600.0);
+        s.apply(id, pdfcraft_engine::Edit::AddText { page: 0, text }).unwrap();
+        s.apply(id, pdfcraft_engine::Edit::ReleaseContent { page: 0, index: 0 }).unwrap();
+        let b = s.get(id).unwrap().text_blocks(0).remove(0);
+        let pink = pdfcraft_engine::RangeStyle {
+            range: 0.."บริษัท".len(),
+            family: None,
+            resource: None,
+            size: None,
+            color: Some([1.0, 0.37, 0.64]),
+            underline: None,
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        };
+        let style = pdfcraft_engine::BlockStyle { ranges: vec![pink], ..Default::default() };
+        s.apply(id, pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text: b.editor_text.clone(), style }).unwrap();
+        let doc = s.get(id).unwrap();
+        let b = doc.text_blocks(0).remove(0);
+        let runs = paragraph_runs(&b, &doc.text_lines(0));
+        assert!(!runs.is_empty(), "copied part by part");
+        let copy = pdfcraft_engine::AddedText {
+            text: b.editor_text.clone(),
+            rect: [b.rect[0], b.rect[1] - 100.0, b.rect[2], b.rect[3] - 100.0],
+            ..look_of(&b)
+        };
+        let copy = pdfcraft_engine::fitted_text(&copy, 600.0);
+        s.apply(id, pdfcraft_engine::Edit::AddStyledText { page: 0, text: copy, runs }).unwrap();
+        let blocks = s.get(id).unwrap().text_blocks(0);
+        let copied = blocks.iter().find(|c| c.rect[1] < b.rect[1] - 50.0).unwrap_or_else(|| panic!("{blocks:?}"));
+        assert_eq!(copied.rows.len(), 1, "one row: {:?}", copied.text);
+        let (w0, w1) = (b.rect[2] - b.rect[0], copied.rect[2] - copied.rect[0]);
+        assert!((w1 - w0).abs() < w0 * 0.03, "as wide: {w0} then {w1}");
+    }
+
     /// Thai edition: a paragraph whose one run is underlined in part (its middle word) is copied
     /// (Ctrl+drag) with that part underlined, not to the run's end; and Copy and Paste of it
     /// takes the underline along, which it left behind.
@@ -2315,6 +2608,70 @@ C", &picked
         assert_eq!(line("5440").color, [0.0; 3], "past the selection stays black: {lines:?}");
     }
 
+    /// Thai edition: a colour the pointer rests on in Format text, with part of the open paragraph
+    /// selected, previews the very edit picking it makes, so the preview can be the page rendered
+    /// with that edit (it was drawn by the interface, heavier than the page and not justified).
+    #[test]
+    fn a_previewed_colour_is_the_edit_picking_it_makes() {
+        let mut s = pdfcraft_engine::Session::new();
+        let pdf = s.create_blank(400.0, 200.0, 1).unwrap();
+        let id = s.open("blank.pdf", None, pdf, None).unwrap();
+        let text = pdfcraft_engine::AddedText {
+            text: "Dell Latitude 5440".into(),
+            rect: [10.0, 10.0, 300.0, 30.0],
+            family: pdfcraft_engine::FontFamily::Times,
+            size: 14.0,
+            ..Default::default()
+        };
+        s.apply(id, pdfcraft_engine::Edit::AddText { page: 0, text }).unwrap();
+        s.apply(id, pdfcraft_engine::Edit::ReleaseContent { page: 0, index: 0 }).unwrap();
+        let doc = s.get(id).unwrap();
+        let block = doc.text_blocks(0).remove(0);
+        let lines = doc.text_lines(0);
+        let look = look_of(&block);
+        let ed = LineEditor {
+            selection: Some(5..13),
+            font_resource: None,
+            page: 0,
+            block: 0,
+            text: block.editor_text.clone(),
+            original: block.editor_text.clone(),
+            rect: Rect::NOTHING,
+            source_rect: block.rect.map(|v| v as f32),
+            multiline: false,
+            source: Some((block.clone(), lines)),
+            fonts: BTreeMap::new(),
+            overflow: false,
+            max_width: 400.0,
+            size: block.size as f32,
+            focus: true,
+            had_focus: false,
+            look: look.clone(),
+            look0: look,
+            family_chosen: false,
+            size_chosen: false,
+            rise_change: None,
+            color_chosen: false,
+            extras: Extras::default(),
+            extras0: Extras::default(),
+            typing_from: None,
+        };
+        let red = [0.89, 0.13, 0.13];
+        let preview = crate::content_ui::LookPreview { color: Some(red), ..Default::default() };
+        // What the panel's click does: the colour in the look, and picked.
+        let mut picked = ed.clone();
+        picked.look.color = red;
+        picked.choose_color();
+        let edit = previewed_edit(&ed, &preview);
+        assert!(edit.is_some(), "a colour previews an edit");
+        assert_eq!(edit, finished_edit(picked), "the preview is the edit the click makes");
+        s.apply(id, edit.unwrap()).unwrap();
+        let lines = s.get(id).unwrap().text_lines(0);
+        let line = |w: &str| lines.iter().find(|l| l.text.contains(w)).unwrap_or_else(|| panic!("{w}: {lines:?}"));
+        assert_eq!((line("Latitude").color, line("Dell").color), (red, [0.0; 3]), "only the selection: {lines:?}");
+        assert_eq!(previewed_edit(&ed, &crate::content_ui::LookPreview::default()), None, "nothing previewed changes nothing");
+    }
+
     /// Thai edition: an OCR row of English and Thai shows in Format text (and its preview) in the
     /// face and size it is drawn in once recoloured. It showed the look it was read in, 8 pt
     /// Helvetica, and came out in TH Sarabun PSK half again as large.
@@ -2459,7 +2816,7 @@ C", &picked
         ed.choose_family(family);
         assert_eq!(ed.style().family, Some((family, ed.look.bold, ed.look.italic)));
         assert!(ed.has_changes());
-        assert_eq!(ed.font_shown(&[]), family.label());
+        assert_eq!(crate::panels::family_and_style(&ed.font_shown(&[])).0, family.label());
         ed.keep_source_font();
         assert_eq!(ed.style().family, None, "Keep source fonts withdraws the choice");
         ed.choose_family(family);
@@ -2606,6 +2963,45 @@ C", &picked
         assert!(background.texture.is_none() && background.renderer.is_none());
     }
 
+    /// `background` prepared for `ed` until its textless page is made (on a thread of its own).
+    fn prepared(background: &mut TextBackground, ctx: &egui::Context, doc: &pdfcraft_engine::Document, ed: &LineEditor, scale: f32) {
+        for _ in 0..400 {
+            background.prepare(ctx, doc, Some(ed), None, scale);
+            if background.renderer.is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the textless page was never made");
+    }
+
+    /// Thai edition: the textless page under an opened paragraph and the measure of its draft are
+    /// made on threads of their own. Made on the interface's, a paragraph of a long page held the
+    /// window still for a tenth of a second as it opened, and each letter typed and each change
+    /// for a quarter of a second more.
+    #[test]
+    fn the_editing_background_and_measure_are_made_off_the_window_thread() {
+        let (app, mut ed) = preview_app();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        ed.text = "Text preview changed".into();
+        let ctx = egui::Context::default();
+        let mut background = TextBackground::default();
+        background.prepare(&ctx, doc, Some(&ed), None, 1.0);
+        assert!(background.renderer.is_none() && background.making.is_some(), "the page is being made elsewhere");
+        assert!(background.draft_rect.is_none() && background.measuring.is_some(), "the draft is being measured elsewhere");
+        assert!(background.pending(), "and the window knows to wait for both");
+        for _ in 0..400 {
+            background.prepare(&ctx, doc, Some(&ed), None, 1.0);
+            if background.renderer.is_some() && background.draft_rect.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(background.renderer.is_some(), "the page arrives");
+        let measured = doc.text_edit_layout(0, 0, &ed.text, &ed.style()).unwrap().draft_rect;
+        assert_eq!(background.draft_rect_for(0, 0), measured, "as measured here");
+    }
+
     #[test]
     fn the_editing_background_stays_sharp_on_a_zoomed_page() {
         // While a paragraph is open, the page around it is drawn from this one raster: it is
@@ -2617,7 +3013,7 @@ C", &picked
         let ctx = egui::Context::default();
         ctx.begin_pass(egui::RawInput { max_texture_side: Some(16384), ..Default::default() });
         let mut background = TextBackground::default();
-        background.prepare(&ctx, doc, Some(&ed), None, 8.0);
+        prepared(&mut background, &ctx, doc, &ed, 8.0);
         let expected = 8.0f32.min(crate::canvas::TILE_THRESHOLD / page.width.max(page.height));
         assert!(expected > crate::canvas::BASE_SIDE / page.width.max(page.height), "the test page needs the larger side");
         assert_eq!(background.tag, Some((expected * 1000.0) as u64));
@@ -2625,7 +3021,7 @@ C", &picked
         ctx.end_pass().textures_delta.clear();
         ctx.begin_pass(egui::RawInput { max_texture_side: Some(2048), ..Default::default() });
         let mut small = TextBackground::default();
-        small.prepare(&ctx, doc, Some(&ed), None, 8.0);
+        prepared(&mut small, &ctx, doc, &ed, 8.0);
         assert_eq!(small.tag, Some(((2048.0 / page.width.max(page.height)) * 1000.0) as u64));
         ctx.end_pass().textures_delta.clear();
     }

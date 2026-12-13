@@ -52,6 +52,10 @@ const MAX_RECT_POINTS: usize = 16;
 /// Graphics states saved (`q`) and kept at once while detecting; deeper saves are counted, not kept.
 const MAX_SAVES: usize = 256;
 
+/// Thai edition: the most marked-content sequences [`shapes_within`] keeps open at once; deeper ones
+/// are only counted, so each `EMC` still closes its own.
+const MAX_MARKS: usize = 256;
+
 /// The graphics states a page saves (`q`) as detection follows its matrix: at most [`MAX_SAVES`]
 /// kept, deeper ones counted so each `Q` still closes its own. Of those not kept: the matrix when
 /// the first was made, which closing the last restores; the shallowest a `cm` changed the matrix
@@ -212,6 +216,11 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
     let mut cur: Option<[f64; 2]> = None;
     let joined = Pieces::join(&pieces);
     drop(pieces);
+    // Thai edition: the marked-content tags open, and how many of them are the OCR layer's (`/OCR`
+    // BMC). What an OCR row edited over a scan paints there is its cover (the scanned word's
+    // paper), not a box of the form: counted, it took the page for a drawn one and left the scan
+    // unread.
+    let (mut marks, mut deeper, mut in_ocr): (Vec<bool>, usize, usize) = (Vec::new(), 0, 0);
     // An operator at a time: dense content (`n n n …`) parsed whole holds about 80 bytes for each
     // byte it decoded.
     for op in pdfcraft_content::ops(joined.data()) {
@@ -224,8 +233,24 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
                     saves.moved();
                 }
             }
-            // Painted where the matrix isn't known: dropped, as `n` drops a path.
-            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" if saves.unknown => {
+            b"BMC" | b"BDC" => {
+                let ocr = op.name(0) == Some(b"OCR");
+                if marks.len() < MAX_MARKS && deeper == 0 {
+                    marks.push(ocr);
+                    in_ocr += usize::from(ocr);
+                } else {
+                    deeper = deeper.saturating_add(1);
+                }
+            }
+            b"EMC" => {
+                if deeper > 0 {
+                    deeper -= 1;
+                } else if marks.pop() == Some(true) {
+                    in_ocr = in_ocr.saturating_sub(1);
+                }
+            }
+            // Painted where the matrix isn't known, or in the OCR layer: dropped, as `n` drops a path.
+            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" if saves.unknown || in_ocr > 0 => {
                 path_boxes.clear();
                 subpaths.clear();
                 path = DetectionPath::default();

@@ -2349,6 +2349,10 @@ fn escape_under_a_dialog_closes_it_over_selected_edit_text_objects() {
 fn the_tool_letters_with_a_menu_open_leave_the_tool() {
     for letter in [egui::Key::V, egui::Key::H] {
         let mut h = open(link_pdf(), "150", false);
+        // The letter picks the open menu's item it stands for (Thai edition: one of them is Attach
+        // a file…), which asks for a file: answered here, so no real file dialog opens on the
+        // desktop of whoever runs the tests.
+        h.state_mut().pick_override = Some(Vec::new());
         link_tool(&mut h);
         crate::support::open_menu(&mut h, "Edit");
         h.key_press(letter);

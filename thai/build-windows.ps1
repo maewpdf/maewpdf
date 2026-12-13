@@ -54,6 +54,9 @@ if (-not $env:PDFCRAFT_BUILD_DATE) { $env:PDFCRAFT_BUILD_DATE = (Get-Date).ToUni
 
 Push-Location $Root
 try {
+    # A mark a local test build that can record may have left goes first: this exe is not one.
+    $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $TargetDir "$Target\release\trace-build.txt")
     cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
 } finally {

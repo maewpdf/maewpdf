@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use pdfcraft_cos::{SaveOptions, write_incremental};
 use pdfcraft_render::{DocInfo, OpenError, RenderConfig, RenderPool, inspect};
 
-use crate::history::{Editor, Keys, TextBlocksCache};
+use crate::history::{Editor, Keys, TextBlocksCache, TextLinesCache};
 use crate::{
     AppearanceCache, DocId, Document, Session, StatusCaptions, TrustStore, XFA_SCRIPTS_OFF, XfaLayout, display_bytes, display_config, guard,
     info_fields, js, note_warnings, print_preview_layers, recovered_render_password, render_threads, same_pages, signatures_of, xfa, xfa_layout,
@@ -318,6 +318,8 @@ impl Session {
                         appearances: AppearanceCache::default(),
                         field_appearances: pdfcraft_forms::FieldAppearanceCache::default(),
                         text_blocks: TextBlocksCache::default(),
+                        text_lines: TextLinesCache::default(),
+                        text_editor_fonts: Default::default(),
                     }),
                     None,
                 )
@@ -393,6 +395,7 @@ impl Session {
             xfa_warnings: Vec::new(),
             edit_notices: Vec::new(),
             font_fallbacks: Vec::new(),
+            push_blocked: Vec::new(),
         }
     }
 }

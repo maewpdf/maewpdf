@@ -91,6 +91,33 @@ fn render_one(bytes: &Arc<Vec<u8>>, config: &RenderConfig, page: usize, scale: f
 }
 
 impl Document {
+    /// Thai edition: the document as `edit` would leave it (a Format text change the pointer
+    /// rests on), on a COS clone, to render as the change will draw it. Read-only, like
+    /// [`Self::text_edit_preview`]: nothing changes in the document, its history or dirty state.
+    pub fn edit_preview(&self, page: usize, edit: &crate::Edit) -> Result<TextEditPreview, String> {
+        self.edit_preview_job(page, edit).ok_or("the document can't be read")?()
+    }
+
+    /// [`Self::edit_preview`] as work for another thread (Thai edition): on a long page making the
+    /// change on the copy takes a quarter of a second, and done on the interface's thread for each
+    /// choice the pointer rested on, the window stood still. `None` when the document can't be read.
+    pub fn edit_preview_job(&self, page: usize, edit: &crate::Edit) -> Option<impl FnOnce() -> Result<TextEditPreview, String> + Send + use<>> {
+        let editor = self.editor.as_ref()?;
+        let mut cos = editor.cos.clone();
+        let (edit, config) = (edit.clone(), self.config.clone());
+        // The page's lines when held already (Thai edition), as an edit applied takes them.
+        let held = crate::session::editing::held_lines(&edit, editor);
+        Some(move || {
+            guard(move || {
+                let mut cx = crate::edit::EditCtx::new(None, 0);
+                cx.held_lines = held;
+                crate::edit::run_edit(&mut cos, &edit, &mut cx).map_err(|e| e.to_string())?;
+                let bytes = Arc::new(pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?);
+                Ok(TextEditPreview { page, bytes, config })
+            })?
+        })
+    }
+
     /// Background for retyping an added text item, without changing its saved content.
     pub fn added_text_preview(&self, page: usize, index: usize) -> Result<TextEditPreview, String> {
         guard(|| {
@@ -113,27 +140,61 @@ impl Document {
         text: &str,
         style: &pdfcraft_edit::BlockStyle,
     ) -> Result<pdfcraft_edit::text::TextEditLayout, String> {
-        guard(|| {
-            let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-            pdfcraft_edit::text::text_edit_layout(&editor.cos, page, block, text, style).map_err(|e| e.to_string())
-        })?
+        self.text_edit_layout_job(page, block, text, style).ok_or("the document can't be read")?()
+    }
+
+    /// [`Self::text_edit_layout`] as work for another thread (Thai edition): a draft of a long
+    /// page's paragraph takes a quarter of a second to lay out, and measured on the interface's
+    /// thread after each letter typed and each change, the window stood still. `None` when the
+    /// document can't be read.
+    pub fn text_edit_layout_job(
+        &self,
+        page: usize,
+        block: usize,
+        text: &str,
+        style: &pdfcraft_edit::BlockStyle,
+    ) -> Option<impl FnOnce() -> Result<pdfcraft_edit::text::TextEditLayout, String> + Send + use<>> {
+        let cos = self.editor.as_ref()?.cos.clone();
+        let (text, style) = (text.to_owned(), style.clone());
+        Some(move || guard(move || pdfcraft_edit::text::text_edit_layout(&cos, page, block, &text, &style).map_err(|e| e.to_string()))?)
     }
 
     /// Embedded source faces for a text editor, bounded and validated as sfnt programs.
     /// This is read-only; no source font is installed or exported.
     pub fn text_editor_fonts(&self, page: usize) -> Vec<pdfcraft_edit::text::TextEditorFont> {
-        self.editor.as_ref().and_then(|e| pdfcraft_edit::text::text_editor_fonts(&e.cos, page).ok()).unwrap_or_default()
+        self.text_editor_fonts_shared(page).as_ref().clone()
+    }
+
+    /// [`Self::text_editor_fonts`] without copying them (Thai edition): read once while the
+    /// document is unchanged, for what asks every frame.
+    pub fn text_editor_fonts_shared(&self, page: usize) -> std::sync::Arc<Vec<pdfcraft_edit::text::TextEditorFont>> {
+        self.editor.as_ref().and_then(|e| e.text_editor_fonts(page).ok()).unwrap_or_default()
+    }
+
+    /// Thai edition: whether the page's font `resource` can write `text`, as an edit picking it
+    /// requires (`pdfcraft_edit::text::font_resource_encodes`).
+    pub fn text_font_encodes(&self, page: usize, resource: &str, text: &str) -> bool {
+        self.editor.as_ref().is_some_and(|e| pdfcraft_edit::text::font_resource_encodes(&e.cos, page, resource, text))
     }
 
     /// Preparing the background never changes working bytes, dirty state or undo history.
     pub fn text_edit_preview(&self, page: usize, block: usize) -> Result<TextEditPreview, String> {
-        guard(|| {
-            let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-            let mut cos = editor.cos.clone();
-            pdfcraft_edit::clear_block(&mut cos, page, block).map_err(|e| e.to_string())?;
-            let bytes = Arc::new(pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?);
-            Ok(TextEditPreview { page, bytes, config: self.config.clone() })
-        })?
+        self.text_edit_preview_job(page, block).ok_or("the document can't be read")?()
+    }
+
+    /// [`Self::text_edit_preview`] as work for another thread (Thai edition): on a long page it
+    /// takes a tenth of a second, which the window stood still for each time a paragraph opened.
+    /// `None` when the document can't be read.
+    pub fn text_edit_preview_job(&self, page: usize, block: usize) -> Option<impl FnOnce() -> Result<TextEditPreview, String> + Send + use<>> {
+        let mut cos = self.editor.as_ref()?.cos.clone();
+        let config = self.config.clone();
+        Some(move || {
+            guard(move || {
+                pdfcraft_edit::clear_block(&mut cos, page, block).map_err(|e| e.to_string())?;
+                let bytes = Arc::new(pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?);
+                Ok(TextEditPreview { page, bytes, config })
+            })?
+        })
     }
 
     /// The page beneath an added item while it is dragged: `index` counts the page's added

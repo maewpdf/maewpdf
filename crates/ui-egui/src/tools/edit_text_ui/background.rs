@@ -10,7 +10,11 @@ pub(crate) struct TextBackground {
     pub(super) tag: Option<u64>,
     received: Option<u64>,
     draft_key: Option<(String, pdfcraft_engine::BlockStyle)>,
-    draft_rect: Option<[f64; 4]>,
+    pub(super) draft_rect: Option<[f64; 4]>,
+    /// The draft in `draft_key` has been sent to be measured.
+    draft_measured: bool,
+    /// The textless page for `key` has been asked for (it is not asked for again if it fails).
+    made: bool,
     /// This frame's place for the textless page under the open paragraph's editor. It stays
     /// empty, so the page shows its own text, until the paragraph is changed ([`Self::reveal`]).
     slot: Option<(egui::Painter, egui::layers::ShapeIdx, egui::Shape)>,
@@ -19,6 +23,52 @@ pub(crate) struct TextBackground {
     /// An applied paragraph's last look. The page raster still has the old text until the page
     /// is rendered again, so the textless page and this look stay up until then.
     settling: Option<EditorLook>,
+    /// The textless page being made on another thread, for the key it is made for (Thai edition):
+    /// made here, a paragraph of a long page held the window still for a tenth of a second as
+    /// it opened, and again after each change.
+    pub(super) making: Option<(BackgroundKey, Receiver<Option<pdfcraft_engine::TextEditPreview>>)>,
+    /// The draft being measured on another thread, for the text and style it is measured with
+    /// (Thai edition): measured here, each letter typed and each change held the window still for
+    /// a quarter of a second on a long page. One at a time: a later draft is measured when it is done.
+    pub(super) measuring: Option<(DraftKey, Receiver<Option<[f64; 4]>>)>,
+}
+
+type BackgroundKey = (u64, usize, TextTarget);
+type DraftKey = (u64, usize, usize, String, pdfcraft_engine::BlockStyle);
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+/// Run `work` on a thread of its own (here, where there are none), its answer sent back and the
+/// window repainted when it is done; `None` when no thread could be made.
+fn spawn_work<T: Send + 'static>(ctx: &egui::Context, name: &str, work: impl FnOnce() -> Option<T> + Send + 'static) -> Option<Receiver<Option<T>>> {
+    let (send, answer) = std::sync::mpsc::channel();
+    let repaint = ctx.clone();
+    let run = move || {
+        let _ = send.send(work());
+        repaint.request_repaint();
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        run();
+        Some(answer)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    match std::thread::Builder::new().name(name.into()).spawn(run) {
+        Ok(_) => Some(answer),
+        Err(e) => {
+            log::warn!("{name} thread: {e}");
+            None
+        }
+    }
+}
+
+/// What `answer` holds when it is done: `Some(answer)`, or `Some(None)` when the work failed.
+fn finished<T>(answer: &Receiver<Option<T>>) -> Option<Option<T>> {
+    match answer.try_recv() {
+        Ok(done) => Some(done),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(None),
+    }
 }
 
 /// A paragraph editor's text as last drawn: its laid-out rows, where they were on the page (in
@@ -35,7 +85,7 @@ struct EditorLook {
 
 impl TextBackground {
     pub fn pending(&self) -> bool {
-        self.renderer.is_some() && self.received != self.tag
+        (self.renderer.is_some() && self.received != self.tag) || self.making.is_some() || self.measuring.is_some()
     }
 
     /// The open paragraph's editor drew `galley` at `pos` this frame.
@@ -82,21 +132,59 @@ impl TextBackground {
             return;
         }
         if self.key != key {
-            *self = Self { key, ..Default::default() };
-            if let Some((_, page, target)) = key {
-                self.renderer = match target {
-                    TextTarget::Block(block) => doc.text_edit_preview(page, block),
-                    TextTarget::Added(index) => doc.added_text_preview(page, index),
-                }
-                .ok()
-                .map(|p| p.renderer());
+            // What is being made or measured goes on, to be dropped when done unless it is the
+            // same again.
+            *self = Self { key, making: self.making.take(), measuring: self.measuring.take(), ..Default::default() };
+        }
+        if let Some((made_for, answer)) = &self.making
+            && let Some(done) = finished(answer)
+        {
+            if Some(*made_for) == self.key {
+                self.renderer = done.map(|p| p.renderer());
             }
+            self.making = None;
+        }
+        if let Some(key @ (_, page, target)) = self.key
+            && self.renderer.is_none()
+            && self.making.is_none()
+            && self.texture.is_none()
+            && !self.made
+        {
+            self.made = true;
+            match target {
+                TextTarget::Block(block) => {
+                    if let Some(work) = doc.text_edit_preview_job(page, block) {
+                        self.making = spawn_work(ctx, "text-background", move || work().ok()).map(|answer| (key, answer));
+                    }
+                }
+                // Clearing an added item is quick: made here.
+                TextTarget::Added(index) => self.renderer = doc.added_text_preview(page, index).ok().map(|p| p.renderer()),
+            }
+        }
+        if let Some((measured_for, answer)) = &self.measuring
+            && let Some(done) = finished(answer)
+        {
+            let (generation, page, block, text, style) = measured_for.clone();
+            // Measured on the document as it is, for the draft as it is.
+            if self.draft_key.as_ref() == Some(&(text, style)) && self.key == Some((generation, page, TextTarget::Block(block))) {
+                self.draft_rect = done;
+            }
+            self.measuring = None;
         }
         if let Some(ed) = editor {
             let draft_key = (ed.text.clone(), ed.style());
             if self.draft_key.as_ref() != Some(&draft_key) {
-                self.draft_rect = doc.text_edit_layout(ed.page, ed.block, &ed.text, &draft_key.1).ok().and_then(|layout| layout.draft_rect);
                 self.draft_key = Some(draft_key);
+                self.draft_measured = false;
+            }
+            if !self.draft_measured && self.measuring.is_none() {
+                self.draft_measured = true;
+                let (text, style) = (ed.text.clone(), ed.style());
+                if let Some(work) = doc.text_edit_layout_job(ed.page, ed.block, &text, &style) {
+                    let key = (doc.edit_generation(), ed.page, ed.block, text, style);
+                    self.measuring =
+                        spawn_work(ctx, "text-measure", move || work().ok().and_then(|layout| layout.draft_rect)).map(|answer| (key, answer));
+                }
             }
         }
         let (Some((_, page, _)), Some(renderer)) = (self.key, self.renderer.as_ref()) else { return };

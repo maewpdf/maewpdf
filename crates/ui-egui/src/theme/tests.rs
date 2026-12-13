@@ -152,6 +152,18 @@ fn baselines(fallback: FontData, size: f32, text: &str) -> Vec<f32> {
 }
 
 #[test]
+fn document_faces_draw_unhinted_as_the_page_does() {
+    // Hinting made the Format text preview heavier than the page text around it (Thai edition).
+    let fonts = font_definitions_for_platform(false, FontPolicyPlatform::Windows);
+    let docs: Vec<_> = fonts.font_data.iter().filter(|(name, _)| name.starts_with("doc-")).collect();
+    for (name, data) in &docs {
+        assert_eq!(data.tweak.hinting, Some(false), "{name}");
+    }
+    assert_eq!(fonts.font_data["Inter"].tweak.hinting, None);
+    assert_eq!(as_on_page(FontData::from_static(pdfcraft_fonts::INTER_REGULAR)).tweak.hinting, Some(false));
+}
+
+#[test]
 fn fallback_faces_share_the_interface_baseline() {
     // Dancing Script's metrics differ from Inter's the way a Chinese face's do (by 0.044 em),
     // and it has letters Inter doesn't (Ǆ), which egui then takes from it.

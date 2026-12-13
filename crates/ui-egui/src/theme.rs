@@ -361,12 +361,22 @@ pub(crate) fn on_interface_baseline(mut data: FontData) -> FontData {
     data
 }
 
+/// Thai edition: `data` drawn as the page draws it, without hinting. Hinting snaps the stems of a
+/// document face to whole pixels, so the Format text preview and the text being edited came out
+/// darker and heavier than the same text on the page around them.
+pub(crate) fn as_on_page(mut data: FontData) -> FontData {
+    data.tweak.hinting = Some(false);
+    data
+}
+
 fn font_definitions_for_platform(prefer_hans: bool, platform: FontPolicyPlatform) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         let data = FontData::from_static(bytes);
         let data = if ["Inter", "Inter-Medium", "Inter-SemiBold", "JetBrainsMono"].contains(&name) {
             data.tweak(primary_font_tweak(platform, name))
+        } else if name.starts_with("doc-") {
+            as_on_page(on_interface_baseline(data))
         } else {
             on_interface_baseline(data)
         };
@@ -494,7 +504,7 @@ pub fn document_font(ctx: &egui::Context, family: pdfcraft_engine::FontFamily, b
             let mut definitions = ctx.fonts(|f| f.definitions().clone());
             let mut data = FontData::from_static(bytes);
             data.index = index;
-            definitions.font_data.insert(name.clone(), Arc::new(data));
+            definitions.font_data.insert(name.clone(), Arc::new(as_on_page(data)));
             let mut stack = vec![name];
             // Thai the face lacks is saved in the document Thai face: show it in that one too.
             if let Some(thai) = pdfcraft_fonts::document_thai_font().map(|f| format!("doc-thai-{}", f.name()))

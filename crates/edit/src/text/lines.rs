@@ -151,6 +151,169 @@ pub(crate) fn dropped_side_effects(ops: &[Op], i: usize, keep: bool, split_at: O
     ops.get(i).map(show_side_effects).unwrap_or_default()
 }
 
+/// What a paragraph rewrite clears away with the operators it drops (Thai edition): the groups
+/// (`q` … `Q`) those operators leave drawing nothing, and where the rewrite goes instead.
+///
+/// Before, each rewrite left the group its paragraph had been drawn in (a former rewrite's own
+/// `q` … `/P BMC` … `EMC` `Q`, its rows' `q BT … ET Q`) with only state and moves in it, and
+/// put the new paragraph inside: the stream grew by every edit and its groups nested one deeper
+/// each time, past the depth some readers draw.
+pub(crate) struct Emptied {
+    /// The operators that go with nothing left in their place, line moves and advances included:
+    /// whole groups, which restore what they set at their `Q`.
+    pub removed: std::collections::HashSet<usize>,
+    /// Where the rewrite goes: the start of the emptied group that held its place, or its place.
+    pub at: usize,
+    /// The `cm`s from that start to its place, which the rewrite was laid out under, as one matrix
+    /// for it to be drawn in (`None`: none, or no group moved it).
+    pub space: Option<[f64; 6]>,
+}
+
+/// The most groups enclosing the rewrite's place that are tried as the place to put it.
+const EMPTIED_CHAIN: usize = 64;
+
+/// The most operators read to check groups are balanced, so a hostile stream of many nested
+/// groups can't make a rewrite slow; past it, groups are left as they are.
+const EMPTIED_BUDGET: usize = 4_000_000;
+
+/// See [`Emptied`]. `drop` are the operators the rewrite drops; `at` is where it goes. A group
+/// is removed only when it holds at least one of them (this edit emptied it), nothing in it draws
+/// once they are gone, and its text objects and marked content (none tagged with an `/MCID`,
+/// which the structure tree points at) open and close inside it. The rewrite moves to the start
+/// of the largest such group holding `at` with nothing but groups, `cm` and marks before `at`,
+/// so it is drawn in the same space and state as it was laid out for.
+pub(crate) fn emptied_groups(ops: &[Op], drop: &std::collections::HashSet<usize>, at: usize) -> Emptied {
+    let none = Emptied { removed: std::collections::HashSet::new(), at, space: None };
+    if drop.is_empty() {
+        return none;
+    }
+    // `bad[i]`: operators up to `i` that still draw or that this can't tell about; `dropped[i]`:
+    // operators up to `i` the rewrite drops.
+    let mut bad = vec![0usize; ops.len() + 1];
+    let mut dropped = vec![0usize; ops.len() + 1];
+    for (i, op) in ops.iter().enumerate() {
+        let gone = drop.contains(&i);
+        bad[i + 1] = bad[i] + usize::from(!gone && !draws_nothing(op));
+        dropped[i + 1] = dropped[i] + usize::from(gone);
+    }
+    let count = |v: &[usize], s: usize, e: usize| v.get(e).copied().unwrap_or(0).saturating_sub(v.get(s + 1).copied().unwrap_or(0));
+    let mut open = Vec::new();
+    let mut groups = Vec::new();
+    for (i, op) in ops.iter().enumerate() {
+        if op.is("q") {
+            open.push(i);
+        } else if op.is("Q")
+            && let Some(s) = open.pop()
+            && count(&bad, s, i) == 0
+            && count(&dropped, s, i) > 0
+        {
+            groups.push((s, i));
+        }
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut budget = EMPTIED_BUDGET;
+    let mut balanced = |s: usize, e: usize| {
+        let Some(inside) = ops.get(s + 1..e) else { return false };
+        if inside.len() > budget {
+            return false;
+        }
+        budget -= inside.len();
+        nests(inside)
+    };
+    let mut removed = std::collections::HashSet::new();
+    let mut end = None;
+    for &(s, e) in &groups {
+        if end.is_some_and(|end| s <= end) || (s..=e).contains(&at) || !balanced(s, e) {
+            continue;
+        }
+        removed.extend(s..=e);
+        end = Some(e);
+    }
+    let mut holding: Vec<(usize, usize)> = groups.iter().copied().filter(|(s, e)| (*s..=*e).contains(&at) && *s < at).collect();
+    holding.sort_by_key(|(s, e)| std::cmp::Reverse(e - s));
+    for &(s, e) in holding.iter().take(EMPTIED_CHAIN) {
+        if !balanced(s, e) {
+            continue;
+        }
+        let Some(space) = space_before(ops.get(s..at).unwrap_or_default()) else { continue };
+        removed.extend(s..=e);
+        let space = (space != Matrix::IDENTITY.0).then_some(space);
+        return Emptied { removed, at: s, space };
+    }
+    Emptied { removed, ..none }
+}
+
+/// Whether `op` draws nothing and leaves nothing a `Q` doesn't restore, once inside a group.
+fn draws_nothing(op: &Op) -> bool {
+    match op.op.as_slice() {
+        b"q" | b"Q" | b"cm" | b"BT" | b"ET" | b"Tf" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" | b"Tr" | b"Td" | b"TD" | b"Tm" | b"T*" | b"g" | b"G"
+        | b"rg" | b"RG" | b"k" | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"w" | b"J" | b"j" | b"M" | b"d" | b"ri" | b"i" | b"gs"
+        | b"BMC" | b"EMC" | b"MP" | b"DP" => true,
+        b"BDC" => untagged_mark(op),
+        // A move along the line that shows nothing.
+        b"TJ" => op.operands.last().and_then(Object::as_array).is_some_and(|a| a.iter().all(|v| v.as_f64().is_some())),
+        _ => false,
+    }
+}
+
+/// A `BDC` whose properties are inline and name no `/MCID` (a named property list may).
+fn untagged_mark(op: &Op) -> bool {
+    op.operands.last().and_then(Object::as_dict).is_some_and(|d| d.get(b"MCID").is_none())
+}
+
+/// Whether the text objects and marked content in `ops` open and close among them, none tagged.
+fn nests(ops: &[Op]) -> bool {
+    let (mut text, mut marks) = (0usize, 0usize);
+    for op in ops {
+        match op.op.as_slice() {
+            b"BT" => text += 1,
+            b"ET" => match text.checked_sub(1) {
+                Some(t) => text = t,
+                None => return false,
+            },
+            b"BMC" => marks += 1,
+            b"BDC" if untagged_mark(op) => marks += 1,
+            b"BDC" => return false,
+            b"EMC" => match marks.checked_sub(1) {
+                Some(m) => marks = m,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    text == 0 && marks == 0
+}
+
+/// The `cm`s in force at the end of `ops` (a group's start up to the rewrite's place) as one
+/// matrix, when nothing else in force there was set among them: anything else (an earlier row,
+/// its state and moves) sits in a group closed before the end. `None` otherwise.
+fn space_before(ops: &[Op]) -> Option<[f64; 6]> {
+    // The matrix and whether something other than a `cm` was set, at each open group.
+    let (mut m, mut set) = (Matrix::IDENTITY, false);
+    let mut saved = Vec::new();
+    for op in ops {
+        match op.op.as_slice() {
+            b"q" => saved.push((m, set)),
+            b"Q" => (m, set) = saved.pop()?,
+            b"cm" => m = Matrix(op.nums::<6>()?).then(&m),
+            b"BMC" | b"EMC" | b"MP" | b"DP" => {}
+            b"BDC" if untagged_mark(op) => {}
+            _ => set = true,
+        }
+    }
+    let open = saved.iter().any(|(_, s)| *s) || set;
+    (!open && m.0.iter().all(|v| v.is_finite())).then_some(m.0)
+}
+
+/// `block` drawn under `space` ([`Emptied::space`]): in a group of its own with that `cm`, so it
+/// lands where it was laid out though the groups that moved it there are gone (Thai edition).
+pub(crate) fn in_space(block: &mut Vec<Op>, space: Option<[f64; 6]>) {
+    if let Some(m) = space {
+        block.splice(0..0, [Op::new("q", vec![]), Op::new("cm", m.iter().map(|v| pdfcraft_content::num(*v)).collect())]);
+        block.push(Op::new("Q", vec![]));
+    }
+}
+
 /// For a paragraph or region rewrite that splits a text object: what reopens it after the
 /// rewritten paragraph, so the text after it starts where it did. `tlm` and `tm` are the line and
 /// text matrices where the paragraph began, and `size` and `scale` the font size (`Tf`) and
@@ -276,7 +439,19 @@ pub(crate) fn joined(streams: &[ContentStream]) -> Pieces {
 /// between any two tokens (ISO 32000-2 §7.8.2), so an operator's operands can end one piece and
 /// its keyword start the next; removing or replacing it rewrites every piece it spans. Returns
 /// each piece's new bytes.
-pub(crate) fn splice(pieces: &Pieces, ops: &[Op], mut edit: impl FnMut(usize) -> (Vec<Op>, bool)) -> Vec<Vec<u8>> {
+pub(crate) fn splice(pieces: &Pieces, ops: &[Op], edit: impl FnMut(usize) -> (Vec<Op>, bool)) -> Vec<Vec<u8>> {
+    splice_removing(pieces, ops, &std::collections::HashSet::new(), edit)
+}
+
+/// [`splice`], where each operator in `removed` (a group a rewrite emptied, see
+/// [`emptied_groups`]) also takes the blank space after it up to the next operator (Thai
+/// edition): left there, a group removed by every edit left a line per operator.
+pub(crate) fn splice_removing(
+    pieces: &Pieces,
+    ops: &[Op],
+    removed: &std::collections::HashSet<usize>,
+    mut edit: impl FnMut(usize) -> (Vec<Op>, bool),
+) -> Vec<Vec<u8>> {
     let data = pieces.data();
     let mut edits = Vec::new();
     for (i, op) in ops.iter().enumerate() {
@@ -291,7 +466,17 @@ pub(crate) fn splice(pieces: &Pieces, ops: &[Op], mut edit: impl FnMut(usize) ->
             }
             bytes.extend_from_slice(&serialize_ops(&insert));
         }
-        let end = if keep { op.span.start } else { op.span.end };
+        let blank_after = || {
+            let next = ops.get(i + 1).map_or(data.len(), |o| o.span.start);
+            data.get(op.span.end..next).filter(|gap| gap.iter().all(u8::is_ascii_whitespace)).map_or(op.span.end, |_| next)
+        };
+        let end = if keep {
+            op.span.start
+        } else if removed.contains(&i) {
+            blank_after()
+        } else {
+            op.span.end
+        };
         edits.push((op.span.start..end, bytes));
     }
     pieces.splice(edits)
@@ -597,7 +782,10 @@ fn text_lines_in(doc: &Document, p: &pdfcraft_model::Page, actual_text: bool, in
     let mut carry = Carry::new();
     // The streams are one stream in pieces (§7.8.2), split between any two tokens: parse them
     // joined, so an operator whose operands end one piece still has them.
-    let pieces = joined(&content_streams(doc, &p.dict)?);
+    let streams = content_streams(doc, &p.dict)?;
+    // Which pieces are text boxes typed onto the page (Thai edition).
+    let added: Vec<bool> = streams.iter().map(|c| crate::place::stream_tag(doc, &c.entry).as_deref() == Some(crate::added::TAG)).collect();
+    let pieces = joined(&streams);
     let ops = pieces.parse().ops;
     let properties = res.get(b"Properties").and_then(|o| doc.dict(o)).unwrap_or_default();
     let shown = interpret(doc, &ops, &res, &mut cache, &mut carry, None, actual_text.then_some(&properties))?;
@@ -678,6 +866,7 @@ fn text_lines_in(doc: &Document, p: &pdfcraft_model::Page, actual_text: bool, in
                 visual_order: s.visual_order,
                 face: s.face.clone(),
                 stream: si,
+                added: false,
                 scope: s.scope,
                 paint: s.paint.clone(),
                 logical_order: s.logical_order,
@@ -690,12 +879,13 @@ fn text_lines_in(doc: &Document, p: &pdfcraft_model::Page, actual_text: bool, in
                 soft_gap: s.soft_gap,
                 group: s.group,
                 boxed: s.boxed,
+                box_at: s.box_at,
                 ops: std::iter::once(s.op).chain(s.extra_ops.iter().copied()).collect(),
                 placed: vec![Placed::of(&s)],
                 origin: Origin {
                     tm: s.tm.0,
                     tlm: s.tlm.0,
-                    k: (s.tm.then(&s.state.ctm).0[2].powi(2) + s.tm.then(&s.state.ctm).0[3].powi(2)).sqrt(),
+                    k: super::interp::upright_height(&s.tm.then(&s.state.ctm).0),
                     ctm: s.state.ctm.0,
                     baseline: s.baseline,
                     x: s.start_x,
@@ -719,6 +909,9 @@ fn text_lines_in(doc: &Document, p: &pdfcraft_model::Page, actual_text: bool, in
         if l.text != shown {
             l.runs.clear();
         }
+    }
+    for l in &mut lines {
+        l.added = added.get(l.stream).copied().unwrap_or(false);
     }
     // Lines of only spaces aren't editable text.
     lines.retain(|l| !l.text.trim().is_empty());
@@ -808,6 +1001,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, mut s: Shown, st
             visual_order: s.visual_order,
             face: s.face.clone(),
             stream,
+            added: false,
             scope: s.scope,
             paint: s.paint.clone(),
             logical_order: s.logical_order,
@@ -820,12 +1014,13 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, mut s: Shown, st
             soft_gap: s.soft_gap,
             group: s.group,
             boxed: s.boxed,
+            box_at: s.box_at,
             ops: std::iter::once(s.op).chain(s.extra_ops.iter().copied()).collect(),
             placed: vec![Placed::of(&s)],
             origin: Origin {
                 tm: s.tm.0,
                 tlm: s.tlm.0,
-                k: (s.tm.then(&s.state.ctm).0[2].powi(2) + s.tm.then(&s.state.ctm).0[3].powi(2)).sqrt(),
+                k: super::interp::upright_height(&s.tm.then(&s.state.ctm).0),
                 ctm: s.state.ctm.0,
                 baseline: s.baseline,
                 x: s.start_x,

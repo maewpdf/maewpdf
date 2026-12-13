@@ -27,10 +27,13 @@ pub(super) fn source_look(base_font: &str, size: f64, color: [f64; 3], detected_
     // The font itself, when this build or this machine has it: the menu then names it, and text
     // typed in it previews in its own face.
     let family = F::like_font(base_font).unwrap_or(family);
+    // The style a name says after its hyphen or comma, when it has one (Thai edition):
+    // "BritannicBold-Regular" is a regular face.
+    let style = name.split_once(['-', ',']).map_or(name.as_str(), |(_, style)| style);
     pdfcraft_engine::AddedText {
         family,
-        bold: detected_bold || ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| name.contains(s)),
-        italic: detected_italic || ["italic", "oblique", "slanted"].iter().any(|s| name.contains(s)),
+        bold: detected_bold || ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| style.contains(s)),
+        italic: detected_italic || ["italic", "oblique", "slanted"].iter().any(|s| style.contains(s)),
         size: (size * 10.0).round() / 10.0,
         color,
         ..Default::default()
@@ -40,6 +43,8 @@ pub(super) fn source_look(base_font: &str, size: f64, color: [f64; 3], detected_
 pub(crate) fn look_of(b: &pdfcraft_engine::TextBlock) -> pdfcraft_engine::AddedText {
     // With the underline PdfCraft drew under it (Thai edition).
     let look = pdfcraft_engine::AddedText { underline: b.underlined, ..source_look(&b.base_font, b.size, b.color, b.bold, b.italic) };
+    // Justified as its box remembers it (Thai edition), so Format text shows it.
+    let look = if b.justified { pdfcraft_engine::AddedText { align: pdfcraft_engine::TextAlign::Justify, ..look } } else { look };
     // An invisible OCR row shows in the face and size it is drawn in once made visible (Thai
     // edition), not the look it was read in: Format text and its preview showed 8 pt Helvetica
     // for a row that came out in TH Sarabun PSK half again as large.
@@ -63,7 +68,27 @@ pub(crate) fn paragraph_as_added(xf: &PageXform, info: &DocInfo, page: usize, b:
         rect: [f64::from(x0), ph - f64::from(y0), f64::from(x1), ph - f64::from(y1)],
         ..look_of(b)
     };
-    Some(pdfcraft_engine::fitted_text(&text, f64::from(p.width)))
+    Some(as_wide_as_its_paragraph(pdfcraft_engine::fitted_text(&text, f64::from(p.width)), text.rect))
+}
+
+/// `copy`, fitted to its text, at least as wide as the paragraph it copies (`paragraph`, display
+/// space), across the same span (Thai edition): measured in its first part's face, English in
+/// Arial beside Thai in TH Sarabun fitted a box too narrow for it, and the copy wrapped.
+/// `text` fitted to its words on a page `page_width` wide, as wide as it was at least (Thai
+/// edition): a paragraph copied as a box is fitted again where it is pasted, measured in its first
+/// part's face, and English beside Thai came out too narrow for its row and wrapped.
+pub(crate) fn refitted(text: &pdfcraft_engine::AddedText, page_width: f64) -> pdfcraft_engine::AddedText {
+    as_wide_as_its_paragraph(pdfcraft_engine::fitted_text(text, page_width), text.rect)
+}
+
+pub(crate) fn as_wide_as_its_paragraph(mut copy: pdfcraft_engine::AddedText, paragraph: [f64; 4]) -> pdfcraft_engine::AddedText {
+    let (x0, x1) = (paragraph[0].min(paragraph[2]), paragraph[0].max(paragraph[2]));
+    let width = |r: [f64; 4]| (r[2] - r[0]).abs();
+    if copy.direction == pdfcraft_engine::TextDirection::Horizontal && x1 - x0 > width(copy.rect) && (x1 - x0).is_finite() {
+        copy.rect[0] = x0;
+        copy.rect[2] = x1;
+    }
+    copy
 }
 
 pub(crate) fn editor_font(ctx: &egui::Context, look: &pdfcraft_engine::AddedText, size: f32) -> FontId {
@@ -136,7 +161,7 @@ pub(crate) fn install_source_fonts(ctx: &egui::Context, doc: &pdfcraft_engine::D
             .entry(key)
             .or_insert_with(|| {
                 let name = format!("pdf-source-{index}");
-                definitions.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(program.bytes.clone())));
+                definitions.font_data.insert(name.clone(), Arc::new(crate::theme::as_on_page(egui::FontData::from_owned(program.bytes.clone()))));
                 name
             })
             .clone();
@@ -218,6 +243,17 @@ pub(super) fn preview_parts(
 /// slant and underline, as characters of its text, for a paste or the format painter to keep;
 /// empty when all of it looks alike.
 pub(crate) fn paragraph_runs(block: &pdfcraft_engine::TextBlock, lines: &[pdfcraft_engine::TextLine]) -> Vec<pdfcraft_engine::TextRun> {
+    runs_of(block, lines, false)
+}
+
+/// [`paragraph_runs`] for a copy of the paragraph (Thai edition): each part's horizontal scale
+/// and character spacing too, where they aren't the face's own, so letters drawn at 97 % beside
+/// Thai are copied at 97 %, not wider (the copy wrapped and covered the paragraph below).
+pub(crate) fn copied_runs(block: &pdfcraft_engine::TextBlock, lines: &[pdfcraft_engine::TextLine]) -> Vec<pdfcraft_engine::TextRun> {
+    runs_of(block, lines, true)
+}
+
+fn runs_of(block: &pdfcraft_engine::TextBlock, lines: &[pdfcraft_engine::TextLine], spacing: bool) -> Vec<pdfcraft_engine::TextRun> {
     // An OCR row's words are read at the heights of their boxes (marks above and below make a
     // word's box taller), and drawn in one look once visible ([`look_of`]): not parts of their own.
     // Taken as parts, boxes merged or split from OCR rows came out from small to large, line by line.
@@ -251,6 +287,10 @@ pub(crate) fn paragraph_runs(block: &pdfcraft_engine::TextBlock, lines: &[pdfcra
                 underline,
                 // Each part's own font (Thai edition): a box in two or three fonts keeps them.
                 family: Some(source_look(&line.base_font, line.size, line.color, line.bold, line.italic).family),
+                scale: spacing
+                    .then(|| (line.horizontal_scale() * 100.0).round() / 100.0)
+                    .filter(|s| s.is_finite() && *s > 0.0 && (s - 100.0).abs() > 0.05),
+                char_spacing: spacing.then(|| (line.char_spacing() * 100.0).round() / 100.0).filter(|c| c.is_finite() && c.abs() > 0.005),
             };
             match runs.last_mut() {
                 Some(last) if last.same_look(&run) && last.chars.end == run.chars.start => last.chars.end = run.chars.end,
@@ -265,7 +305,9 @@ pub(crate) fn paragraph_runs(block: &pdfcraft_engine::TextBlock, lines: &[pdfcra
         }
     }
     let uniform = runs.windows(2).all(|w| w[0].same_look(&w[1]));
-    if uniform { Vec::new() } else { runs }
+    // All of it scaled or spaced alike is one part, so the copy keeps that (Thai edition).
+    let spaced = runs.iter().any(|r| r.scale.is_some() || r.char_spacing.is_some());
+    if uniform && !spaced { Vec::new() } else { runs }
 }
 
 /// Whether the editor shows its text underlined: as set, or as the pointer on Underline previews.
@@ -562,7 +604,13 @@ fn place_on_source_words(g: &mut egui::Galley, block: &pdfcraft_engine::TextBloc
                 place(word.clone(), x(ink[0]), x(ink[2]), &mut target);
             }
         } else {
-            place(head.start..tail.end, x(line.rect[0]), x(line.rect[2]), &mut target);
+            // Across its words' ink, not the run's box: that box also spans the spaces and gaps
+            // around them, and a word drawn in pieces ("00" and ")") with a wide space after it
+            // was spread over the space too, so a drag that ended past ")" left it out.
+            let left = line.ink.iter().map(|b| b[0]).fold(f64::INFINITY, f64::min);
+            let right = line.ink.iter().map(|b| b[2]).fold(f64::NEG_INFINITY, f64::max);
+            let (left, right) = if left.is_finite() && right > left { (left, right) } else { (line.rect[0], line.rect[2]) };
+            place(head.start..tail.end, x(left), x(right), &mut target);
         }
     }
     let mut first = 0usize;

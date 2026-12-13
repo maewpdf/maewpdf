@@ -145,6 +145,7 @@ fn stretch(phrase: &TextBlock, lines: &[TextLine], indices: &[usize]) -> Result<
         underlined_parts: Vec::new(),
         group: first.group,
         frame: None,
+        justified: false,
     })
 }
 

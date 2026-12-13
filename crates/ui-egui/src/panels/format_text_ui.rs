@@ -94,6 +94,13 @@ impl Paragraphs<'_> {
     }
 }
 
+/// The alignment a click on `picked` gives when `shown` is the one picked now (Thai edition): as a
+/// word processor's buttons, picking the alignment already picked again takes it off, back to
+/// the left. Left picked again stays left.
+fn toggled_align(shown: TextAlign, picked: TextAlign) -> TextAlign {
+    if shown == picked { TextAlign::Left } else { picked }
+}
+
 /// What the panel changed: the style (in place) and a font picked from the list.
 #[derive(Default)]
 pub(crate) struct Outcome {
@@ -124,6 +131,9 @@ const LABEL_ICON: f32 = 22.0;
 /// The button beside a number field that opens its list of common values: just an arrow, so the
 /// field keeps the room its value needs.
 const PRESET_LIST: f32 = 22.0;
+/// The column of a number field's step arrows (Thai edition), out of the field's own room: the
+/// pane keeps its narrowest width, and "-5.0 pt" still fits beside them.
+const STEPPER: f32 = 12.0;
 /// The room a number field keeps for its value ("-5.0 pt"), beside the arrow in its box.
 const NUMBER_MIN: f32 = 52.0;
 /// The size field's room in the row (the edition's size box: its value and its arrow).
@@ -141,6 +151,16 @@ pub(crate) const MIN_ROW: f32 = {
 /// What can be typed: horizontal scale in percent, character spacing in points.
 const SCALE_RANGE: std::ops::RangeInclusive<f64> = 10.0..=400.0;
 const CHAR_SPACING_RANGE: std::ops::RangeInclusive<f64> = -5.0..=50.0;
+
+/// The family a font of the file is shown as (its name in "Fonts in this file"), to preview it in:
+/// an installed or bundled family of that name, or the standard family it starts with
+/// ("Times New Roman" not installed: Times).
+fn family_named(face: &str) -> Option<pdfcraft_engine::FontFamily> {
+    let squeezed = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let name = squeezed(face);
+    pdfcraft_engine::FontFamily::like_font(face)
+        .or_else(|| pdfcraft_engine::FontFamily::bundled().into_iter().find(|f| name.starts_with(&squeezed(f.label()))))
+}
 
 /// A number as the lists show it: no trailing zeros ("1.2", "100", "-0.5").
 fn number(v: f64) -> String {
@@ -178,6 +198,7 @@ pub(crate) fn panel(
                 // machine, as Add text has always offered them.
                 let search = ui.make_persistent_id("format-font-search");
                 let mut source_choice = None;
+                let mut source_hover = None;
                 let above = |ui: &mut egui::Ui, want: &str| {
                     let Some(sources) = fonts.sources else { return };
                     let shown: Vec<&(String, String)> = sources
@@ -191,7 +212,13 @@ pub(crate) fn panel(
                         ui.label(egui::RichText::new(tl!("Fonts in this file")).small().color(ui.visuals().weak_text_color()));
                     }
                     for (resource, face) in shown {
-                        if ui.selectable_label(false, face).clicked() {
+                        let resp = ui.selectable_label(false, face);
+                        // Previewed in its family, as the fonts listed below are (the owner,
+                        // 2026-12-11: hovering a font of the file previewed nothing).
+                        if resp.hovered() {
+                            source_hover = family_named(face);
+                        }
+                        if resp.clicked() {
                             source_choice = Some(FontChoice::Resource(resource.clone()));
                             ui.close();
                         }
@@ -202,6 +229,9 @@ pub(crate) fn panel(
                     crate::content_ui::family_list_with(ui, search, fonts.sources.is_none().then_some(look.family), &mut hover.family, above);
                 if let Some(choice) = source_choice {
                     out.font = Some(choice);
+                }
+                if hover.family.is_none() {
+                    hover.family = source_hover;
                 }
                 if let Some(f) = family {
                     out.font = Some(FontChoice::Family(f));
@@ -338,6 +368,7 @@ pub(crate) fn panel(
                 ] {
                     if icons::button(ui, icon, 30.0, shown == a, tip).clicked() {
                         align_picked = true;
+                        let a = toggled_align(shown, a);
                         match &paragraphs {
                             Some(p) => p.choose(look, a),
                             None => {
@@ -487,15 +518,26 @@ pub(crate) fn panel(
     // character spacing of its own (#4245), but no scale yet.
     row(ui, |ui| {
         ui.add_enabled_ui(editing && fonts.scale, |ui| {
-            let label = labelled_icon(ui, t, "move-horizontal", tl!("Horizontal scale"));
+            // Thai edition: the two fields look alike (owner's report), so each says what it does.
+            let tip = format!(
+                "{}\n{}",
+                tl!("Horizontal scale"),
+                tl!("Stretches or squeezes the letters sideways: under 100 % narrower, over 100 % wider. Their height stays the same.")
+            );
+            let label = labelled_icon_tip(ui, t, "move-horizontal", tl!("Horizontal scale"), &tip);
             let scale = Number { value: &mut e.scale, range: SCALE_RANGE, speed: 1.0, suffix: " %" };
-            number_with_presets(ui, scale, &SCALES, half, (label.id, tl!("Horizontal scale")));
+            number_with_presets(ui, scale, &SCALES, half, (label.id, tl!("Horizontal scale"), &tip));
         });
         ui.add_space(8.0);
-        let label = labelled_icon(ui, t, "arrow-left-right", tl!("Character spacing"));
+        let tip = format!(
+            "{}\n{}",
+            tl!("Character spacing"),
+            tl!("The gap between letters, in points: under 0 they move closer, over 0 they spread apart. The letters keep their shape.")
+        );
+        let label = labelled_icon_tip(ui, t, "arrow-left-right", tl!("Character spacing"), &tip);
         let value = if editing { &mut e.char_spacing } else { &mut look.char_spacing };
         let spacing = Number { value, range: CHAR_SPACING_RANGE, speed: 0.1, suffix: " pt" };
-        number_with_presets(ui, spacing, &CHAR_SPACINGS, half, (label.id, tl!("Character spacing")));
+        number_with_presets(ui, spacing, &CHAR_SPACINGS, half, (label.id, tl!("Character spacing"), &tip));
     });
 
     out.size_committed = size_committed;
@@ -567,11 +609,16 @@ fn flyout(ui: &egui::Ui, t: &Tokens, resp: egui::Response) -> egui::Response {
 /// An icon naming the list beside it, for screen readers too. Returns it, for the control it
 /// labels.
 fn labelled_icon(ui: &mut egui::Ui, t: &Tokens, icon: &str, label: &str) -> egui::Response {
+    labelled_icon_tip(ui, t, icon, label, label)
+}
+
+/// [`labelled_icon`] whose tooltip says more than its name.
+fn labelled_icon_tip(ui: &mut egui::Ui, t: &Tokens, icon: &str, label: &str, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(LABEL_ICON, 26.0), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), label));
     let tint = if ui.is_enabled() { t.icon } else { t.text_faint };
     icons::paint(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), icon, 17.0, tint);
-    resp.tip(label)
+    resp.tip(tip)
 }
 
 /// A value typed in a number field: what it edits, what may be typed, and how it reads.
@@ -583,7 +630,8 @@ struct Number<'a> {
 }
 
 /// A number field with an arrow beside it that lists common values, in `width` all told: type any
-/// value in its range, or pick one. Both are named by `label`: the icon before them and its text.
+/// value in its range, or pick one. Both are named by `label`: the icon before them, its text,
+/// and the tooltip the field shows.
 /// A combo box's selected text, centred in its button. The button lays out the text and then its
 /// arrow, and every growing atom takes an equal share of the room left: a pad as wide as the arrow
 /// before the text balances the arrow after it, and the text centres itself in its own share. Text
@@ -618,12 +666,28 @@ fn boxed(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn number_with_presets(ui: &mut egui::Ui, n: Number<'_>, presets: &[f64], width: f32, label: (egui::Id, &str)) {
+fn number_with_presets(ui: &mut egui::Ui, n: Number<'_>, presets: &[f64], width: f32, label: (egui::Id, &str, &str)) {
     boxed(ui, |ui| {
-        let field = egui::DragValue::new(&mut *n.value).range(n.range).speed(n.speed).max_decimals(2).suffix(n.suffix);
-        let drag_resp = ui.add_sized([(width - PRESET_LIST - 2.0).max(30.0), 26.0], field).labelled_by(label.0);
+        let field = egui::DragValue::new(&mut *n.value).range(n.range.clone()).speed(n.speed).max_decimals(2).suffix(n.suffix);
+        let drag_resp = ui.add_sized([(width - PRESET_LIST - STEPPER - 2.0).max(30.0), 26.0], field).labelled_by(label.0);
         drag_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, ui.is_enabled(), label.1));
+        let drag_resp = drag_resp.tip(label.2);
+        // Thai edition: one step up or down a click (1 % of scale, 0.1 pt of spacing), to fit a
+        // row to its line exactly; a drag moved it too far, and the lists hold round values.
+        if let Some(v) = stepper(ui, *n.value, n.speed, &n.range) {
+            *n.value = v;
+        }
         let list = preset_arrow(ui, label.1);
+        // The wheel over the field steps it too, as over the font size (owner's request).
+        let field = drag_resp.rect.union(list.rect);
+        if ui.is_enabled() && ui.rect_contains_pointer(field) {
+            let notches = wheel_notches(ui);
+            if notches != 0.0 {
+                *n.value = stepped(*n.value, notches * n.speed, &n.range);
+                // The panel doesn't scroll under the wheel as well.
+                ui.ctx().input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            }
+        }
         egui::Popup::menu(&list).show(|ui| {
             for &v in presets {
                 if ui.selectable_label(*n.value == v, number(v)).clicked() {
@@ -633,6 +697,46 @@ fn number_with_presets(ui: &mut egui::Ui, n: Number<'_>, presets: &[f64], width:
             }
         });
     });
+}
+
+/// Thai edition: the wheel's notches this frame, up positive. A quick turn comes as one event of
+/// several lines, each a notch (one step for all of them, in the installed app); a trackpad's
+/// points, a step an event.
+fn wheel_notches(ui: &egui::Ui) -> f64 {
+    let notch = |e: &egui::Event| match e {
+        egui::Event::MouseWheel { delta, unit: egui::MouseWheelUnit::Line, .. } if delta.y != 0.0 => {
+            let lines = f64::from(delta.y).round().clamp(-20.0, 20.0);
+            if lines == 0.0 { f64::from(delta.y.signum()) } else { lines }
+        }
+        egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => f64::from(delta.y.signum()),
+        _ => 0.0,
+    };
+    ui.input(|i| i.events.iter().map(notch).sum())
+}
+
+/// Thai edition: two small arrows, one above the other, that step `value` by `step` within
+/// `range`; the new value when one is clicked.
+fn stepper(ui: &mut egui::Ui, value: f64, step: f64, range: &std::ops::RangeInclusive<f64>) -> Option<f64> {
+    let (slot, _) = ui.allocate_exact_size(vec2(STEPPER, 26.0), Sense::hover());
+    let mut out = None;
+    for (icon, sign, tip) in [("chevron-up", 1.0, tl!("Increase")), ("chevron-down", -1.0, tl!("Decrease"))] {
+        let half = if sign > 0.0 {
+            Rect::from_min_max(slot.min, egui::pos2(slot.max.x, slot.center().y))
+        } else {
+            Rect::from_min_max(egui::pos2(slot.min.x, slot.center().y), slot.max)
+        };
+        let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(half), |ui| icons::button(ui, icon, STEPPER, false, tip)).inner;
+        if resp.clicked() {
+            out = Some(stepped(value, sign * step, range));
+        }
+    }
+    out
+}
+
+/// `value` moved by `delta`, kept in `range`, and rounded to hundredths (so ten steps of 0.1 make 1, not 0.9999999).
+fn stepped(value: f64, delta: f64, range: &std::ops::RangeInclusive<f64>) -> f64 {
+    let v = ((value + delta) * 100.0).round() / 100.0;
+    if v.is_finite() { v.clamp(*range.start(), *range.end()) } else { value }
 }
 
 /// The text colour as a square swatch that opens the palette.
@@ -715,6 +819,43 @@ pub(crate) fn field_format(ui: &mut egui::Ui, t: &Tokens, look: &pdfcraft_engine
 
 #[cfg(test)]
 mod tests {
+    /// Thai edition: a step of a number field stays in its range and on hundredths.
+    #[test]
+    fn a_step_stays_in_range_and_on_hundredths() {
+        let spacing = -5.0..=50.0;
+        let mut v = 0.0;
+        for _ in 0..10 {
+            v = super::stepped(v, 0.1, &spacing);
+        }
+        assert_eq!(v, 1.0);
+        assert_eq!(super::stepped(-4.95, -0.1, &spacing), -5.0);
+        assert_eq!(super::stepped(100.0, 1.0, &(10.0..=400.0)), 101.0);
+        assert_eq!(super::stepped(400.0, 1.0, &(10.0..=400.0)), 400.0);
+    }
+
+    /// Thai edition: an alignment picked again is taken off, as in a word processor.
+    #[test]
+    fn an_alignment_picked_again_goes_back_to_the_left() {
+        use pdfcraft_engine::TextAlign::{Center, Justify, Left, Right};
+        assert_eq!(super::toggled_align(Left, Justify), Justify);
+        assert_eq!(super::toggled_align(Justify, Justify), Left);
+        assert_eq!(super::toggled_align(Center, Center), Left);
+        assert_eq!(super::toggled_align(Right, Center), Center);
+        assert_eq!(super::toggled_align(Left, Left), Left);
+    }
+
+    /// Thai edition: a font of the file is previewed in the family of its name.
+    #[test]
+    fn a_font_of_the_file_is_previewed_in_its_family() {
+        use pdfcraft_engine::FontFamily;
+        assert_eq!(super::family_named("Times"), Some(FontFamily::Times));
+        assert_eq!(super::family_named("Courier Bold"), Some(FontFamily::Courier));
+        if FontFamily::Sarabun.craft(false, false).is_some() {
+            assert_eq!(super::family_named("TH Sarabun PSK"), Some(FontFamily::Sarabun));
+        }
+        assert_eq!(super::family_named("Zzyzx Unknown"), None);
+    }
+
     #[test]
     fn numbers_read_like_the_lists() {
         assert_eq!(super::number(1.2), "1.2");

@@ -6,17 +6,37 @@ fn same_plane(a: &TextLine, b: &TextLine) -> bool {
     // Boxes merged (Thai edition) are one plane whatever paragraph tags they were drawn under.
     (a.scope == b.scope || a.group.is_some() && a.group == b.group)
         && a.group == b.group
-        && a.boxed == b.boxed
+        // A part in a box of its own (a part edited before) and one in none, merged, are one box
+        // too (Thai edition: a row Word drew in two fonts stayed two boxes once merged).
+        && (a.boxed == b.boxed || a.group.is_some())
+        // Two text boxes typed onto the page (Ctrl+T) are two boxes, however close (Thai
+        // edition): one under another read as one paragraph, in one frame round both.
+        && (a.stream == b.stream || !a.added && !b.added)
         && a.paint == b.paint
-        && [0, 2].iter().all(|axis| {
-            let ax = at.0.get(*axis).copied().unwrap_or(0.0);
-            let ay = at.0.get(axis + 1).copied().unwrap_or(0.0);
-            let bx = bt.0.get(*axis).copied().unwrap_or(0.0);
-            let by = bt.0.get(axis + 1).copied().unwrap_or(0.0);
-            let al = ax.hypot(ay);
-            let bl = bx.hypot(by);
-            al > 0.0 && bl > 0.0 && (ax / al - bx / bl).abs() < 0.001 && (ay / al - by / bl).abs() < 0.001
-        })
+        && same_baseline_way(&at.0, &bt.0)
+}
+
+/// Whether text drawn in matrices `a` and `b` runs the same way with the same side up: their x
+/// axes point alike and neither is mirrored against the other. How far their y axes lean is
+/// not compared (Thai edition): letters slanted by hand, a fake italic, came apart from the
+/// paragraph they were part of.
+fn same_baseline_way(a: &[f64; 6], b: &[f64; 6]) -> bool {
+    let (al, bl) = (a[0].hypot(a[1]), b[0].hypot(b[1]));
+    let (ad, bd) = (a[0] * a[3] - a[1] * a[2], b[0] * b[3] - b[1] * b[2]);
+    al > 0.0 && bl > 0.0 && (a[0] / al - b[0] / bl).abs() < 0.001 && (a[1] / al - b[1] / bl).abs() < 0.001 && ad * bd > 0.0
+}
+
+/// How far a slanted run's box reaches past its letters' own advance, `(left, right)` along its
+/// baseline (Thai edition): its top leans forward past its last letter and its descenders back
+/// past its first. A gap measured box to box read a slant Word drew, or a fake italic, as
+/// overlapping the next run, and the paragraph came apart there.
+fn lean_reach(line: &TextLine) -> (f64, f64) {
+    let slant = super::super::interp::slant_of(&Matrix(line.origin.tm).then(&Matrix(line.origin.ctm)).0);
+    let frame = line.frame_rect();
+    let base = line.frame_origin().1;
+    let (above, below) = ((frame[3] - base).max(0.0), (base - frame[1]).max(0.0));
+    let (left, right) = if slant >= 0.0 { (slant * below, slant * above) } else { (-slant * above, -slant * below) };
+    if left.is_finite() && right.is_finite() { (left, right) } else { (0.0, 0.0) }
 }
 
 pub(super) fn row_rect(row: &[usize], lines: &[TextLine]) -> Option<[f64; 4]> {
@@ -127,7 +147,9 @@ fn set_frames(blocks: &mut [TextBlock], lines: &[TextLine]) {
         let Some([w, h, a, x]) = b.lines.iter().filter_map(|i| lines.get(*i)).find_map(|l| l.boxed) else { continue };
         let r = b.rect;
         // Placed as its text is aligned in it: from the text's left, round its middle, or back
-        // from its right.
+        // from its right. Justified text (3) sits at its left.
+        b.justified = a >= 2.5;
+        let a = if b.justified { 0.0 } else { a };
         let left = if a >= 1.5 {
             r[2] - w
         } else if a >= 0.5 {
@@ -255,6 +277,12 @@ fn opens_with_marker(text: &str) -> bool {
     matches!(after.next(), Some('.' | ')')) && after.next().is_none_or(char::is_whitespace)
 }
 
+/// Whether `a` and `b` are drawn in one justified box (Thai edition: one `/PCBox` wrapper with
+/// `/A 3`, which a rewrite writes round one paragraph alone).
+fn one_justified_box(a: &TextLine, b: &TextLine) -> bool {
+    a.box_at.is_some() && a.box_at == b.box_at && a.stream == b.stream && a.boxed == b.boxed && a.boxed.is_some_and(|x| x[2] >= 2.5)
+}
+
 /// A row that opens with a list marker opens its own item: joining it to the row above is what
 /// let an edit of one paragraph delete every item after it (#2564). The other error, splitting
 /// an ordinary paragraph, costs one more paragraph to click and never any text — so err this way.
@@ -266,7 +294,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let joins = rows.last().and_then(|r| r.last()).and_then(|i| lines.get(*i)).is_some_and(|prev| {
-            let gap = line.frame_rect()[0] - prev.frame_rect()[2];
+            let gap = line.frame_rect()[0] - prev.frame_rect()[2] + lean_reach(prev).1 + lean_reach(line).0;
             // OCR words (invisible text over a scan) join only across a word space: a wider gap
             // is a table cell or a tab stop, which a rewrite would close up.
             let scanned = !mixed || (invisible(prev) == invisible(line) && (!invisible(line) || gap < prev.size.max(line.size) * 0.6));
@@ -287,9 +315,19 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                     // touching; that is still no overlap.
                     || (gap >= -prev.size.min(line.size) * 0.01
                         && prev.size.min(line.size) < prev.size.max(line.size) * 0.9
-                        && (prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.max(line.size) * 0.5))
+                        && (prev.frame_origin().1 - line.frame_origin().1).abs() < prev.size.max(line.size) * 0.5)
+                    // Raised or lowered by `Ts` (Thai edition: x² and x₂) from one baseline: the
+                    // same row however far, as the rise says. A superscript beside a subscript, or
+                    // of a line with a big letter in it beside small ones, came apart. Rows apart
+                    // have different baselines before any rise, which this doesn't join.
+                    || (prev.rise() - line.rise()).abs() > 1e-6
+                        && (prev.frame_origin().1 - prev.rise() - (line.frame_origin().1 - line.rise())).abs()
+                            < prev.size.min(line.size) * 0.2)
                 && gap >= -prev.size.min(line.size) * 0.2
-                && gap < prev.size.max(line.size) * 1.5
+                // A justified row stretches its gaps as wide as its box needs (Thai edition):
+                // one with few words came apart at a gap wider than this, into paragraphs that
+                // the next edit wrote over each other. In one justified box, any gap is the row's.
+                && (gap < prev.size.max(line.size) * 1.5 || one_justified_box(prev, line))
                 // Separate same-style text objects that merely touch or overlap, with no space
                 // between them, are separate labels (for example a paragraph dragged against
                 // another, #594). Style runs and words separated by a space or gap still join.
@@ -300,6 +338,11 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                     // Boxes merged (Thai edition) on one row are one box: "ขอ" and "ทดแทน" touching
                     // read "ขอทดแทน", words apart keep the space between them (below).
                     || prev.group.is_some() && prev.group == line.group
+                    // Raised or lowered against it by `Ts` from the same baseline (Thai edition):
+                    // the x₂ of "x₂", drawn in a text object of its own, is part of the word it
+                    // touches. A label moved there by `Ts` from a baseline of its own is not.
+                    || (prev.rise() - line.rise()).abs() > 1e-6
+                        && (prev.frame_origin().1 - prev.rise() - (line.frame_origin().1 - line.rise())).abs() < 1e-3
                     || gap > prev.size.min(line.size) * 0.01
                     || !same_style(prev, line)
                     || prev.text.ends_with(char::is_whitespace)
@@ -312,6 +355,10 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
         }
     }
     let mut blocks: Vec<TextBlock> = Vec::new();
+    // A row's baseline before any rise (Thai edition): a row opening with a raised part (the
+    // "Pr" of "Price" made x²) is still a line's step from the row above it. Measured from the
+    // raised letters, its gap looked like a blank line's and it became a paragraph of its own.
+    let row_baseline = |l: &TextLine| l.frame_origin().1 - l.rise();
     for row_at in 0..rows.len() {
         let Some(row) = rows.get(row_at) else { continue };
         let Some(first) = row.first().and_then(|i| lines.get(*i)) else { continue };
@@ -326,7 +373,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let Some(prev_row) = block.rows.last() else { return false };
             let Some(prev) = prev_row.first().and_then(|i| lines.get(*i)) else { return false };
             let Some(pr) = frame_row_rect(prev_row, lines) else { return false };
-            let gap = prev.frame_origin().1 - first.frame_origin().1;
+            let gap = row_baseline(prev) - row_baseline(first);
             let tol = prev.size.max(first.size).max(1.0);
             // The block opens with a list marker and this row sits further right: the item's text
             // is at a hanging indent, so the row it wrapped onto continues it (#2564). A row at
@@ -350,7 +397,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 let above = block.rows.get(i)?.first().and_then(|n| lines.get(*n));
                 let below = prev_row.first().and_then(|n| lines.get(*n));
                 match (above, below) {
-                    (Some(above), Some(below)) => Some((above.frame_origin().1 - below.frame_origin().1).abs()),
+                    (Some(above), Some(below)) => Some((row_baseline(above) - row_baseline(below)).abs()),
                     _ => None,
                 }
             });
@@ -360,7 +407,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let repeated = rows.get(row_at.saturating_add(1)).and_then(|next| {
                 let nfirst = next.first().and_then(|i| lines.get(*i))?;
                 let nframe = frame_row_rect(next, lines)?;
-                let ngap = first.frame_origin().1 - nfirst.frame_origin().1;
+                let ngap = row_baseline(first) - row_baseline(nfirst);
                 let same = same_plane(first, nfirst)
                     && (mixed || same_style(first, nfirst))
                     && first.size.min(nfirst.size) >= first.size.max(nfirst.size) * 0.4
@@ -373,7 +420,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // is much wider (#3577).
             let following = rows.get(row_at.saturating_add(1)).and_then(|next| {
                 let nfirst = next.first().and_then(|i| lines.get(*i))?;
-                let ngap = first.frame_origin().1 - nfirst.frame_origin().1;
+                let ngap = row_baseline(first) - row_baseline(nfirst);
                 (same_plane(first, nfirst) && ngap > tol * 0.8 && ngap < tol * 2.05).then_some(ngap)
             });
             let max_gap = own_leading
@@ -389,8 +436,11 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
             (!mixed || !(invisible(prev) || invisible(first)))
                 // Rows of a merged group stay paragraphs of their own (Thai edition): the group
-                // only handles them together. Joined, a restyle laid the rows out again.
-                && prev.group.is_none()
+                // only handles them together. Joined, a restyle laid the rows out again. A row a
+                // rewrite marked as the next of a paragraph's rows, in the same piece and marked
+                // content, is that paragraph's: narrowed, each wrapped row became a paragraph, and
+                // widened again only the first one was.
+                && (prev.group.is_none() || (first.soft_break || first.hard_break) && first.stream == prev.stream && first.scope == prev.scope)
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
                 // The rewrite sets every row in the first one's horizontal scale.
@@ -420,6 +470,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 underlined_parts: Vec::new(),
                 group: first.group,
                 frame: None,
+                justified: false,
             });
         }
         let Some(block) = blocks.last_mut() else { continue };
@@ -450,8 +501,16 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             prev_in_row = Some(line);
         }
         if !block.text.is_empty() {
+            // A row a rewrite wrapped (`/PCSoft`) goes on with the spaces the wrap took, as
+            // `reflow_text` joins it (Thai edition): none where a Thai line broke between two
+            // words, which read with a space between them ("โดย ถือว่า").
+            let wrapped = row.first().and_then(|i| lines.get(*i)).filter(|l| l.soft_break && !l.hard_break).map(|l| l.soft_gap);
             if block.text.ends_with('-') {
                 block.text.pop();
+            } else if let Some(gap) = wrapped {
+                if !block.text.ends_with(char::is_whitespace) {
+                    block.text.push_str(&" ".repeat(gap.min(1)));
+                }
             } else {
                 block.text.push(' ');
             }
@@ -505,6 +564,52 @@ fn reflow_text(block: &TextBlock, lines: &[TextLine]) -> String {
         out.push_str(part);
     }
     out
+}
+
+/// Thai edition: `block`'s editor text with the rows a rewrite wrapped (`/PCSoft`) joined again,
+/// and where each byte of the editor text is in it (one entry per byte, and one for the end).
+/// `None` when no row is such a wrap. A paragraph written again from its editor text (a colour, a
+/// font) sent every row on a line of its own, and its wraps came back as line breaks typed in:
+/// widened, its box never rejoined them (owner's report: "และ" stayed on a row of its own).
+/// Rows of a file written elsewhere stay as they are; only this app's own wraps are rejoined.
+pub(crate) fn rejoined_wraps(block: &TextBlock, lines: &[TextLine]) -> Option<(String, Vec<usize>)> {
+    let parts: Vec<&str> = block.editor_text.split('\n').collect();
+    if parts.len() != block.rows.len() || parts.len() < 2 {
+        return None;
+    }
+    let soft = |index: usize| {
+        block.rows.get(index).and_then(|row| row.first()).and_then(|i| lines.get(*i)).filter(|l| l.soft_break && !l.hard_break).map(|l| l.soft_gap)
+    };
+    if !(1..parts.len()).any(|i| soft(i).is_some()) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut map = Vec::with_capacity(block.editor_text.len().saturating_add(1));
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            // The newline's own byte: where the text goes on.
+            match soft(index) {
+                Some(_) if out.ends_with('-') => {
+                    out.pop();
+                    map.push(out.len());
+                }
+                Some(gap) if !out.ends_with(char::is_whitespace) => {
+                    map.push(out.len());
+                    out.push_str(&" ".repeat(gap));
+                }
+                Some(_) => map.push(out.len()),
+                None => {
+                    map.push(out.len());
+                    out.push('\n');
+                }
+            }
+        }
+        let start = out.len();
+        map.extend((0..part.len()).map(|k| start.saturating_add(k)));
+        out.push_str(part);
+    }
+    map.push(out.len());
+    Some((out, map))
 }
 
 /// `None`: a hard break, kept as a newline. `Some(gap)`: a soft wrap, rejoined with exactly `gap`

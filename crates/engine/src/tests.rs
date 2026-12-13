@@ -11855,6 +11855,40 @@ fn text_blocks_stay_cached_after_an_edit_and_follow_undo_and_redo() {
     assert!(Arc::ptr_eq(&redone, &blocks(&session)));
 }
 
+/// The page's text lines are read once per document state too (Thai edition): the side panel
+/// reads them a few times a frame. An edit, undo and redo each read the lines of their own state.
+#[test]
+fn text_lines_stay_cached_and_follow_edits_undo_and_redo() {
+    let (mut session, id) = session_with(1);
+    let lines = |s: &Session| s.get(id).unwrap().editor.as_ref().unwrap().text_lines(0).unwrap();
+    let first = lines(&session);
+    assert_eq!(first[0].text, "Page 1");
+    assert!(Arc::ptr_eq(&first, &lines(&session)), "read once while the page is unchanged");
+    let edit = Edit::EditTextBlock { page: 0, block: 0, text: "Edited".into(), style: pdfcraft_edit::BlockStyle::default() };
+    session.apply(id, edit).unwrap();
+    assert_eq!(session.get(id).unwrap().text_lines(0)[0].text, "Edited");
+    session.undo(id).unwrap();
+    assert_eq!(session.get(id).unwrap().text_lines(0)[0].text, "Page 1");
+    session.redo(id).unwrap();
+    assert_eq!(session.get(id).unwrap().text_lines(0)[0].text, "Edited");
+}
+
+/// Thai edition: the fonts an open paragraph's editor offers are read once while the page is
+/// unchanged (the Format text panel asks every frame), and again after an edit, undo or redo.
+#[test]
+fn editor_fonts_stay_cached_and_follow_edits_undo_and_redo() {
+    let (mut session, id) = session_with(1);
+    let fonts = |s: &Session| s.get(id).unwrap().text_editor_fonts_shared(0);
+    let first = fonts(&session);
+    assert!(Arc::ptr_eq(&first, &fonts(&session)), "read once while the page is unchanged");
+    let edit = Edit::EditTextBlock { page: 0, block: 0, text: "Edited".into(), style: pdfcraft_edit::BlockStyle::default() };
+    session.apply(id, edit).unwrap();
+    let edited = fonts(&session);
+    assert!(!Arc::ptr_eq(&first, &edited), "read again after an edit");
+    session.undo(id).unwrap();
+    assert!(!Arc::ptr_eq(&edited, &fonts(&session)), "read again after undo");
+}
+
 /// #4199, #3797: the spaces typed into a paragraph are all there after saving and reopening.
 #[test]
 fn edited_text_keeps_every_space_typed_through_save_and_reopen() {
@@ -16210,8 +16244,9 @@ fn a_part_of_a_box_lands_on_the_box_beside_text_it_joins() {
             };
             s.apply(id, Edit::AddTextPart { page: 0, text: below, part }).unwrap();
         }
+        // Two boxes typed onto the page stay two paragraphs, however close (Thai edition).
         let blocks = s.get(id).unwrap().text_blocks(0);
-        assert_eq!(blocks.len(), 1, "the two read as one paragraph: {blocks:?}");
+        assert_eq!(blocks.len(), 2, "two boxes, two paragraphs: {blocks:?}");
         let lines = s.get(id).unwrap().text_lines(0);
         let blue: Vec<String> = lines.iter().filter(|l| l.color == [0.0, 0.0, 0.9]).map(|l| l.text.trim().to_owned()).collect();
         assert!(blue.iter().any(|t| t.starts_with("เสม")), "styled={styled}: the part given is the box's: {blue:?}");
@@ -16835,6 +16870,23 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
 
+/// Thai edition: a Format text change the pointer rests on is previewed as the engine draws it:
+/// the page is rendered from a copy with the edit made, and the document stays as it was.
+#[test]
+fn an_edit_preview_renders_the_change_and_leaves_the_document() {
+    let mut s = Session::new();
+    let pdf = s.create_blank(200.0, 200.0, 1).unwrap();
+    let id = s.open("blank.pdf", None, pdf, None).unwrap();
+    let d = s.get(id).unwrap();
+    let red = |p: &pdfcraft_render::RenderedPage| p.rgba.chunks(4).any(|c| c[0] > 150 && c[1] < 60 && c[2] < 60);
+    let text = AddedText { rect: [20.0, 100.0, 180.0, 160.0], text: "IIII".into(), size: 40.0, color: [1.0, 0.0, 0.0], ..Default::default() };
+    let preview = d.edit_preview(0, &Edit::AddText { page: 0, text }).unwrap().render_background(1.0).unwrap();
+    assert!(red(&preview), "the preview draws the change");
+    assert!(!d.dirty);
+    assert!(d.added().is_empty());
+    assert!(!red(&shown(&s, id, 0)), "the document doesn't have it");
+}
+
 /// A moved picture's old place shows the page without it (Thai edition): the preview drops the
 /// picture on a copy, and the document keeps it, unchanged and not dirty.
 #[test]
@@ -16901,7 +16953,8 @@ fn a_paragraph_of_several_colours_copies_bold_italic_and_underlined() {
             AddedText {
                 text: "หนังสือมอบอำนาจ".into(), rect: [10.0, 10.0, 300.0, 40.0], size: 20.0, bold, italic, underline, ..Default::default()
             };
-        let run = |chars: std::ops::Range<usize>, color: [f64; 3]| TextRun { chars, color, size: 20.0, bold, italic, underline, family: None };
+        let run =
+            |chars: std::ops::Range<usize>, color: [f64; 3]| TextRun { chars, color, size: 20.0, bold, italic, underline, ..Default::default() };
         let runs = vec![run(0..3, [1.0, 0.0, 0.0]), run(3..7, [1.0, 0.5, 0.0]), run(7..15, [0.0; 3])];
         s.apply(id, Edit::AddStyledText { page: 0, text, runs }).unwrap();
         let doc = s.get(id).unwrap();
@@ -16986,7 +17039,7 @@ fn a_copy_of_a_heading_of_mixed_looks_keeps_its_underlined_parts() {
         TextRun { chars: 0..4, color: red, size: 20.0, bold: true, ..Default::default() },
         TextRun { chars: 4..7, color: black, size: 20.0, bold: true, italic: true, ..Default::default() },
         TextRun { chars: 7..10, color: black, size: 20.0, underline: true, ..Default::default() },
-        TextRun { chars: 10..15, color: orange, size: 20.0, bold: true, italic: true, underline: true, family: None },
+        TextRun { chars: 10..15, color: orange, size: 20.0, bold: true, italic: true, underline: true, ..Default::default() },
         TextRun { chars: 15..21, color: black, size: 20.0, bold: true, ..Default::default() },
     ];
     s.apply(id, Edit::AddStyledText { page: 0, text, runs }).unwrap();
@@ -17089,4 +17142,66 @@ fn deleting_underlined_lines_takes_their_underlines() {
     let left: Vec<String> = s.get(id).unwrap().text_blocks(0).into_iter().map(|b| b.text).filter(|t| !t.trim().is_empty()).collect();
     assert!(left.is_empty(), "the text went: {left:?}");
     assert_eq!(tags(&s), 0, "and its underlines with it");
+}
+
+/// Thai edition: a paragraph's edit takes the lines of its page the interface read as it opened
+/// (held by the document), in place of reading them again: a long page spent a twentieth of a
+/// second of each edit on them. Lines held for another page aren't used, and the change is the
+/// one made reading them itself.
+#[test]
+fn a_paragraphs_edit_takes_the_lines_held_for_its_page() {
+    let mut s = Session::new();
+    let bytes = s.create_from_text("t", "The quick brown fox jumps over the lazy dog.").unwrap();
+    let id = s.open("t.pdf", None, bytes, None).unwrap();
+    let doc = s.get(id).unwrap();
+    let editor = doc.editor.as_ref().unwrap();
+    assert!(editor.held_text_lines(0).is_none(), "nothing is read to see what is held");
+    let lines = editor.text_lines(0).unwrap();
+    let held = editor.held_text_lines(0).expect("held once read");
+    assert!(Arc::ptr_eq(&held, &lines));
+    let text = doc.text_blocks(0)[0].text.clone();
+    let edit = Edit::EditTextBlock {
+        page: 0,
+        block: 0,
+        text: text.clone(),
+        style: crate::BlockStyle { color: Some([1.0, 0.0, 0.0]), ..Default::default() },
+    };
+    let (mut own, mut given) = (editor.cos.clone(), editor.cos.clone());
+    run_edit(&mut own, &edit, &mut EditCtx::new(None, 0)).unwrap();
+    // Lines held for another page are never used for this one (and gone after the edit either way).
+    let mut elsewhere = EditCtx::new(None, 0);
+    let mut other = editor.cos.clone();
+    elsewhere.held_lines = Some((3, Arc::new(Vec::new())));
+    run_edit(&mut other, &edit, &mut elsewhere).unwrap();
+    assert!(elsewhere.held_lines.is_none());
+    let mut cx = EditCtx::new(None, 0);
+    cx.held_lines = Some((0, held));
+    run_edit(&mut given, &edit, &mut cx).unwrap();
+    assert!(cx.held_lines.is_none(), "its page's lines are taken");
+    let shown = |cos: &pdfcraft_cos::Document| {
+        pdfcraft_edit::text_lines(cos, 0).unwrap().into_iter().map(|l| (l.text, l.color, l.rect.map(|v| (v * 100.0).round()))).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&given), shown(&own));
+    assert_eq!(shown(&other), shown(&own));
+    // Applied in the session, the page's paragraphs read afterwards are those of the change.
+    s.apply(id, edit).unwrap();
+    let after = s.get(id).unwrap();
+    assert_eq!(after.text_blocks(0)[0].text, text);
+    assert!(after.text_lines(0).iter().any(|l| l.color == [1.0, 0.0, 0.0]), "{:?}", after.text_lines(0));
+}
+
+/// Thai edition: a page's paragraphs are grouped from its lines as the document holds them, so
+/// reading both (as an opened paragraph does after each change) reads the page once, and the
+/// paragraphs are those read directly.
+#[test]
+fn a_pages_paragraphs_and_lines_are_read_once() {
+    let mut s = Session::new();
+    let bytes = s.create_from_text("t", "First paragraph here.\n\nSecond one below it.").unwrap();
+    let id = s.open("t.pdf", None, bytes, None).unwrap();
+    let doc = s.get(id).unwrap();
+    let editor = doc.editor.as_ref().unwrap();
+    let blocks = doc.text_blocks(0);
+    assert!(editor.held_text_lines(0).is_some(), "the lines read for the paragraphs are held");
+    let direct = pdfcraft_edit::text_blocks(&editor.cos, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| (&b.text, b.rect)).collect::<Vec<_>>(), direct.iter().map(|b| (&b.text, b.rect)).collect::<Vec<_>>());
 }

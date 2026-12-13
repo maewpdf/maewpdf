@@ -622,6 +622,7 @@ impl Automation {
                     // Thai edition: the box's height, kept with the paragraph (dragging its top
                     // or bottom edge); its text keeps its size.
                     height: a.opt_num("height")?,
+                    push_below: a.opt_bool("push_below")?.unwrap_or(false),
                     ..Default::default()
                 };
                 let (dx, dy) = (a.opt_num("dx")?, a.opt_num("dy")?);
@@ -651,6 +652,7 @@ impl Automation {
                 // Without `text` the paragraph keeps the document's own words: not echoed when
                 // the document doesn't allow copying them.
                 let copy = doc.allows_copying();
+                let blocked = doc.push_blocked.contains(&page);
                 // Only a paragraph that now shows exactly the requested text is the edited one. A
                 // neighbour that overlaps the old box (overlaid text, a text layer) must not take
                 // its number, and neither must a paragraph the edit merged it into: rewriting that
@@ -666,6 +668,10 @@ impl Automation {
                 let stale = self.follow_edit(id, page, k, edited.and_then(|i| after.get(i)), &after);
                 if !stale.is_empty() {
                     out["stale_paragraphs"] = json!(stale);
+                }
+                // It grew, but what is below couldn't move down (Thai edition, `push_below`).
+                if blocked {
+                    out["push_blocked"] = json!(true);
                 }
                 out
             }

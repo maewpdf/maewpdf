@@ -53,6 +53,9 @@ struct Gesture {
     /// Ctrl pressed on this text (Thai edition): released where it was, the press toggles it in
     /// the selection as before; dragged, it drops a copy as a new text box. Its rect is in user space.
     copy: Option<(ObjectTarget, [f64; 4])>,
+    /// A side of the frame round several text boxes (Thai edition): `true` the right, `false`
+    /// the left. Dragged, that side of every box selected moves with the pointer.
+    side: Option<bool>,
 }
 
 /// How far a press must travel before it is a drag, not a click (screen points).
@@ -429,7 +432,7 @@ fn dropped_copy(
     // Thai edition: a paragraph of several colours or sizes is copied as one, as text of the page.
     let runs = match target.kind {
         ObjectKind::Text => {
-            doc.text_blocks(page).get(target.index).map_or(Vec::new(), |b| crate::edit_text_ui::paragraph_runs(b, &doc.text_lines(page)))
+            doc.text_blocks(page).get(target.index).map_or(Vec::new(), |b| crate::edit_text_ui::copied_runs(b, &doc.text_lines(page)))
         }
         _ => Vec::new(),
     };
@@ -441,6 +444,113 @@ fn dropped_copy(
 
 fn screen(xf: &PageXform, info: &DocInfo, page: usize, object: &EditableObject) -> Rect {
     xf.user_rect(info, page, object.rect.map(|v| v as f32))
+}
+
+/// The least width (screen) a side drag leaves a box, as a paragraph's own edge does.
+const LEAST_SIDE_WIDTH: f32 = 12.0;
+
+/// Whether the objects selected together on `page` are text boxes whose sides move together
+/// (Thai edition): two or more, each a paragraph of the page or a text box added to it, none in a
+/// merged group (a group's frame is its own), on an upright page.
+fn sides_move_together(s: &ObjectSelection, info: &DocInfo, page: usize) -> bool {
+    s.page == Some(page)
+        && s.selected.len() > 1
+        && info.pages.get(page).is_some_and(|p| p.rotation == 0)
+        && !s.groups.iter().any(|g| g.len() > 1)
+        && s.selected.iter().all(|o| match o.target.kind {
+            ObjectKind::Text => true,
+            ObjectKind::Added => o.text.is_some(),
+            ObjectKind::Image => false,
+        })
+}
+
+/// `r` (screen) with its right (`right`) or left side at `x`, never narrower than
+/// [`LEAST_SIDE_WIDTH`].
+fn side_moved(r: Rect, right: bool, x: f32) -> Rect {
+    if right {
+        Rect::from_min_max(r.min, Pos2::new(x.max(r.left() + LEAST_SIDE_WIDTH), r.max.y))
+    } else {
+        Rect::from_min_max(Pos2::new(x.min(r.right() - LEAST_SIDE_WIDTH), r.min.y), r.max)
+    }
+}
+
+/// Where a side of the frame round `selected` dragged `dx` across (screen) puts that side of
+/// every box (Thai edition, as the owner asked): all at the frame's side, so the boxes end in
+/// line, however long each was before.
+fn side_target(xf: &PageXform, info: &DocInfo, page: usize, selected: &[EditableObject], right: bool, dx: f32) -> f32 {
+    let union = selected.iter().fold(Rect::NOTHING, |r, o| r.union(screen(xf, info, page, o)));
+    if right { union.right() + dx } else { union.left() + dx }
+}
+
+/// The frame round the objects selected together, `union` their boxes (screen), as drawn.
+fn selection_frame(union: Rect) -> Rect {
+    union.expand(4.0)
+}
+
+/// How far (screen) the frame's side has moved, dragged `dx` across, with smart guides (Thai
+/// edition, as the owner asked): the side snaps onto other boxes' edges and centres, the page's
+/// centre line, the grid and ruler guides, as a box's own edge does. A press that hasn't moved yet
+/// snaps nothing.
+fn snapped_side(ui: &egui::Ui, xf: &PageXform, info: &DocInfo, page: usize, selected: &[EditableObject], right: bool, dx: f32) -> f32 {
+    let from = selected.iter().fold(Rect::NOTHING, |r, o| r.union(screen(xf, info, page, o)));
+    if dx.abs() <= DRAG_SLOP || !from.is_positive() {
+        return dx;
+    }
+    let to = side_moved(from, right, side_target(xf, info, page, selected, right, dx));
+    let snapped = crate::content_ui::snap_resize(ui, xf.rect, from, to, Some(!right), None, false);
+    let side = |r: Rect| if right { r.right() } else { r.left() };
+    dx + side(snapped) - side(to)
+}
+
+/// Thai edition: the edit that puts the right (`right`) or left side of every text box selected
+/// together on `page` at `x` (screen) at once, as one step: a paragraph rewraps to its new width
+/// as its own edge dragged would, an added box takes its new width. `None` when nothing changes.
+fn sides_edit(doc: &Document, xf: &PageXform, page: usize, selected: &[EditableObject], right: bool, x: f32) -> Option<Edit> {
+    let info = &doc.info;
+    if !x.is_finite() {
+        return None;
+    }
+    let blocks = doc.text_blocks(page);
+    let added: Vec<&pdfcraft_engine::Added> = doc.added().iter().filter(|a| a.page == page).collect();
+    let mut edits = Vec::new();
+    for o in selected {
+        match o.target.kind {
+            ObjectKind::Text => {
+                let Some(l) = blocks.get(o.target.index).filter(|l| l.rotation == 0.0) else { continue };
+                let r = screen(xf, info, page, o);
+                let moved = side_moved(r, right, x);
+                let (from, to) = (crate::edit_text_ui::user_box(xf, info, page, r), crate::edit_text_ui::user_box(xf, info, page, moved));
+                if from != to {
+                    edits.push(crate::edit_text_ui::resized_block(page, o.target.index, l, false, from, to));
+                }
+            }
+            ObjectKind::Added => {
+                let Some(a) = added.get(o.target.index) else { continue };
+                let pdfcraft_engine::AddedContent::Text(t) = &a.content else { continue };
+                let r = crate::content_ui::screen_rect(xf, info, page, t.rect);
+                let moved = side_moved(r, right, x);
+                let (p0, p1) = (
+                    crate::content_ui::to_display(xf, info, page, moved.left_bottom()),
+                    crate::content_ui::to_display(xf, info, page, moved.right_top()),
+                );
+                let rect = [p0[0], t.rect[1], p1[0], t.rect[3]];
+                if rect.iter().all(|v| v.is_finite()) && rect != t.rect {
+                    edits.push(Edit::UpdateContent {
+                        page,
+                        index: o.target.index,
+                        content: pdfcraft_engine::AddedContent::Text(pdfcraft_engine::AddedText { rect, ..t.clone() }),
+                    });
+                }
+            }
+            ObjectKind::Image => {}
+        }
+    }
+    match edits.len() {
+        0 => None,
+        1 => edits.pop(),
+        // "Edit text" is an edit label already, so the history reads the same in every language.
+        _ => Some(Edit::Batch { label: "Edit text".into(), edits }),
+    }
 }
 
 /// A paragraph's left and right edges rewrap it (edit_text_ui), so a press there is not a
@@ -479,6 +589,23 @@ fn leave_single(view: &mut DocView) {
     view.block_drag = None;
 }
 
+/// A side of the frame round several text boxes let go `dx` (screen) from where it was pressed
+/// (Thai edition): every box selected takes that side at the frame's new side, as one step, and
+/// they stay selected.
+fn release_side(s: &mut ObjectSelection, (xf, page, doc): (&PageXform, usize, &Document), view: &mut DocView, right: bool, dx: f32) {
+    s.gesture = None;
+    // A press let go where it began changes nothing.
+    if view.pending_edit.is_none() && dx.abs() > DRAG_SLOP {
+        let x = side_target(xf, &doc.info, page, &s.selected, right, dx);
+        view.pending_edit = sides_edit(doc, xf, page, &s.selected, right, x);
+        // The boxes stay selected, found again by their text in the document the edit leaves,
+        // as after a restyle.
+        if view.pending_edit.is_some() {
+            s.keep_after_restyle();
+        }
+    }
+}
+
 /// A press already held on page objects (a move, a marquee, a Ctrl copy): it follows the pointer
 /// and ends on release.
 fn gesture_input(s: &mut ObjectSelection, cx: PageToolContext<'_>, view: &mut DocView, mut gesture: Gesture) -> bool {
@@ -490,7 +617,9 @@ fn gesture_input(s: &mut ObjectSelection, cx: PageToolContext<'_>, view: &mut Do
         gesture.now = p;
         // Smart guides (Thai edition): what is moved, or the copy dropped, snaps its centre
         // onto the page's centre lines.
-        if !gesture.marquee {
+        if let Some(right) = gesture.side {
+            gesture.now.x = snapped_side(ui, xf, info, page, &s.selected, right, p.x - gesture.start.x) + gesture.start.x;
+        } else if !gesture.marquee {
             let moved = match gesture.copy {
                 Some((_, rect)) => xf.user_rect(info, page, rect.map(|v| v as f32)),
                 None => s.selected.iter().fold(Rect::NOTHING, |r, o| r.union(screen(xf, info, page, o))),
@@ -499,6 +628,11 @@ fn gesture_input(s: &mut ObjectSelection, cx: PageToolContext<'_>, view: &mut Do
                 gesture.now = gesture.start + crate::content_ui::snap_to_centre(ui, xf.rect, moved, p - gesture.start);
             }
         }
+    }
+    if !down && let Some(right) = gesture.side {
+        let page_cx = (xf, page, doc);
+        release_side(s, page_cx, view, right, gesture.now.x - gesture.start.x);
+        return true;
     }
     if !down {
         if let Some((target, rect)) = gesture.copy {
@@ -603,7 +737,9 @@ fn gesture_input(s: &mut ObjectSelection, cx: PageToolContext<'_>, view: &mut Do
     } else {
         s.gesture = Some(gesture);
     }
-    let icon = if gesture.marquee {
+    let icon = if gesture.side.is_some() {
+        egui::CursorIcon::ResizeHorizontal
+    } else if gesture.marquee {
         egui::CursorIcon::Crosshair
     } else if gesture.copy.is_some() {
         egui::CursorIcon::Copy
@@ -642,6 +778,13 @@ pub(crate) fn hit(view: &DocView, xf: &PageXform, info: &DocInfo, page: usize, o
         return None;
     }
     let s = &view.objects;
+    // A side of the frame round several text boxes moves that side of all of them (Thai edition).
+    if sides_move_together(s, info, page)
+        && let Some(right) =
+            crate::edit_text_ui::side_at(selection_frame(s.selected.iter().fold(Rect::NOTHING, |r, o| r.union(screen(xf, info, page, o)))), p)
+    {
+        return Some(Hit::new(Owner::Objects { part: ObjectsPart::Side(right) }, Layer::Handle, egui::CursorIcon::ResizeHorizontal));
+    }
     // The edge of one selected paragraph stays its rewrap handle.
     let edge = s.selected.len() == 1 && s.selected.first().is_some_and(|o| on_text_edge(xf, info, page, o, p));
     if s.page == Some(page)
@@ -828,7 +971,7 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
         {
             // Ctrl on text or a picture: a click toggles it on release, a drag drops a copy (Thai
             // edition).
-            s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: true, copy: Some((object.target, object.rect)) });
+            s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: true, copy: Some((object.target, object.rect)), side: None });
         } else if let Some(object) = hit {
             if s.selected.iter().any(|o| o.target == object.target) {
                 s.remove_with_group(doc, page, object.target);
@@ -838,7 +981,7 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
                 s.notice = Some(tl!("Select at most 1000 objects at a time.").into());
             }
         } else {
-            s.gesture = Some(Gesture { start: p, now: p, marquee: true, additive: true, copy: None });
+            s.gesture = Some(Gesture { start: p, now: p, marquee: true, additive: true, copy: None, side: None });
         }
         leave_single(view);
         view.current = page;
@@ -846,8 +989,12 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
     }
     // The selection moves; the frame of the paragraph open for typing selects its box (for the
     // arrow keys) and moves it.
+    if let Some(Owner::Objects { part: ObjectsPart::Side(right) }) = owner {
+        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None, side: Some(right) });
+        return true;
+    }
     if owner == Some(Owner::Objects { part: ObjectsPart::Selection }) && !resp.double_clicked() {
-        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None });
+        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None, side: None });
         return true;
     }
     if owner == Some(Owner::Objects { part: ObjectsPart::Frame })
@@ -857,7 +1004,7 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
         s.clear();
         s.page = Some(page);
         s.selected.push(object.clone());
-        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None });
+        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None, side: None });
         leave_single(view);
         view.current = page;
         return true;
@@ -880,7 +1027,7 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
         leave_single(view);
         s.page = Some(page);
         s.selected.push(object.clone());
-        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None });
+        s.gesture = Some(Gesture { start: p, now: p, marquee: false, additive: false, copy: None, side: None });
         s.took_press = Some(page);
         view.current = page;
         return true;
@@ -892,7 +1039,7 @@ fn input(s: &mut ObjectSelection, cx: PageToolContext<'_>, press: PagePress, vie
     }
     leave_single(view);
     s.page = Some(page);
-    s.gesture = Some(Gesture { start: p, now: p, marquee: true, additive: false, copy: None });
+    s.gesture = Some(Gesture { start: p, now: p, marquee: true, additive: false, copy: None, side: None });
     view.current = page;
     true
 }
@@ -1354,12 +1501,16 @@ pub(crate) fn paint(painter: &egui::Painter, xf: &PageXform, page: usize, info: 
         return;
     }
     // A Ctrl+drag leaves the selection in place; the copy it drops is drawn below.
-    let delta = selection.gesture.filter(|g| !g.marquee && g.copy.is_none()).map_or(egui::Vec2::ZERO, |g| g.now - g.start);
+    let delta = selection.gesture.filter(|g| !g.marquee && g.copy.is_none() && g.side.is_none()).map_or(egui::Vec2::ZERO, |g| g.now - g.start);
+    // A side dragged (Thai edition): every box shows with that side where the pointer has it.
+    let side =
+        selection.gesture.and_then(|g| g.side.map(|right| (right, side_target(xf, info, page, &selection.selected, right, g.now.x - g.start.x))));
     let mut union = Rect::NOTHING;
     // A paragraph of a merged group (Thai edition) is drawn faintly inside its group's frame.
     let grouped = |t: &ObjectTarget| selection.groups.iter().any(|g| g.len() > 1 && g.contains(t));
     for object in &selection.selected {
         let rect = screen(xf, info, page, object).translate(delta);
+        let rect = side.map_or(rect, |(right, x)| side_moved(rect, right, x));
         painter.rect_filled(rect, 0.0, BLUE.gamma_multiply(0.05));
         // A paragraph of a merged group shows only inside its group's one frame (Thai edition).
         if !grouped(&object.target) {
@@ -1380,11 +1531,24 @@ pub(crate) fn paint(painter: &egui::Painter, xf: &PageXform, page: usize, info: 
         }
     }
     if selection.selected.len() > 1 && !whole_group {
-        painter.rect_stroke(union.expand(4.0), 0.0, Stroke::new(1.0, BLUE.gamma_multiply(0.7)), egui::StrokeKind::Outside);
+        painter.rect_stroke(selection_frame(union), 0.0, Stroke::new(1.0, BLUE.gamma_multiply(0.7)), egui::StrokeKind::Outside);
+        // Its sides' grips (Thai edition), as a single box has: dragged, each moves that side of
+        // all of them.
+        if sides_move_together(selection, info, page) && selection.gesture.is_none_or(|g| g.side.is_some()) {
+            let frame = selection_frame(union);
+            for h in [frame.left_center(), frame.right_center()] {
+                painter.circle(h, 3.5, egui::Color32::WHITE, Stroke::new(1.5, BLUE));
+            }
+        }
     }
     if selection.gesture.is_some_and(|g| !g.marquee && g.copy.is_none() && g.start.distance(g.now) > DRAG_SLOP) && union.is_positive() {
-        crate::content_ui::paint_guides(painter, xf.rect, union.translate(-delta), union);
-        if let Some(g) = selection.gesture {
+        // A side dragged lines up from the frame as it was, so the boxes selected aren't guides.
+        let from = match side {
+            Some(_) => selection.selected.iter().fold(Rect::NOTHING, |r, o| r.union(screen(xf, info, page, o))),
+            None => union.translate(-delta),
+        };
+        crate::content_ui::paint_guides(painter, xf.rect, from, union);
+        if let Some(g) = selection.gesture.filter(|g| g.side.is_none()) {
             crate::content_ui::paint_offset(painter, xf, g.now, delta);
         }
     }

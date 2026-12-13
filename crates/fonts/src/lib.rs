@@ -28,15 +28,19 @@ pub use craft::{
     document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts, document_thai_font, ui_arabic_fonts, ui_chinese_fonts,
     ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts, ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts,
 };
-pub use installed::{InstalledFamily, face_data, installed_face, installed_families, installed_family, installed_family_like, plain_family};
+pub use installed::{
+    InstalledFamily, face_data, installed_face, installed_face_style, installed_families, installed_family, installed_family_like, plain_family,
+    plain_family_candidates,
+};
 pub use plan::{MAX_PLAN_GLYPHS, MAX_TYPE3_GLYPHS, PlannedType3, TextPlan};
 pub use script::{
     GlyphError, GlyphOutline, INTER_REGULAR, MAX_SIGNATURE_CHARS, ScriptOutline, craft_glyph, face_has, japanese_glyph, japanese_glyph_from,
     script_missing, script_outline,
 };
 pub use shaping::{
-    FaceMetrics, ShapedCluster, ShapedScript, arabic_glyph, arabic_has, document_family_font, face_glyph, face_has as script_face_has, face_metrics,
-    family_face, family_face_styled, hebrew_has, shape_arabic, shape_face, shape_hebrew, shape_thai, shaped_glyph, thai_has,
+    FaceMetrics, ShapedCluster, ShapedScript, arabic_glyph, arabic_has, document_family_font, document_family_style, face_glyph,
+    face_has as script_face_has, face_metrics, family_face, family_face_styled, hebrew_has, shape_arabic, shape_face, shape_hebrew, shape_thai,
+    shaped_glyph, thai_has,
 };
 pub use std14::{Match as Std14Match, Std14};
 

@@ -47,6 +47,9 @@ pub struct TextBlock {
     /// box was dragged to a size of its own: from its first line's left and top, never smaller
     /// than its text. Its text wraps at the box's width. `None`: the box is the text's.
     pub frame: Option<[f64; 4]>,
+    /// Its box remembers it justified (Thai edition: `/PCBox /A 3`): a rewrite that asks for no
+    /// alignment keeps it so, and the editor shows it.
+    pub justified: bool,
 }
 
 impl TextBlock {
@@ -79,6 +82,16 @@ impl TextBlock {
                 _ => Some(l),
             })
             .map_or(0.0, TextLine::rise)
+    }
+
+    /// Thai edition: one line that a rewrite wrapped, every row after its first one of this app's
+    /// own wraps (`/PCSoft`), in no box of its own. It is laid out again as the one line it is, up
+    /// to the page's margin: taken as a paragraph of its rows, it wrapped at its first row, which
+    /// the wrap had left shorter, and the words wrapped never came back up when it got shorter.
+    pub(crate) fn one_wrapped_line(&self, lines: &[TextLine]) -> bool {
+        self.frame.is_none()
+            && self.rows.len() > 1
+            && self.rows.iter().skip(1).all(|row| row.first().and_then(|i| lines.get(*i)).is_some_and(|l| l.soft_break && !l.hard_break))
     }
 
     pub fn edited_spans(&self, draft: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -260,11 +273,17 @@ impl TextBlock {
     fn char_sources(&self) -> Vec<usize> {
         let mut original = Vec::with_capacity(self.editor_text.len());
         let mut span = 0;
-        for (byte, _) in self.editor_text.char_indices() {
+        for (byte, ch) in self.editor_text.char_indices() {
             while self.spans.get(span).is_some_and(|(r, _)| byte >= r.end) {
                 span += 1;
             }
-            original.push(self.spans.get(span).or_else(|| self.spans.last()).map_or(0, |(_, i)| *i));
+            // A space between two parts that the page doesn't draw (Thai edition: a justified row
+            // is laid out word by word) keeps the part before it, as it does where it is drawn (a
+            // row set left draws it at the end of that part). It took the next part's look, and
+            // each change of alignment moved it from one part to the other.
+            let between = self.spans.get(span).is_none_or(|(r, _)| byte < r.start);
+            let before = span.checked_sub(1).and_then(|i| self.spans.get(i)).filter(|_| between && ch.is_whitespace() && ch != '\n');
+            original.push(before.or_else(|| self.spans.get(span)).or_else(|| self.spans.last()).map_or(0, |(_, i)| *i));
         }
         original
     }
@@ -375,33 +394,75 @@ pub fn block_overlapping(blocks: &[TextBlock], rect: [f64; 4]) -> Option<usize> 
 
 /// The paragraphs on a page (0-based).
 pub fn text_blocks(doc: &Document, page: usize) -> Result<Vec<TextBlock>, EditError> {
-    let lines = text_lines(doc, page)?;
-    let mut blocks = group_blocks(&lines);
-    // Which carry an underline of PdfCraft's (Thai edition): only looked for on pages that have one.
+    text_blocks_of_lines(doc, page, &text_lines(doc, page)?)
+}
+
+/// [`text_blocks`] of `page` from its `lines` as [`text_lines`] read them (Thai edition), for a
+/// caller that holds them already.
+pub fn text_blocks_of_lines(doc: &Document, page: usize, lines: &[TextLine]) -> Result<Vec<TextBlock>, EditError> {
+    let mut blocks = group_blocks(lines);
+    // Which are underlined (Thai edition): by PdfCraft's tagged underline, or by a rule another
+    // program drew under them, as Word does. Only looked for on pages that have either.
     let p = page_dict(doc, page)?;
     let streams = content_streams(doc, &p.dict)?;
-    if streams.iter().any(|s| s.data.windows(11).any(|w| w == b"PCUnderline")) {
-        let ops = crate::text::joined(&streams).parse().ops;
+    let tagged = streams.iter().any(|s| s.data.windows(11).any(|w| w == b"PCUnderline"));
+    let ops = crate::text::joined(&streams).parse().ops;
+    let drawn = super::underline::drawn_rules(&ops, lines);
+    if tagged || !drawn.is_empty() {
         for block in &mut blocks {
             let members: Vec<&TextLine> = block.lines.iter().filter_map(|i| lines.get(*i)).collect();
-            block.underlined = !super::underline::own_underlines(&ops, &members).is_empty();
+            block.underlined =
+                super::underline::shows_drawn(&drawn, &members) || !super::underline::underlines_with(&ops, &drawn, &members).is_empty();
             if block.underlined {
-                block.underlined_parts = underlined_in_editor(block, &lines, &ops);
+                block.underlined_parts = underlined_in_editor(block, lines, &ops, &drawn);
             }
         }
     }
+    mark_set_justified(doc, &p.dict, &mut blocks, lines);
     Ok(blocks)
+}
+
+/// Thai edition: paragraphs a word processor justified (its rows drawn word by word with wide
+/// gaps) are [`TextBlock::justified`] too, as an edit keeps them ([`super::source_justified`]):
+/// Format text shows Justify for them, and its preview spreads their rows as the change will.
+fn mark_set_justified(doc: &Document, page: &super::Dict, blocks: &mut [TextBlock], lines: &[TextLine]) {
+    let fonts = page.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| r.get(b"Font").and_then(|f| doc.dict(f))).unwrap_or_default();
+    // Each font's space worked out once for the page.
+    let mut spaces: HashMap<String, f64> = HashMap::new();
+    // Not a paragraph in a box of its own (`/PCBox`, which an edit writes): its box says how its
+    // text is aligned, justified or not. Read from its gaps, a row of Thai set left (few spaces,
+    // gaps between its letters) showed as justified, and Justify clicked took it off, to the left.
+    for block in blocks.iter_mut().filter(|b| !b.justified && !b.invisible && b.frame.is_none()) {
+        let Some(first) = block.lines.first().and_then(|i| lines.get(*i)) else { continue };
+        let em = first.origin.state.font.as_ref().map_or(first.size, |(_, size)| *size) * first.origin.k;
+        let space = *spaces.entry(first.font.clone()).or_insert_with(|| {
+            fonts
+                .get(first.font.as_bytes())
+                .and_then(|f| doc.dict(f))
+                .map_or(0.0, |font| super::source_space(doc, &fonts, &super::Metrics::from_dict(doc, &font)))
+        });
+        block.justified = super::source_justified(block, lines, em, space);
+    }
 }
 
 /// Thai edition: the parts of `block`'s editor text drawn with PdfCraft's underline, from each of
 /// its lines' underlined parts placed where that line's text is in its span.
-fn underlined_in_editor(block: &TextBlock, lines: &[TextLine], ops: &[Op]) -> Vec<std::ops::Range<usize>> {
+fn underlined_in_editor(block: &TextBlock, lines: &[TextLine], ops: &[Op], drawn: &[super::underline::Drawn]) -> Vec<std::ops::Range<usize>> {
     let mut out: Vec<std::ops::Range<usize>> = Vec::new();
     for (span, index) in &block.spans {
         let (Some(line), Some(shown)) = (lines.get(*index), block.editor_text.get(span.clone())) else { continue };
-        for part in super::underline::underlined_parts(ops, line) {
-            let Some(piece) = line.text.get(part).map(str::trim).filter(|p| !p.is_empty()) else { continue };
-            let Some(at) = shown.find(piece) else { continue };
+        // The span shows the line's text from its first letter: a part's place in it is its place
+        // in the line (Thai edition). Found by its text, the part of "abab" underlined at 2..4
+        // read as 0..2, the first "ab".
+        let lead = line.text.len() - line.text.trim_start().len();
+        for part in super::underline::underlined_parts_with(ops, drawn, line) {
+            let Some(raw) = line.text.get(part.clone()) else { continue };
+            let piece = raw.trim();
+            if piece.is_empty() {
+                continue;
+            }
+            let own = (part.start + (raw.len() - raw.trim_start().len())).checked_sub(lead);
+            let Some(at) = own.filter(|&at| shown.get(at..at + piece.len()) == Some(piece)).or_else(|| shown.find(piece)) else { continue };
             let range = span.start + at..span.start + at + piece.len();
             match out.last_mut() {
                 Some(last) if block.editor_text.get(last.end..range.start).is_some_and(|gap| gap.trim().is_empty()) => last.end = range.end,
@@ -448,7 +509,8 @@ pub fn clear_block(doc: &mut Document, page: usize, block: usize) -> Result<(), 
     }
     // Its underline goes from behind the editor too (Thai edition).
     // And those of the copies drawn over it, whose text goes with it.
-    let mut underlines: std::collections::HashSet<usize> = super::underline::indexes(&super::underline::own_underlines(&ops, &targets)).collect();
+    let mut underlines: std::collections::HashSet<usize> =
+        super::underline::indexes(&super::underline::own_underlines(&ops, &lines, &targets)).collect();
     underlines.extend(super::rewrite::coincident_underlines(&ops, &lines, &targets));
     let data = splice(&pieces, &ops, |i| patches.remove(&i).map_or((Vec::new(), !underlines.contains(&i)), |v| (v, false)));
     let contents = rewritten_contents(doc, &streams, data)?;
@@ -639,6 +701,9 @@ pub struct BlockStyle {
     /// other words' ink reaching into the box recognition gave this one (a tone mark of the line
     /// below), which covering the box had hidden.
     pub cover_keep: Vec<[f64; 4]>,
+    /// The content below follows the paragraph when the rewrite makes it taller or shorter (Thai
+    /// edition; see [`crate::text::follow_paragraph`]). Off: everything else stays where it is.
+    pub push_below: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

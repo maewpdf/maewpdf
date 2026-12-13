@@ -160,10 +160,25 @@ pub(crate) fn form_edit_pages(
     (changed_pages, unbaked)
 }
 
+/// Thai edition: a paragraph edited in the app takes the content below it along when it gets
+/// taller or shorter (`BlockStyle::push_below`), so its new rows don't draw over the next
+/// paragraph; scripts and the automation tools ask for it themselves.
+fn pushing_below(edit: Edit) -> Edit {
+    match edit {
+        Edit::EditTextBlock { page, block, text, mut style } => {
+            style.push_below = true;
+            Edit::EditTextBlock { page, block, text, style }
+        }
+        Edit::Batch { label, edits } => Edit::Batch { label, edits: edits.into_iter().map(pushing_below).collect() },
+        other => other,
+    }
+}
+
 impl PdfCraftApp {
     /// Apply an edit to the active document. Returns `true` on success; failures are shown.
     pub fn apply_edit(&mut self, edit: Edit) -> bool {
         let Some((i, id)) = self.active_ids() else { return false };
+        let edit = pushing_below(edit);
         let label = edit.label();
         let target_arrange_image = match &edit {
             Edit::EditPageImage { page, index, change: pdfcraft_engine::ImageEdit::Arrange(_) } => {
@@ -293,6 +308,14 @@ impl PdfCraftApp {
                     .unwrap_or_default();
                 if let Some(message) = crate::restyle::missing_font_message(&missing) {
                     self.notify(message);
+                }
+                // A paragraph grew but what is below it couldn't move down (Thai edition): said, not
+                // silent, so its rows drawing over the next ones aren't a surprise.
+                if self.session.get(id).is_some_and(|d| !d.push_blocked.is_empty()) {
+                    self.notify(
+                        tl!("The text got longer, but what is below it couldn't move down: a line, a shape or a form field is in the way, or the page ends. Move it yourself if they overlap.")
+                            .to_string(),
+                    );
                 }
                 let out = self.session.take_js_output(id);
                 self.handle_js(id, out);

@@ -232,7 +232,7 @@ impl FieldFont {
     }
 
     /// The standard font, bold and italic a `/DA` resource or base font name stands for.
-    fn of_standard(name: &str) -> Option<(FieldFont, bool, bool)> {
+    pub(crate) fn of_standard(name: &str) -> Option<(FieldFont, bool, bool)> {
         [FieldFont::Helvetica, FieldFont::Times, FieldFont::Courier].into_iter().find_map(|f| {
             [(false, false), (true, false), (false, true), (true, true)].into_iter().find_map(|(b, i)| {
                 let (res, base) = f.standard(b, i)?;

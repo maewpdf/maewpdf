@@ -292,7 +292,9 @@ fn rgb_of(c: Color32) -> Rgb {
 
 /// One round swatch; `on` rings it as the current colour.
 fn swatch(ui: &mut egui::Ui, c: Rgb, on: bool, tooltip: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    // Dragging too, so a press that slides a little before the release still picks it
+    // ([`chosen`]).
+    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
     ui.painter().circle_filled(r.center(), 9.0, color32(c));
     ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(1.0, Color32::from_black_alpha(40)));
@@ -300,6 +302,13 @@ fn swatch(ui: &mut egui::Ui, c: Rgb, on: bool, tooltip: &str) -> egui::Response 
         ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.5, SELECT_BLUE));
     }
     resp.tip(tooltip)
+}
+
+/// A swatch clicked, or pressed and let go on it after the pointer slid a few points (Thai
+/// edition): egui counts a press that moves more than a click's few points as a drag, so a hand
+/// still moving as it clicked picked nothing, and a colour only took once the pointer rested.
+fn chosen(resp: &egui::Response) -> bool {
+    resp.clicked() || resp.drag_stopped() && resp.contains_pointer()
 }
 
 /// The "+" swatch that opens "Other colour…": a ring with a plus, the size of a swatch.
@@ -344,7 +353,7 @@ pub fn swatch_grid_hover(ui: &mut egui::Ui, current: Option<Rgb>, hovered: &mut 
             if resp.hovered() {
                 *hovered = Some(*c);
             }
-            if resp.clicked() {
+            if chosen(&resp) {
                 picked = Some(*c);
             }
             if i == 4 && other_colour_swatch(ui, open).clicked() {
@@ -368,7 +377,7 @@ pub fn swatch_grid_hover(ui: &mut egui::Ui, current: Option<Rgb>, hovered: &mut 
                 if resp.hovered() {
                     *hovered = Some(*c);
                 }
-                if resp.clicked() {
+                if chosen(&resp) {
                     picked = Some(*c);
                 }
             }

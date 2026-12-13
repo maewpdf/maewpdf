@@ -11,6 +11,10 @@ mod mark_transactions;
 #[path = "resize_tests.rs"]
 mod resize_tests;
 
+// Thai edition: letters restyled one by one in every kind of font.
+#[path = "letter_sweep_tests.rs"]
+mod letter_sweep;
+
 /// Three pages: an upright page with content that leaves the graphics state changed (an
 /// unbalanced `cm`), a page rotated 90° and one with inherited, shared resources.
 fn fixture() -> Document {
@@ -3485,6 +3489,90 @@ fn a_long_draft_in_a_font_without_a_space_works_out_the_space_width_once() {
     assert!(calls <= 8, "the space width was worked out {calls} times for {} characters", draft.len());
 }
 
+/// Thai edition: a rewrite given the page's lines as just read doesn't read them again, and
+/// writes what a rewrite reading them itself writes. Read twice, a long page spent a sixth of a
+/// second of each edit on them.
+#[test]
+fn a_rewrite_given_the_lines_reads_the_page_once() {
+    let content = "BT /F1 12 Tf 72 700 Td (Hello there) Tj ET BT /F1 12 Tf 72 600 Td (Below) Tj ET";
+    let style = text::BlockStyle { color: Some([1.0, 0.0, 0.0]), ..Default::default() };
+    let built = || text::METRICS_BUILT.with(std::cell::Cell::get);
+    let mut own = text_page(content);
+    let before = built();
+    text::rewrite_block(&mut own, 0, 0, Some("Hello there"), &style).unwrap();
+    let reading_itself = built() - before;
+    let mut given = text_page(content);
+    let lines = text::text_lines(&given, 0).unwrap();
+    let before = built();
+    crate::rewrite_block_with_lines(&mut given, 0, 0, lines, Some("Hello there"), &style).unwrap();
+    let with_lines = built() - before;
+    assert!(with_lines < reading_itself, "the page read again: {with_lines} font readings, {reading_itself} reading it itself");
+    let shown = |doc: &Document| {
+        text::text_lines(doc, 0).unwrap().into_iter().map(|l| (l.text, l.color, l.rect.map(|v| (v * 100.0).round()))).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&given), shown(&own));
+}
+
+/// Thai edition: finding the space width of a font without one reads in full only the fonts of its
+/// family (by name first). Reading every font of a page of many, its widths and maps, took a
+/// quarter of a second of each edit on a much edited page.
+#[test]
+fn the_space_width_of_a_font_without_one_reads_only_its_family() {
+    let mut doc =
+        text_page("BT /F3 12 Tf 72 700 Td <0177031602E001FB03050255> Tj ET          BT /F3 12 Tf 72 686 Td <008D0266035402FE01FB030503E6> Tj ET");
+    let program = doc.add(Object::Stream(Stream::flate(Dict::new(), include_bytes!("../../../assets/fonts/Inter-Regular.ttf"))));
+    let unicode = doc.add(Object::Stream(Stream::flate(
+        Dict::new(),
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange 12 beginbfchar <0177> <0050> <0316> <006F> <02E0> <006C>           <01FB> <0061> <0305> <006E> <0255> <0064> <008D> <0047> <0266> <0065> <0354> <0072> <02FE> <006D> <03E6> <0079>           <1000> <007A> endbfchar",
+    )));
+    let widths: Vec<Object> =
+        [(0x8D, 746), (0x177, 639), (0x1FB, 551), (0x255, 612), (0x266, 583), (0x2E0, 242), (0x2FE, 876), (0x305, 591), (0x316, 600)]
+            .into_iter()
+            .chain([(0x354, 376), (0x3E6, 515)])
+            .flat_map(|(cid, width)| [Object::Int(cid), Object::Array(vec![Object::Int(width)])])
+            .collect();
+    let descriptor = Dict::from_iter([
+        (b"Type".to_vec(), Object::name("FontDescriptor")),
+        (b"FontName".to_vec(), Object::name("BAAAAA+SampleSans")),
+        (b"Flags".to_vec(), Object::Int(32)),
+        (b"FontFile2".to_vec(), Object::Ref(program)),
+    ]);
+    let cid_font = Dict::from_iter([
+        (b"Type".to_vec(), Object::name("Font")),
+        (b"Subtype".to_vec(), Object::name("CIDFontType2")),
+        (b"BaseFont".to_vec(), Object::name("BAAAAA+SampleSans")),
+        (b"CIDToGIDMap".to_vec(), Object::name("Identity")),
+        (b"DW".to_vec(), Object::Int(562)),
+        (b"W".to_vec(), Object::Array(widths)),
+        (b"FontDescriptor".to_vec(), Object::Dict(descriptor)),
+    ]);
+    let font = Dict::from_iter([
+        (b"Type".to_vec(), Object::name("Font")),
+        (b"Subtype".to_vec(), Object::name("Type0")),
+        (b"BaseFont".to_vec(), Object::name("BAAAAA+SampleSans")),
+        (b"Encoding".to_vec(), Object::name("Identity-H")),
+        (b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(cid_font)])),
+        (b"ToUnicode".to_vec(), Object::Ref(unicode)),
+    ]);
+    let p = pdfcraft_model::pages(&doc)[0].obj;
+    // Forty more fonts of other families, as a much edited page has.
+    let mut fonts = Dict::from_iter([(b"F3".to_vec(), Object::Dict(font))]);
+    for i in 0..40 {
+        let other = Dict::from_iter([
+            (b"Type".to_vec(), Object::name("Font")),
+            (b"Subtype".to_vec(), Object::name("Type1")),
+            (b"BaseFont".to_vec(), Object::name(&format!("Other{i}"))),
+        ]);
+        fonts.set(format!("G{i}").into_bytes(), Object::Dict(other));
+    }
+    doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
+    text::SOURCE_SPACE_FONTS_READ.with(|c| c.set(0));
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    let read = text::SOURCE_SPACE_FONTS_READ.with(std::cell::Cell::get);
+    assert_eq!(blocks.len(), 1);
+    assert!(read <= 1, "{read} fonts read in full for the space width");
+}
+
 #[test]
 fn a_subset_keeps_its_font_for_glyphs_left_to_the_default_width() {
     let doc = skia_subset_page();
@@ -6280,6 +6368,204 @@ fn recolouring_a_paragraph_in_a_shared_text_object_keeps_order_and_nesting() {
         }
     }
     assert!(!red.is_empty(), "{ops:?}");
+}
+
+/// A one-line paragraph widened and justified fills the new width (Thai edition): it has no
+/// last line to leave short.
+#[test]
+fn a_justified_one_line_paragraph_fills_its_width() {
+    let mut doc = text_page("BT /F1 10 Tf 100 700 Td (One two three four) Tj ET");
+    let before = text::text_blocks(&doc, 0).unwrap()[0].rect;
+    let width = (before[2] - before[0]) + 60.0;
+    let style = text::BlockStyle { width: Some(width), align: Some(added::Align::Justify), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!((lines[0].rect[2] - (before[0] + width)).abs() < 1.0, "{:?} ends at {} not {}", lines[0].text, lines[0].rect[2], before[0] + width);
+}
+
+/// Justified stays justified (Thai edition): its box remembers it, so a later edit that asks for
+/// no alignment (a colour, a part made bold) still fills the width, and the paragraph says so.
+#[test]
+fn a_justified_paragraph_stays_justified_when_restyled() {
+    let mut doc = text_page("BT /F1 10 Tf 100 700 Td (One two three four) Tj ET");
+    let before = text::text_blocks(&doc, 0).unwrap()[0].rect;
+    let right = before[2] + 60.0;
+    let style = text::BlockStyle { width: Some(right - before[0]), align: Some(added::Align::Justify), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    let mut doc = reopen(&doc);
+    assert!(text::text_blocks(&doc, 0).unwrap()[0].justified);
+    // Colour on "two" only: the styled path, no alignment asked for.
+    let range = crate::RangeStyle {
+        range: 4..7,
+        family: None,
+        resource: None,
+        size: None,
+        color: Some([1.0, 0.0, 0.0]),
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    let style = text::BlockStyle { ranges: vec![range], ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some("One two three four"), &style).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let end = lines.iter().map(|l| l.rect[2]).fold(f64::MIN, f64::max);
+    assert!((end - right).abs() < 1.0, "ends at {end}, not {right}: {lines:?}");
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    assert!(blocks[0].justified, "{blocks:?}");
+}
+
+/// A row a word processor justified, drawn word by word with wide gaps, stays justified when its
+/// text is edited (Thai edition): plain spaces would pull it in from its right edge.
+#[test]
+fn a_row_set_justified_word_by_word_stays_justified_when_edited() {
+    let src = "BT /F1 10 Tf 100 700 Td (One) Tj 40 0 Td (two) Tj 40 0 Td (three) Tj 40 0 Td (four) Tj ET";
+    let mut doc = text_page(src);
+    let before = text::text_blocks(&doc, 0).unwrap()[0].clone();
+    assert_eq!(before.text, "One two three four");
+    // Read as justified (Thai edition), so Format text shows Justify for it and previews it so.
+    assert!(before.justified);
+    text::rewrite_block(&mut doc, 0, 0, Some("One two three fours"), &text::BlockStyle::default()).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!((lines[0].rect[2] - before.rect[2]).abs() < 1.0, "{:?} ends at {} not {}", lines[0].text, lines[0].rect[2], before.rect[2]);
+    // Plain spacing stays plain.
+    let mut doc = text_page("BT /F1 10 Tf 100 700 Td (One two three four) Tj ET");
+    assert!(!text::text_blocks(&doc, 0).unwrap()[0].justified);
+    let before = text::text_blocks(&doc, 0).unwrap()[0].rect;
+    text::rewrite_block(&mut doc, 0, 0, Some("One two three"), &text::BlockStyle::default()).unwrap();
+    let after = text::text_lines(&doc, 0).unwrap()[0].rect;
+    assert!(after[2] < before[2] - 10.0, "{after:?} vs {before:?}");
+}
+
+/// Thai edition: a row that a word made larger wrapped (its last words on a row of their own)
+/// joins up again when that word is made small again. The wrap had left its first row shorter,
+/// and the next edit wrapped at that shorter row as the paragraph's width, so the words wrapped
+/// could never come back (owner's report, 2026-12-12: "แพทย์ และ" stayed below).
+#[test]
+fn words_a_larger_word_wrapped_come_back_when_it_is_small_again() {
+    let row = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar";
+    let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td ({row}) Tj ET"));
+    let sized = |size: f64| text::BlockStyle {
+        ranges: vec![text::RangeStyle {
+            range: 0..5,
+            family: None,
+            resource: None,
+            size: Some(size),
+            color: None,
+            underline: None,
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        }],
+        ..Default::default()
+    };
+    let rows = |doc: &Document| text::text_blocks(doc, 0).unwrap()[0].rows.len();
+    assert_eq!(rows(&doc), 1);
+    for (size, expect) in [(28.0, 2), (16.0, 1)] {
+        let b = text::text_blocks(&doc, 0).unwrap()[0].clone();
+        text::rewrite_block(&mut doc, 0, 0, Some(&b.text), &sized(size)).unwrap();
+        let after = text::text_blocks(&doc, 0).unwrap()[0].clone();
+        assert_eq!(after.rows.len(), expect, "at {size} pt: {:?} {:?}", after.editor_text, after.rect);
+    }
+}
+
+/// Thai edition: a space between two parts that the page doesn't draw (a justified row is laid
+/// out word by word) keeps the look of the word before it, as it does where it is drawn (a row set
+/// left draws it at the end of that word's part). It took the next part's: each change of
+/// alignment moved it from one part to the other, its font and size with it.
+#[test]
+fn an_undrawn_space_between_parts_keeps_the_part_before_it() {
+    let doc = text_page("BT /F1 12 Tf 72 700 Td (Hello) Tj ET BT /F1 16 Tf 106 700 Td (World) Tj ET");
+    let block = text::text_blocks(&doc, 0).unwrap()[0].clone();
+    assert_eq!(block.editor_text, "Hello World");
+    let spans = block.edited_spans(&block.editor_text);
+    let of = |byte: usize| spans.iter().find(|(r, _)| r.contains(&byte)).map(|(_, line)| *line);
+    assert_ne!(of(0), of(6), "two parts: {spans:?}");
+    assert_eq!(of(5), of(0), "the space keeps the part before it: {spans:?}");
+}
+
+/// Thai edition: a paragraph whose box says how its text is aligned (`/PCBox`, written by an
+/// edit) reads as that, not as justified from the gaps between its words: set left, a row of Thai
+/// (few spaces, and gaps between its letters) read back as justified, Format text showed Justify,
+/// and clicking Justify took it off, to the left, so it could never be justified again.
+#[test]
+fn a_row_its_box_says_is_left_aligned_is_not_read_as_justified() {
+    let gaps = "BT /F1 10 Tf 100 700 Td (One) Tj 40 0 Td (two) Tj 40 0 Td (three) Tj 40 0 Td (four) Tj ET";
+    let doc = text_page(&format!("/PCBox <</W 300/H 12>> BDC {gaps} EMC"));
+    let block = text::text_blocks(&doc, 0).unwrap()[0].clone();
+    assert_eq!(block.text, "One two three four");
+    assert!(!block.justified, "its box says left");
+    let doc = text_page(&format!("/PCBox <</W 300/H 12/A 3>> BDC {gaps} EMC"));
+    assert!(text::text_blocks(&doc, 0).unwrap()[0].justified, "its box says justified");
+}
+
+/// Thai edition: a justified paragraph of the page in Thai, which has no spaces between its
+/// words, fills its rows letter by letter, each letter keeping its marks. Only spaces were
+/// stretched, so its rows stopped where their words did.
+#[test]
+fn a_justified_thai_paragraph_without_spaces_fills_its_rows() {
+    if pdfcraft_fonts::document_thai_font().is_none() {
+        eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR)");
+        return;
+    }
+    let mut doc = text_page("BT /F1 10 Tf 100 700 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET");
+    let right = text::text_blocks(&doc, 0).unwrap()[0].rect[2];
+    let thai = "กินข้าวที่บ้านกับแม่ทุกวันกินข้าวที่บ้านกับแม่ทุกวันกินข้าวที่บ้านกับแม่ทุกวันกินข้าวที่บ้านกับแม่ทุกวัน";
+    let style = text::BlockStyle { align: Some(added::Align::Justify), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some(thai), &style).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert!(lines.len() >= 2, "{lines:?}");
+    for l in &lines[..lines.len() - 1] {
+        assert!((l.rect[2] - right).abs() < 1.0, "{:?} ends at {} not {right}", l.text, l.rect[2]);
+    }
+    let all: String = lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(all.replace(' ', ""), thai, "every letter kept, in order, with its marks");
+}
+
+/// Thai edition: a row set justified word by word, given a new face with room to lay it out in
+/// (`fit_box`, as Format text asks for selected boxes), fills its own box, not the room: stretched
+/// to the room, it ran on over the boxes beside it.
+#[test]
+fn a_justified_row_given_room_fills_its_own_box() {
+    let src = "BT /F1 10 Tf 100 700 Td (One) Tj 40 0 Td (two) Tj 40 0 Td (three) Tj 40 0 Td (four) Tj ET";
+    let mut doc = text_page(src);
+    let before = text::text_blocks(&doc, 0).unwrap()[0].clone();
+    assert!(before.justified);
+    let own = before.rect[2] - before.rect[0];
+    let style = text::BlockStyle {
+        family: Some((added::Family::Times, false, false)),
+        color: Some([0.9, 0.1, 0.1]),
+        width: Some(own * 1.5 + 2.0),
+        fit_box: true,
+        ..Default::default()
+    };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!((lines[0].rect[2] - before.rect[2]).abs() < 1.0, "{:?} ends at {} not {}", lines[0].text, lines[0].rect[2], before.rect[2]);
+}
+
+/// Thai edition: the same for a row of several colours, whose parts keep their colours as the
+/// face changes (Clear formatting of a row black at its start asks only a new face for it, with
+/// room to lay it out in): it fills its own box, not the room.
+#[test]
+fn a_justified_row_of_several_colours_given_room_fills_its_own_box() {
+    let src = "BT /F1 10 Tf 100 700 Td (On) Tj 0 0 1 rg (e) Tj 40 0 Td (two) Tj 40 0 Td (three) Tj 40 0 Td (four) Tj ET";
+    let mut doc = text_page(src);
+    let before = text::text_blocks(&doc, 0).unwrap()[0].clone();
+    assert_eq!(before.text, "One two three four");
+    assert!(before.justified);
+    let own = before.rect[2] - before.rect[0];
+    let style =
+        text::BlockStyle { family: Some((added::Family::Times, false, false)), width: Some(own * 1.5 + 2.0), fit_box: true, ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let right = lines.iter().map(|l| l.rect[2]).fold(f64::MIN, f64::max);
+    assert!((right - before.rect[2]).abs() < 1.0, "{lines:?} ends at {right} not {}", before.rect[2]);
 }
 
 #[test]
@@ -11759,6 +12045,120 @@ fn a_justified_underline_counts_tabs_as_the_spaces_they_are_drawn_as() {
     assert!((tw - (68.0 - width) / spaces as f64).abs() < 1e-6, "Tw {tw} for a row {width} wide with {spaces} spaces in a 68 box: {item}");
 }
 
+/// Thai edition, as the owner found it: a box split one per line holds a single row, which is
+/// also its paragraph's last, so Justify left it short of the box's right edge, where a single row
+/// of page text reaches it. A box of one row is stretched; the last row of a paragraph of several
+/// is not, nor a paragraph of one row among others.
+#[test]
+fn a_justified_box_of_one_row_reaches_its_right_edge() {
+    let row = AddedText { text: "one two three four".into(), size: 10.0, align: Align::Justify, ..AddedText::default() };
+    let width = added::text_width(&row);
+    let tws = |text: &str| {
+        let mut doc = fixture();
+        let text = AddedText { rect: [72.0, 600.0, 72.0 + width * 1.25, 700.0], text: text.into(), ..row.clone() };
+        add_content(&mut doc, 0, &Content::Text(text)).unwrap();
+        let page = streams(&reopen(&doc), 0);
+        let item = page.iter().find(|s| s.contains("/PCFHelvetica")).unwrap().clone();
+        item.split(" Tw ").map(|s| s.rsplit(' ').next().unwrap().parse::<f64>().unwrap_or(f64::NAN)).filter(|v| v.is_finite()).collect::<Vec<f64>>()
+    };
+    let one = tws(&row.text);
+    assert!(one.len() == 1 && one[0] > 1.0, "the one row is stretched to the box (a quarter of its width spare): {one:?}");
+    // One paragraph that wraps into two rows.
+    let wraps = "one two three four one two three";
+    assert_eq!(added::lines(&AddedText { rect: [72.0, 600.0, 72.0 + width * 1.25, 700.0], text: wraps.into(), ..row.clone() }).len(), 2);
+    let two = tws(wraps);
+    assert!(two.len() == 2 && two[0] > 0.0 && two[1] == 0.0, "the last row of two stays as it is: {two:?}");
+    let heading = tws("a b\none two three four");
+    assert!(heading.iter().all(|v| *v == 0.0), "a short paragraph of one row among others stays as it is: {heading:?}");
+}
+
+/// Thai edition: a justified row of Thai with no spaces to stretch (Thai is written without
+/// spaces between its words) is spread letter by letter, so it reaches the box's right edge as
+/// a word processor justifies Thai; the paragraph's last row stays as it is.
+#[test]
+fn a_justified_row_without_spaces_is_spread_letter_by_letter() {
+    let text = AddedText { rect: [72.0, 600.0, 140.0, 700.0], align: Align::Justify, underline: true, ..AddedText::default() };
+    // Thai without spaces, drawn in the document Thai face.
+    if pdfcraft_fonts::document_thai_font().is_none() {
+        eprintln!("skipping the Thai half: built without craft-fonts (set CRAFT_FONTS_DIR)");
+        return;
+    }
+    let mut doc = fixture();
+    let thai = AddedText {
+        text: "ดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดกกกกกกกกกกกกกกกก".into(), size: 14.0, ..text
+    };
+    let lines = added::lines(&thai);
+    assert!(lines.len() >= 2, "{lines:?}");
+    add_content(&mut doc, 0, &Content::Text(thai)).unwrap();
+    let page = streams(&reopen(&doc), 0);
+    let item = page.iter().find(|s| s.contains("/PCUnderline")).unwrap();
+    let under = rules(item);
+    assert!((under[0][0] + under[0][2] - 140.0).abs() < 0.5, "the first Thai row reaches the box's right edge: {under:?}");
+}
+
+/// Thai edition: a justified box with parts of their own look reaches the box's right edge as
+/// one of a single look does: its spaces stretched, with the underline running under the stretch,
+/// and a Thai row without spaces spread letter by letter. Its rows stopped where their words did.
+#[test]
+fn a_justified_box_of_several_looks_reaches_the_right_edge() {
+    let red = [0.9, 0.1, 0.1];
+    let part = |chars: std::ops::Range<usize>, color: [f64; 3]| AddedRun {
+        chars,
+        color,
+        size: 12.0,
+        bold: false,
+        italic: false,
+        underline: true,
+        family: None,
+        rise: 0.0,
+    };
+    let latin = "aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll";
+    let text = AddedText {
+        rect: [72.0, 600.0, 172.0, 700.0],
+        text: latin.into(),
+        size: 12.0,
+        align: Align::Justify,
+        underline: true,
+        runs: vec![part(0..4, red), part(4..latin.chars().count(), [0.0; 3])],
+        ..AddedText::default()
+    };
+    assert!(added::lines(&text).len() >= 2);
+    let mut doc = fixture();
+    add_content(&mut doc, 0, &Content::Text(text)).unwrap();
+    let page = streams(&reopen(&doc), 0);
+    let item = page.iter().find(|s| s.contains("/PCUnderline")).unwrap();
+    let under = rules(item);
+    let top = under.iter().map(|r| r[1]).fold(f64::MIN, f64::max);
+    let mut first: Vec<[f64; 4]> = under.iter().copied().filter(|r| (r[1] - top).abs() < 0.01).collect();
+    first.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let right = first.iter().map(|r| r[0] + r[2]).fold(f64::MIN, f64::max);
+    assert!((right - 172.0).abs() < 0.5, "the first row reaches the box's right edge: {first:?}");
+    assert!(first.windows(2).all(|w| w[1][0] <= w[0][0] + w[0][2] + 0.01), "the underline runs on under the stretched spaces: {first:?}");
+    if pdfcraft_fonts::document_thai_font().is_none() {
+        eprintln!("skipping the Thai half: built without craft-fonts (set CRAFT_FONTS_DIR)");
+        return;
+    }
+    let thai = "ดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดดกกกกกกกกกกกกกกกก";
+    let text = AddedText {
+        rect: [72.0, 600.0, 140.0, 700.0],
+        text: thai.into(),
+        size: 14.0,
+        align: Align::Justify,
+        underline: true,
+        runs: vec![part(0..5, red), part(5..thai.chars().count(), [0.0; 3])],
+        ..AddedText::default()
+    };
+    assert!(added::lines(&text).len() >= 2, "{:?}", added::lines(&text));
+    let mut doc = fixture();
+    add_content(&mut doc, 0, &Content::Text(text)).unwrap();
+    let page = streams(&reopen(&doc), 0);
+    let item = page.iter().find(|s| s.contains("/PCUnderline")).unwrap();
+    let under = rules(item);
+    let top = under.iter().map(|r| r[1]).fold(f64::MIN, f64::max);
+    let right = under.iter().filter(|r| (r[1] - top).abs() < 0.01).map(|r| r[0] + r[2]).fold(f64::MIN, f64::max);
+    assert!((right - 140.0).abs() < 0.5, "the first Thai row reaches the box's right edge: {under:?}");
+}
+
 /// A character spacing so negative that the pen moves left still underlines the glyphs: from the
 /// leftmost to the rightmost reach, not from the start to a computed end left of it.
 #[test]
@@ -13491,16 +13891,29 @@ fn ordinary_soft_wrap_counts_keep_their_spaces() {
     }
 }
 
+/// A row of several styles is justified too (Thai edition; it was refused): widened, it reaches
+/// its new right edge, its words spread at its spaces and its styles kept.
 #[test]
-fn styled_existing_justification_is_refused_instead_of_silently_left_aligning() {
+fn a_mixed_style_row_is_justified_across_its_width() {
     let mut doc = mixed_region_page();
-    let before = page_content_bytes(&doc, 0);
     let blocks = text::text_blocks(&doc, 0).unwrap();
-    let style = text::BlockStyle { align: Some(added::Align::Justify), ..Default::default() };
-    let error = text::rewrite_block(&mut doc, 0, 1, Some(&blocks[1].editor_text), &style).unwrap_err();
-    assert!(error.to_string().contains("justification"));
-    assert_eq!(page_content_bytes(&doc, 0), before);
-    assert_eq!(page_content_bytes(&reopen(&doc), 0), before);
+    // "About" / "Plain bold text." (two fonts and colours) / "Italic footer".
+    let index = blocks.iter().position(|b| b.text.starts_with("About")).unwrap();
+    let rect = blocks[index].rect;
+    let width = (rect[2] - rect[0]) + 40.0;
+    let style = text::BlockStyle { align: Some(added::Align::Justify), width: Some(width), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, index, Some(&blocks[index].editor_text), &style).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let row_end = |word: &str| {
+        let y = lines.iter().find(|l| l.text.contains(word)).unwrap().origin_baseline();
+        lines.iter().filter(|l| (l.origin_baseline() - y).abs() < 0.5 && l.rect[0] < 300.0).map(|l| l.rect[2]).fold(f64::MIN, f64::max)
+    };
+    // The middle row reaches the new right edge; the last stays short.
+    assert!((row_end("Plain") - (rect[0] + width)).abs() < 1.0, "ends at {}, not {}: {lines:?}", row_end("Plain"), rect[0] + width);
+    assert!(row_end("footer") < rect[0] + width - 10.0, "{lines:?}");
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    assert!(blocks.iter().any(|b| b.text.contains("Plain bold text.")), "{blocks:?}");
 }
 
 /// Ungroup renames every kind of resource a content stream names, where the page already uses
@@ -15078,7 +15491,9 @@ fn font_aliases_share_one_set_of_metrics() {
 #[test]
 fn rewriting_a_paragraph_keeps_later_runs_on_its_baseline_in_place() {
     let cases = [
-        ("BT /F1 12 Tf 72 700 Td (Target words) Tj 1 0 0 rg 3 Ts (Red) Tj ET", "Red"),
+        // Thai edition: a run raised by `Ts` right after the paragraph is its superscript and joins
+        // it; one a column away is still placed by the advances.
+        ("BT /F1 12 Tf 72 700 Td (Target words) Tj 1 0 0 rg 3 Ts [-20000] TJ (Red) Tj ET", "Red"),
         ("BT /F1 12 Tf 72 700 Td (Target words) Tj [-20000] TJ (Far) Tj ET", "Far"),
         // Several dropped runs: each one's advance is kept.
         ("BT /F1 12 Tf 72 700 Td (Target ) Tj (wor) Tj (ds) Tj [-20000] TJ (Far) Tj ET", "Far"),
@@ -15359,6 +15774,103 @@ fn a_turned_text_keeps_the_look_of_each_part() {
 
 /// Thai edition: a part of a text box raised (superscript) is drawn above the line by its rise,
 /// at its own size, and keeps its rise through saving.
+/// Thai edition: a font name an earlier version wrote with its subset tag and style glued on
+/// ("ABCDEETHSarabunPSKBold") still names its family. Read as none, Edit text took a paragraph in
+/// such a font for another family, and B or I turned the selection into that one.
+#[test]
+fn a_glued_font_name_still_names_its_family() {
+    if added::Family::Sarabun.craft(false, false).is_none() {
+        return; // built without craft-fonts
+    }
+    assert_eq!(added::Family::like_font("ABCDEETHSarabunPSKBold"), Some(added::Family::Sarabun));
+    assert_eq!(added::Family::like_font("THSarabunPSKBoldItalic"), Some(added::Family::Sarabun));
+}
+
+/// Thai edition: a turned box of two parts that touch reads as one word. A run drawn under one
+/// ActualText ended, for turned text, where it started (its box's left and right are across its
+/// baseline): the part after it read a word space away, and "บ" + "า" became "บำ".
+#[test]
+fn touching_parts_of_a_turned_box_read_as_one_word() {
+    let mut doc = fixture();
+    let part = |chars: std::ops::Range<usize>, size: f64| added::AddedRun {
+        chars,
+        color: [0.0; 3],
+        size,
+        bold: false,
+        italic: false,
+        underline: false,
+        family: None,
+        rise: 0.0,
+    };
+    let t = AddedText {
+        rect: [72.0, 400.0, 300.0, 700.0],
+        text: "อำนอบา".into(),
+        size: 16.0,
+        family: added::Family::Sarabun,
+        runs: vec![part(0..3, 10.0), part(3..5, 10.0), part(5..6, 12.0)],
+        direction: TextDirection::Rotated,
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let texts: Vec<String> = crate::text_lines(&doc, 0).unwrap().into_iter().map(|l| l.text).collect();
+    assert!(texts.iter().any(|t| t == "อำนอบ"), "{texts:?}");
+    assert!(texts.iter().all(|t| !t.contains(' ') && !t.contains("บำ")), "{texts:?}");
+}
+
+/// Thai edition: a box of two lines, the first opening with a raised part ("Pr" of "Price" made
+/// x²) and the second with a lowered one. Measured from those letters, the step between the lines
+/// looked like a blank line's and the box read as two paragraphs.
+#[test]
+fn a_row_opening_with_a_raised_part_is_a_line_of_its_paragraph() {
+    let mut doc = fixture();
+    let t = AddedText {
+        rect: [72.0, 600.0, 300.0, 700.0],
+        text: "Price 1,250\nnext line".into(),
+        size: 16.0,
+        runs: vec![
+            added::AddedRun { chars: 0..2, color: [0.0; 3], size: 10.4, bold: false, italic: false, underline: false, family: None, rise: 5.28 },
+            added::AddedRun { chars: 12..13, color: [0.0; 3], size: 10.4, bold: false, italic: false, underline: false, family: None, rise: -2.24 },
+        ],
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    let blocks = crate::text_blocks(&doc, 0).unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert!(texts.iter().any(|t| t.contains("1,250") && t.contains("next")), "{texts:?}");
+}
+
+/// Thai edition: "H₂O" with the whole word set to one size, made text of the page. The 2 is
+/// lowered less than a third of its size: moved down rather than drawn with `Ts`, it read back as
+/// part of the "H" line, on its baseline, and a rewrite of the paragraph set it on the line.
+#[test]
+fn a_lowered_part_the_size_of_its_word_stays_lowered_as_page_text() {
+    let mut doc = fixture();
+    let t = AddedText {
+        rect: [72.0, 600.0, 300.0, 700.0],
+        text: "H2O".into(),
+        size: 12.0,
+        runs: vec![added::AddedRun {
+            chars: 1..2,
+            color: [0.0; 3],
+            size: 12.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            family: None,
+            rise: -2.0,
+        }],
+        ..AddedText::default()
+    };
+    add_content(&mut doc, 0, &Content::Text(t)).unwrap();
+    added::release_content(&mut doc, 0, 0).unwrap();
+    let lines = crate::text_lines(&doc, 0).unwrap();
+    let base = |t: &str| lines.iter().find(|l| l.text == t).map(|l| l.baseline()[1]);
+    let (Some(h), Some(two)) = (base("H"), base("2")) else { panic!("{:?}", lines.iter().map(|l| &l.text).collect::<Vec<_>>()) };
+    assert!((h - two - 2.0).abs() < 1e-6, "{h} {two}");
+    let blocks = crate::text_blocks(&doc, 0).unwrap();
+    assert!(blocks.iter().any(|b| b.text == "H2O"), "one word still: {:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+}
+
 #[test]
 fn a_raised_part_of_a_box_is_drawn_above_its_line() {
     let mut doc = fixture();
@@ -15383,12 +15895,19 @@ fn a_raised_part_of_a_box_is_drawn_above_its_line() {
     let Content::Text(back) = &list_added(&doc)[0].content else { panic!() };
     assert_eq!(back.runs[0].rise, 4.0);
     let ops = pdfcraft_content::parse(&page_content_bytes(&doc, 0)).ops;
-    // The y of the Tm before each piece's text.
-    let y_before = |text: &[u8]| {
+    // The y of the Tm before each piece's text, and the text rise it is drawn with: raised by
+    // `Ts` from the line's baseline, as a rewrite of page text raises a part, so read back it is
+    // a part of its own and not of the letters beside it.
+    let before = |text: &[u8], op: &str, at_operand: usize| {
         let at = ops.iter().position(|o| o.is("Tj") && matches!(o.operands.first(), Some(Object::String(s)) if s.bytes == text)).unwrap();
-        ops[..at].iter().rev().find(|o| o.is("Tm")).and_then(|o| o.operands.get(5)).and_then(Object::as_f64).unwrap()
+        ops[..at].iter().rev().find(|o| o.is(op)).and_then(|o| o.operands.get(at_operand)).and_then(Object::as_f64).unwrap_or(0.0)
     };
-    assert!((y_before(b"2") - y_before(b"m") - 4.0).abs() < 1e-6, "{} {}", y_before(b"2"), y_before(b"m"));
+    assert!((before(b"2", "Tm", 5) - before(b"m", "Tm", 5)).abs() < 1e-6, "{} {}", before(b"2", "Tm", 5), before(b"m", "Tm", 5));
+    assert_eq!(before(b"2", "Ts", 0), 4.0);
+    assert_eq!(before(b"m", "Ts", 0), 0.0);
+    let lines = crate::text_lines(&doc, 0).unwrap();
+    let base = |t: &str| lines.iter().find(|l| l.text == t).map(|l| l.baseline()[1]).unwrap();
+    assert!((base("2") - base("m") - 4.0).abs() < 1e-6, "{} {}", base("2"), base("m"));
 }
 
 /// Thai edition: a Thai heading's parts are cut between clusters, so a coloured part never takes
@@ -17220,6 +17739,108 @@ fn a_coloured_part_of_a_run_whose_spacing_tj_cancels_stays_clear_of_the_rest() {
     }
 }
 
+/// Thai edition: a letter typed into a paragraph whose subset doesn't have it (a "2" after Thai
+/// in a Word subset) is drawn from the paragraph's family, not from a font of the page that only
+/// names the family. Such a font "encodes" any letter and each viewer draws it in a face of its
+/// own: the "2" made superscript came out large and in a sans the first time, and small and in
+/// the family once restyled again. Skipped in a build without TH Sarabun PSK.
+#[test]
+fn a_letter_the_subset_lacks_is_drawn_from_its_family_not_a_font_that_only_names_it() {
+    if crate::added::Family::Sarabun.craft(false, false).is_none() {
+        return; // built without craft-fonts
+    }
+    let text = "ไม่มี";
+    let code = |c: char| match u32::from(c) {
+        0x0E48 => 0x0160,
+        0x0E49 => 0x0161,
+        c @ 0x0E01..=0x0E3A => c - 0x0E01 + 0x00D6,
+        c => c - 0x0E3F + 0x0110,
+    };
+    let glyphs: String = text.chars().map(|c| format!("{:04x}", code(c))).collect();
+    let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td <{glyphs}> Tj ET"));
+    let font = legacy_thai_font(&mut doc, "ABCDEF+THSarabunPSK", &legacy_thai_program(), LEGACY_THAI_UNICODE);
+    doc.set(pdfcraft_cos::ObjRef::new(5, 0), Object::Dict(font));
+    // The family named, with nothing embedded, as an earlier edit left one on the page.
+    doc.set(
+        pdfcraft_cos::ObjRef::new(6, 0),
+        Object::Dict(Dict::from_iter([
+            (b"Type".to_vec(), Object::name("Font")),
+            (b"Subtype".to_vec(), Object::name("Type1")),
+            (b"BaseFont".to_vec(), Object::name("THSarabunPSK")),
+            (b"Encoding".to_vec(), Object::name("WinAnsiEncoding")),
+        ])),
+    );
+    let typed = format!("{text}2");
+    let raised = text::RangeStyle {
+        range: text.len()..typed.len(),
+        family: None,
+        resource: None,
+        size: Some(7.8),
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: Some(4.0),
+    };
+    text::rewrite_block(&mut doc, 0, 0, Some(&typed), &text::BlockStyle { ranges: vec![raised], ..Default::default() }).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let two = lines.iter().find(|l| l.text.trim() == "2").unwrap_or_else(|| panic!("the 2 on its own: {lines:?}"));
+    assert_ne!(two.font, "F2", "not the font that only names the family");
+    let p = &pdfcraft_model::pages(&doc)[0];
+    let fonts = p.dict.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| r.get(b"Font").and_then(|f| doc.dict(f))).unwrap();
+    let font = fonts.get(two.font.as_bytes()).and_then(|f| doc.dict(f)).unwrap();
+    let type3 = font.get(b"Subtype").and_then(Object::as_name) == Some(b"Type3".as_slice());
+    assert!(type3 || pdfcraft_fonts::pdf::embedded_sfnt(&doc, &font).is_some(), "drawn from the face it carries: {font:?}");
+    assert!(two.base_font.to_lowercase().replace(' ', "").contains("sarabun"), "in the paragraph's family: {}", two.base_font);
+}
+
+/// Thai edition: a letter typed into a paragraph whose subset doesn't have it, of a family this
+/// machine has installed but the edition doesn't (Angsana UPC), is drawn from the installed face,
+/// as the part is once restyled again, not in Helvetica. Skipped on a machine with no such font.
+#[test]
+fn a_letter_the_subset_lacks_is_drawn_from_its_installed_family() {
+    let families = pdfcraft_fonts::installed_families();
+    let plain = |name: &str| name.to_lowercase().replace(' ', "");
+    let Some(family) = families.iter().find(|f| {
+        f.thai
+            && !plain(f.name).contains("sarabun")
+            && !f.base[0].is_empty()
+            && crate::added::Family::like_font(f.base[0])
+                .is_some_and(|like| like.craft(false, false).is_some_and(|face| pdfcraft_fonts::script_face_has(face, '2')))
+    }) else {
+        return; // no Thai font installed
+    };
+    let text = "ไม่มี";
+    let code = |c: char| match u32::from(c) {
+        0x0E48 => 0x0160,
+        0x0E49 => 0x0161,
+        c @ 0x0E01..=0x0E3A => c - 0x0E01 + 0x00D6,
+        c => c - 0x0E3F + 0x0110,
+    };
+    let glyphs: String = text.chars().map(|c| format!("{:04x}", code(c))).collect();
+    let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td <{glyphs}> Tj ET"));
+    let font = legacy_thai_font(&mut doc, &format!("ABCDEF+{}", family.base[0]), &legacy_thai_program(), LEGACY_THAI_UNICODE);
+    doc.set(pdfcraft_cos::ObjRef::new(5, 0), Object::Dict(font));
+    let typed = format!("{text}2");
+    let raised = text::RangeStyle {
+        range: text.len()..typed.len(),
+        family: None,
+        resource: None,
+        size: Some(7.8),
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: Some(4.0),
+    };
+    text::rewrite_block(&mut doc, 0, 0, Some(&typed), &text::BlockStyle { ranges: vec![raised], ..Default::default() }).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let two = lines.iter().find(|l| l.text.trim() == "2").unwrap_or_else(|| panic!("the 2 on its own: {lines:?}"));
+    assert_eq!(plain(strip_subset_tag(&two.base_font)).split('-').next(), Some(plain(family.base[0]).as_str()), "in {}: {two:?}", family.name);
+}
+
 /// Thai edition: part of a Thai paragraph styled (a colour) and the paragraph set in a font
 /// installed on this machine is drawn in that font, its parts keeping their colours. The parts
 /// were shaped through a font the page doesn't have and came out in TH Sarabun PSK, so choosing
@@ -17653,4 +18274,519 @@ fn a_subset_tag_glued_to_the_font_name_still_names_its_family() {
         crate::added::Family::like_font("BCDHEEHelvetica"),
         pdfcraft_fonts::installed_family_like("Helvetica").map(crate::added::Family::Installed)
     );
+}
+
+/// The thin filled bars on page 0 (a word processor's underlines).
+fn bars(doc: &Document) -> usize {
+    let ops = pdfcraft_content::parse(&page_content_bytes(doc, 0)).ops;
+    ops.windows(2).filter(|w| w[0].is("re") && matches!(w[1].op.as_slice(), b"f" | b"f*")).count()
+}
+
+/// The paragraph on page 0 whose text is `text`.
+fn block_of(doc: &Document, text: &str) -> (usize, text::TextBlock) {
+    text::text_blocks(doc, 0).unwrap().into_iter().enumerate().find(|(_, b)| b.text.trim() == text).unwrap()
+}
+
+/// Owner's report (Thai edition): text Word underlined didn't show as underlined, though bold and
+/// italic did. Word draws an underline as a thin bar just under the baseline, apart from the
+/// text: it reads as the text's underline, goes with it when it is restyled (drawn again as
+/// PdfCraft's, once), and goes when the underline is taken off.
+#[test]
+fn a_word_processors_underline_reads_as_underlined_and_goes_with_its_text() {
+    let doc = text_page("BT /F1 12 Tf 72 700 Td (Hardware) Tj ET 0 g 72 698.9 50 0.36 re f*");
+    let (_, b) = block_of(&doc, "Hardware");
+    assert!(b.underlined, "it reads as underlined");
+    let parts: Vec<&str> = b.underlined_parts.iter().filter_map(|r| b.editor_text.get(r.clone())).collect();
+    assert_eq!(parts, ["Hardware"]);
+    let mut bold = doc.clone();
+    text::rewrite_block(&mut bold, 0, 0, None, &text::BlockStyle { bold: Some(true), ..Default::default() }).unwrap();
+    let bold = reopen(&bold);
+    assert_eq!(bars(&bold), 0, "Word's bar went with the text: {}", String::from_utf8_lossy(&page_content_bytes(&bold, 0)));
+    assert_eq!(own_underlines(&bold).0, 1, "drawn again once");
+    assert!(block_of(&bold, "Hardware").1.underlined);
+    let mut plain = bold.clone();
+    text::rewrite_block(&mut plain, 0, 0, None, &text::BlockStyle { underline: Some(false), ..Default::default() }).unwrap();
+    let plain = reopen(&plain);
+    assert_eq!((bars(&plain), own_underlines(&plain).0), (0, 0));
+    assert!(!block_of(&plain, "Hardware").1.underlined);
+    // Taken off at once from Word's own underline too.
+    let mut off = doc.clone();
+    text::rewrite_block(&mut off, 0, 0, None, &text::BlockStyle { underline: Some(false), ..Default::default() }).unwrap();
+    let off = reopen(&off);
+    assert_eq!((bars(&off), own_underlines(&off).0), (0, 0));
+}
+
+/// A table's border under a row of text runs on past it: not the text's underline, and it stays
+/// when the text is restyled. A rule across the middle of the text (struck through) isn't one either.
+#[test]
+fn a_border_or_a_strike_under_text_is_not_its_underline() {
+    let doc = text_page("BT /F1 12 Tf 72 700 Td (Hardware) Tj ET 0 g 40 698.9 300 0.36 re f* 72 703 50 0.5 re f");
+    let (index, b) = block_of(&doc, "Hardware");
+    assert!(!b.underlined);
+    let mut bold = doc.clone();
+    text::rewrite_block(&mut bold, 0, index, None, &text::BlockStyle { bold: Some(true), ..Default::default() }).unwrap();
+    assert_eq!(bars(&reopen(&bold)), 2, "the border and the strike stay");
+}
+
+/// One underline under two paragraphs on a row (Word draws one bar under a row, whatever its
+/// paragraphs): both read as underlined, and restyling one leaves the bar for the other.
+#[test]
+fn an_underline_under_two_paragraphs_stays_for_the_one_not_restyled() {
+    let doc = text_page("BT /F1 12 Tf 72 700 Td (Hardware) Tj ET BT /F1 12 Tf 200 700 Td (Software) Tj ET 0 g 72 698.9 178 0.36 re f*");
+    let (hard, h) = block_of(&doc, "Hardware");
+    let (_, s) = block_of(&doc, "Software");
+    assert!(h.underlined && s.underlined);
+    let mut bold = doc.clone();
+    text::rewrite_block(&mut bold, 0, hard, None, &text::BlockStyle { bold: Some(true), ..Default::default() }).unwrap();
+    let bold = reopen(&bold);
+    assert_eq!(bars(&bold), 1, "the bar stays");
+    assert_eq!(own_underlines(&bold).0, 0, "and isn't drawn again over itself");
+    assert!(block_of(&bold, "Software").1.underlined && block_of(&bold, "Hardware").1.underlined);
+}
+
+/// A word processor's underline moves with its text: its bar is built in the moved space (the
+/// shift goes before the path, which must be painted right after it is built).
+#[test]
+fn a_word_processors_underline_moves_with_its_text() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Hardware) Tj ET 0 g 72 698.9 50 0.36 re f*");
+    text::translate_blocks(&mut doc, 0, &[0], [10.0, -20.0]).unwrap();
+    let doc = reopen(&doc);
+    let content = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
+    let ops = pdfcraft_content::parse(content.as_bytes()).ops;
+    let names: Vec<&[u8]> = ops.iter().map(|o| o.op.as_slice()).collect();
+    assert!(names.windows(5).any(|w| w == [&b"q"[..], b"cm", b"re", b"f*", b"Q"]), "{content}");
+    assert!(block_of(&doc, "Hardware").1.underlined, "still under its text: {content}");
+}
+
+/// Owner's report (Thai edition): a row Word drew in two fonts, split mid-word ("เช่" | "นระบบ"),
+/// read as two boxes, and merged it stayed two: the part edited before had a box of its own
+/// (`/PCBox`), and a row joined only parts in the same box. Merged, they are one box.
+#[test]
+fn merged_parts_of_a_row_in_boxes_of_their_own_are_one_box() {
+    let mut doc = text_page("BT /F1 12 Tf 20 700 Td (Hello) Tj ET /PCBox <</W 200>> BDC BT /F4 12 Tf 49 700 Td (world) Tj ET EMC");
+    let texts = |doc: &Document| text_blocks(doc, 0).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>();
+    assert_eq!(texts(&doc), ["Hello", "world"], "two boxes before the merge");
+    crate::text::group_text(&mut doc, 0, &[0, 1], true).unwrap();
+    assert_eq!(texts(&doc), ["Hello world"], "one box once merged");
+}
+
+/// Owner's report (Thai edition): two text boxes typed onto a page (Ctrl+T), one just under the
+/// other, read as one paragraph in one frame round both. Each is a box of its own; the page's
+/// own rows the same distance apart still make one paragraph.
+#[test]
+fn two_text_boxes_one_under_the_other_stay_two_paragraphs() {
+    let mut doc = text_page("BT /F1 12 Tf 14.4 TL 72 400 Td (one row) Tj T* (and the next) Tj ET");
+    let text =
+        |s: &str, top: f64| Content::Text(AddedText { rect: [72.0, top - 14.4, 112.0, top], text: s.into(), size: 12.0, ..AddedText::default() });
+    add_content(&mut doc, 0, &text("Hello", 740.0)).unwrap();
+    add_content(&mut doc, 0, &text("Hello", 718.0)).unwrap();
+    let texts: Vec<String> = text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
+    assert!(texts.contains(&"one row and the next".to_string()), "the page's rows are one paragraph: {texts:?}");
+    assert_eq!(texts.iter().filter(|t| t.as_str() == "Hello").count(), 2, "two boxes: {texts:?}");
+}
+
+/// Owner's report (Thai edition): a paragraph of a merged group narrowed wrapped, but widened
+/// again its rows stayed where they were: each row the rewrite wrapped onto became a paragraph of
+/// its own (rows of a group stay apart), and only the first was widened. Rows a rewrite marked as
+/// the next of its rows are its paragraph, in a group too.
+/// Thai edition (owner's report): a paragraph a box narrower than it wrapped, given a colour
+/// afterwards (a restyle sends the editor's text, a row on each line), still widens back: its
+/// wrapped rows stayed wraps, not line breaks typed in, which kept "และ" on a row of its own
+/// however wide the box was made.
+#[test]
+fn a_restyled_wrapped_paragraph_still_widens_back() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (aaa bbb ccc ddd) Tj ET");
+    let narrow = BlockStyle { width: Some(60.0), ..Default::default() };
+    rewrite_block(&mut doc, 0, 0, None, &narrow).unwrap();
+    let b = text_blocks(&doc, 0).unwrap().remove(0);
+    assert!(b.rows.len() > 1, "wrapped: {:?}", b.editor_text);
+    let red = BlockStyle { color: Some([1.0, 0.0, 0.0]), ..Default::default() };
+    rewrite_block(&mut doc, 0, 0, Some(&b.editor_text), &red).unwrap();
+    let b = text_blocks(&doc, 0).unwrap().remove(0);
+    assert_eq!(b.reflow_text, "aaa bbb ccc ddd", "the wraps are still wraps: {:?}", b.editor_text);
+    let wide = BlockStyle { width: Some(400.0), ..Default::default() };
+    rewrite_block(&mut doc, 0, 0, Some(&b.reflow_text), &wide).unwrap();
+    let b = text_blocks(&doc, 0).unwrap().remove(0);
+    assert_eq!(b.editor_text, "aaa bbb ccc ddd", "back on one row");
+}
+
+/// A part given a colour in a wrapped paragraph (its range in the editor's text, a row on each
+/// line) is still that part once the wraps are rejoined to lay it out again.
+#[test]
+fn a_part_restyled_in_a_wrapped_paragraph_stays_on_its_word() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (aaa bbb ccc ddd) Tj ET");
+    rewrite_block(&mut doc, 0, 0, None, &BlockStyle { width: Some(60.0), ..Default::default() }).unwrap();
+    let b = text_blocks(&doc, 0).unwrap().remove(0);
+    let at = b.editor_text.find("ddd").expect("ddd");
+    let red = RangeStyle {
+        range: at..at + 3,
+        family: None,
+        resource: None,
+        size: None,
+        color: Some([1.0, 0.0, 0.0]),
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    rewrite_block(&mut doc, 0, 0, Some(&b.editor_text), &BlockStyle { ranges: vec![red], ..Default::default() }).unwrap();
+    let lines = text_lines(&doc, 0).unwrap();
+    let reds: Vec<&str> = lines.iter().filter(|l| l.color == [1.0, 0.0, 0.0]).map(|l| l.text.trim()).collect();
+    assert_eq!(reds, ["ddd"], "{:?}", lines.iter().map(|l| (&l.text, l.color)).collect::<Vec<_>>());
+    let b = text_blocks(&doc, 0).unwrap().remove(0);
+    assert_eq!(b.reflow_text, "aaa bbb ccc ddd", "still wraps: {:?}", b.editor_text);
+}
+
+#[test]
+fn a_narrowed_paragraph_of_a_group_widens_back() {
+    let mut doc = text_page("BT /F1 12 Tf 72 700 Td (aaa bbb ccc ddd eee fff ggg hhh) Tj ET BT /F1 12 Tf 72 600 Td (other) Tj ET");
+    crate::text::group_text(&mut doc, 0, &[0, 1], true).unwrap();
+    let narrow = BlockStyle { width: Some(60.0), ..Default::default() };
+    rewrite_block(&mut doc, 0, 0, None, &narrow).unwrap();
+    let blocks = text_blocks(&doc, 0).unwrap();
+    let rows: Vec<&str> = blocks.iter().map(|b| b.editor_text.as_str()).collect();
+    assert_eq!(blocks.len(), 2, "the wrapped rows are one paragraph: {rows:?}");
+    assert!(blocks[0].rows.len() > 1 && blocks.iter().all(|b| b.group.is_some()), "still in the group: {rows:?}");
+    let wide = BlockStyle { width: Some(400.0), ..Default::default() };
+    let text = blocks[0].reflow_text.clone();
+    rewrite_block(&mut doc, 0, 0, Some(&text), &wide).unwrap();
+    let blocks = text_blocks(&doc, 0).unwrap();
+    assert_eq!(blocks.iter().map(|b| b.editor_text.as_str()).collect::<Vec<_>>(), ["aaa bbb ccc ddd eee fff ggg hhh", "other"], "one row again");
+}
+
+/// Thai edition: a page font can write only what its encoding reaches, whatever its program has,
+/// so Format text checks a font with the edit's own test before picking it ("cannot show U+0E2B").
+#[test]
+fn a_page_font_encodes_only_what_its_encoding_reaches() {
+    let doc = fixture();
+    assert!(text::font_resource_encodes(&doc, 0, "F1", "Hi"));
+    assert!(!text::font_resource_encodes(&doc, 0, "F1", "หนังสือ"), "Courier's encoding has no Thai");
+    assert!(!text::font_resource_encodes(&doc, 0, "F9", "Hi"), "no such font on the page");
+    assert!(!text::font_resource_encodes(&doc, 7, "F1", "Hi"), "no such page");
+}
+
+/// Thai edition: bold and italic drawn by hand (outlined in the fill colour, a leaning matrix)
+/// read back as bold and italic, so B and I show on and can take them off (owner's report: B
+/// stayed off on Britannic Bold made bold). Outlined in another colour, or upright, they don't.
+#[test]
+fn bold_and_italic_drawn_by_hand_read_back_as_bold_and_italic() {
+    let doc = text_page(
+        "BT /F1 12 Tf 1 0 0 rg 1 0 0 RG 0.36 w 2 Tr 12 0 2.55 12 72 700 Tm (alpha) Tj ET \
+         BT /F1 12 Tf 1 0 0 rg 0 0 1 RG 2 Tr 1 0 0 1 72 600 Tm (beta) Tj ET",
+    );
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let (fake, outlined) = (&lines[0], &lines[1]);
+    assert_eq!((fake.bold, fake.italic), (true, true));
+    assert_eq!((outlined.bold, outlined.italic), (false, false));
+}
+
+/// Thai edition: bold asked of a font of the file that has no bold face, with that font kept,
+/// draws it bold by hand in that font (owner's report: on a computer without the font, B turned
+/// Britannic Bold into Helvetica Bold). It reads back bold, in the same font.
+#[test]
+fn bold_asked_of_a_file_font_with_no_bold_face_outlines_it() {
+    let mut doc = text_page("BT /F2 12 Tf 72 700 Td (abab) Tj ET");
+    let bold = text::RangeStyle {
+        range: 0..2,
+        family: Some((added::Family::Helvetica, true, false)),
+        resource: Some("F2".into()),
+        size: None,
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    let style = text::BlockStyle { ranges: vec![bold], ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some("abab"), &style).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let ab: Vec<_> = lines.iter().map(|l| (l.text.as_str(), l.font.as_str(), l.bold)).collect();
+    assert!(ab.contains(&("ab", "F2", true)), "{ab:?}");
+    assert!(ab.contains(&("ab", "F2", false)), "{ab:?}");
+}
+
+/// Thai edition: letters drawn italic by hand and underlined read back as underlined, so U takes
+/// the underline off them (owner's report: U on two slanted Britannic Bold letters underlined them
+/// again each time and never took it off).
+#[test]
+fn an_underline_under_letters_slanted_by_hand_reads_back_and_comes_off() {
+    let mut doc = text_page("BT /F2 12 Tf 72 700 Td (abab) Tj ET");
+    let range = |underline| text::RangeStyle {
+        range: 1..3,
+        family: Some((added::Family::Helvetica, false, true)),
+        resource: Some("F2".into()),
+        size: None,
+        color: None,
+        underline: Some(underline),
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    text::rewrite_block(&mut doc, 0, 0, Some("abab"), &text::BlockStyle { ranges: vec![range(true)], ..Default::default() }).unwrap();
+    let doc1 = reopen(&doc);
+    // One paragraph, every letter its size: slanted ones read 12.3 pt and came apart.
+    let sizes: Vec<f64> = text::text_lines(&doc1, 0).unwrap().iter().map(|l| l.size).collect();
+    assert!(sizes.iter().all(|s| (s - 12.0).abs() < 1e-6), "{sizes:?}");
+    let (index, b) = block_of(&doc1, "abab");
+    let parts: Vec<&str> = b.underlined_parts.iter().filter_map(|r| b.editor_text.get(r.clone())).collect();
+    assert_eq!(parts, ["ba"], "{}", String::from_utf8_lossy(&page_content_bytes(&doc1, 0)));
+    let mut doc2 = doc1.clone();
+    text::rewrite_block(&mut doc2, 0, index, Some("abab"), &text::BlockStyle { ranges: vec![range(false)], ..Default::default() }).unwrap();
+    let doc2 = reopen(&doc2);
+    assert_eq!(own_underlines(&doc2).0, 0, "taken off: {}", String::from_utf8_lossy(&page_content_bytes(&doc2, 0)));
+}
+
+/// Thai edition: letters slanted (and outlined) by hand keep their shape when the text beside
+/// them is restyled, however often (owner's report: a bold italic Britannic Bold letter grew wider
+/// each time the letter before it changed colour).
+#[test]
+fn letters_slanted_by_hand_keep_their_shape_when_their_neighbours_change() {
+    let mut doc = text_page("BT /F2 12 Tf 72 700 Td (abab) Tj ET");
+    let range = |range: std::ops::Range<usize>, family, color| text::RangeStyle {
+        range,
+        family,
+        resource: family.map(|_| "F2".to_owned()),
+        size: None,
+        color,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    let slanted = range(2..3, Some((added::Family::Helvetica, true, true)), None);
+    text::rewrite_block(&mut doc, 0, 0, Some("abab"), &text::BlockStyle { ranges: vec![slanted], ..Default::default() }).unwrap();
+    let shape = |doc: &Document| {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let l = lines.iter().find(|l| l.text == "a" && l.italic).unwrap_or_else(|| panic!("{lines:?}"));
+        (l.rect[2] - l.rect[0], l.rect[3] - l.rect[1], l.size, l.bold, l.italic, 0.0)
+    };
+    let mut doc = reopen(&doc);
+    let first = shape(&doc);
+    for colour in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]] {
+        let index = text::text_blocks(&doc, 0).unwrap().iter().position(|b| b.text.trim() == "abab").unwrap();
+        let next = range(1..2, None, Some(colour));
+        text::rewrite_block(&mut doc, 0, index, Some("abab"), &text::BlockStyle { ranges: vec![next], ..Default::default() }).unwrap();
+        doc = reopen(&doc);
+        let now = shape(&doc);
+        let same = [now.0 - first.0, now.1 - first.1, now.2 - first.2].iter().all(|d| d.abs() < 1e-6) && (now.3, now.4) == (first.3, first.4);
+        assert!(same, "{first:?} became {now:?}\n{}", String::from_utf8_lossy(&page_content_bytes(&doc, 0)));
+    }
+}
+
+/// Thai edition, one guard for the whole class of slanted letters: a paragraph holding upright
+/// letters, a slant Word drew, a fake bold, a fake italic, a fake bold italic and an underline is
+/// edited again and again beside them. Each edit must leave the others as they were: one
+/// paragraph, the same widths, sizes and styles, the same underlines, and no letters stretched
+/// (the owner's reports: slanted letters came apart into a box of their own, read 12.3 pt, kept
+/// an underline U couldn't take off, and grew wider at every edit).
+#[test]
+fn slanted_and_outlined_letters_survive_edits_beside_them() {
+    let content = "BT /F2 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0.33 1 84.24 700 Tm (ab) Tj \
+                   1 0 0 1 96.48 700 Tm (abababab) Tj ET";
+    let mut doc = text_page(content);
+    let opened: Vec<String> = text::text_blocks(&doc, 0).unwrap().iter().map(|b| b.text.clone()).collect();
+    assert_eq!(opened, ["abababababab"], "Word's slant is part of its paragraph");
+    let face = |range: std::ops::Range<usize>, bold, italic| text::RangeStyle {
+        range,
+        family: Some((added::Family::Helvetica, bold, italic)),
+        resource: Some("F2".into()),
+        size: None,
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+        rise: None,
+    };
+    let underline =
+        |range: std::ops::Range<usize>, on| text::RangeStyle { family: None, resource: None, underline: Some(on), ..face(range, false, false) };
+    let colour = |range: std::ops::Range<usize>, c| text::RangeStyle { family: None, resource: None, color: Some(c), ..face(range, false, false) };
+    let text = "abababababab";
+    let first = vec![face(4..6, true, false), face(6..8, false, true), face(8..10, true, true), underline(10..12, true)];
+    text::rewrite_block(&mut doc, 0, 0, Some(text), &text::BlockStyle { ranges: first, ..Default::default() }).unwrap();
+    // What stays put: every run from byte 2 on, and the underlines there.
+    let state = |doc: &Document| {
+        let blocks = text::text_blocks(doc, 0).unwrap();
+        let (index, block) = blocks.iter().enumerate().find(|(_, b)| b.text.trim() == text).unwrap_or_else(|| {
+            panic!(
+                "one paragraph: {:?}\n{}",
+                blocks.iter().map(|b| &b.text).collect::<Vec<_>>(),
+                String::from_utf8_lossy(&page_content_bytes(doc, 0))
+            )
+        });
+        let mut runs: Vec<(String, f64, f64, bool, bool)> = text::text_lines(doc, 0)
+            .unwrap()
+            .iter()
+            .filter(|l| l.rect[0] > 84.0)
+            .map(|l| (l.text.clone(), l.rect[2] - l.rect[0], l.size, l.bold, l.italic))
+            .collect();
+        runs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let under: Vec<std::ops::Range<usize>> = block.underlined_parts.iter().filter(|r| r.start >= 2).cloned().collect();
+        (blocks.len(), index, runs, under)
+    };
+    doc = reopen(&doc);
+    let (count, _, runs, under) = state(&doc);
+    assert!(runs.iter().all(|r| (r.2 - 12.0).abs() < 1e-6), "every letter 12 pt: {runs:?}");
+    assert!(runs.iter().any(|r| r.3 && r.4) && runs.iter().any(|r| !r.3 && r.4) && runs.iter().any(|r| r.3 && !r.4), "{runs:?}");
+    assert_eq!(under, std::slice::from_ref(&(10..12)));
+    let edits =
+        [colour(0..1, [1.0, 0.0, 0.0]), underline(0..2, true), underline(0..2, false), colour(1..2, [0.0, 0.0, 1.0]), colour(0..2, [0.0, 0.5, 0.0])];
+    for (round, edit) in edits.into_iter().enumerate() {
+        let index = state(&doc).1;
+        text::rewrite_block(&mut doc, 0, index, Some(text), &text::BlockStyle { ranges: vec![edit], ..Default::default() }).unwrap();
+        doc = reopen(&doc);
+        let page = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
+        let (now_count, _, now_runs, now_under) = state(&doc);
+        assert_eq!(now_count, count, "round {round}: paragraphs\n{page}");
+        assert_eq!(now_under, under, "round {round}: underlines\n{page}");
+        assert_eq!(now_runs.len(), runs.len(), "round {round}: {runs:?} became {now_runs:?}\n{page}");
+        for (was, now) in runs.iter().zip(&now_runs) {
+            let same = was.0 == now.0 && (was.1 - now.1).abs() < 1e-3 && (was.2 - now.2).abs() < 1e-6 && (was.3, was.4) == (now.3, now.4);
+            assert!(same, "round {round}: {was:?} became {now:?}\n{page}");
+        }
+        let stretched = pdfcraft_content::parse(page.as_bytes())
+            .ops
+            .iter()
+            .any(|op| op.is("Tz") && op.operands.first().and_then(|o| o.as_f64()).is_some_and(|z| (z - 100.0).abs() > 1e-6));
+        assert!(!stretched, "round {round}: letters stretched\n{page}");
+    }
+}
+
+/// The deepest the groups (`q` … `Q`) of page 0's content nest.
+fn group_depth(doc: &Document) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    for line in page_content(doc).split_whitespace() {
+        match line {
+            "q" => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            "Q" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// Thai edition: `steps` edits of the first paragraph of `doc`, each colouring three letters at
+/// another place in it (a styled rewrite), with the content's size after each.
+fn coloured_again_and_again(doc: &mut Document, steps: usize) -> Vec<usize> {
+    let mut sizes = Vec::new();
+    for step in 0..steps {
+        let blocks = text::text_blocks(doc, 0).unwrap();
+        let idx = blocks.iter().position(|b| b.editor_text.starts_with("The")).unwrap();
+        let n = blocks[idx].editor_text.chars().count();
+        let r = (step * 3) % (n - 4);
+        let range = text::RangeStyle {
+            range: r..r + 3,
+            family: None,
+            resource: None,
+            size: None,
+            color: Some([1.0, 0.0, 0.0]),
+            underline: None,
+            char_spacing: None,
+            scale: None,
+            rise: None,
+        };
+        text::rewrite_block(doc, 0, idx, None, &text::BlockStyle { ranges: vec![range], ..Default::default() }).unwrap();
+        sizes.push(page_content(doc).len());
+    }
+    sizes
+}
+
+/// Thai edition: a paragraph edited again and again doesn't leave the group it was drawn in
+/// behind each time, emptied of its text, with the new paragraph inside it. Before, the content
+/// grew by every edit (about 1,800 lines after 15, the owner's file slower with each) and its
+/// groups nested one deeper each time. The paragraph beside it stays as it was.
+#[test]
+fn a_paragraph_edited_again_and_again_leaves_no_empty_groups_behind() {
+    let mut doc = text_page(
+        "BT /F1 12 Tf 72 700 Td (The quick brown fox jumps over the lazy dog) Tj ET BT /F1 12 Tf 72 600 Td (Another paragraph stays here) Tj ET",
+    );
+    let sizes = coloured_again_and_again(&mut doc, 12);
+    assert!(sizes[11] <= sizes[1] + 40, "the content stays its size: {sizes:?}");
+    assert!(group_depth(&doc) <= 3, "groups nest no deeper: {}\n{}", group_depth(&doc), page_content(&doc));
+    let blocks = text::text_blocks(&doc, 0).unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|b| b.editor_text.as_str()).collect();
+    assert_eq!(texts, ["The quick brown fox jumps over the lazy dog", "Another paragraph stays here"]);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let first = lines.iter().find(|l| l.text.starts_with("The")).unwrap();
+    assert!((first.rect[1] - 700.0).abs() < 4.0 && (first.rect[0] - 72.0).abs() < 0.01, "it stays where it was: {:?}", first.rect);
+}
+
+/// Thai edition: a paragraph moved, then edited again and again, stays where it was moved: it
+/// takes the place of the group it was drawn in, whose `cm` moved it, and is drawn with that
+/// `cm` of its own.
+#[test]
+fn a_moved_paragraph_edited_again_stays_where_it_was_moved() {
+    let mut doc = text_page(
+        "BT /F1 12 Tf 72 700 Td (The quick brown fox jumps over the lazy dog) Tj ET BT /F1 12 Tf 72 600 Td (Another paragraph stays here) Tj ET",
+    );
+    let moved = text::BlockStyle { offset: Some([30.0, -20.0]), color: Some([0.0, 0.0, 1.0]), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, None, &moved).unwrap();
+    let place = |doc: &Document| {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let l = lines.iter().find(|l| l.text.starts_with("The")).unwrap();
+        (l.rect[0], l.rect[1])
+    };
+    let before = place(&doc);
+    assert!((before.0 - 102.0).abs() < 0.01 && (before.1 - 680.0).abs() < 4.0, "moved: {before:?}");
+    let sizes = coloured_again_and_again(&mut doc, 8);
+    let after = place(&doc);
+    assert!((after.0 - before.0).abs() < 0.01 && (after.1 - before.1).abs() < 0.01, "{before:?} -> {after:?}\n{}", page_content(&doc));
+    assert!(sizes[7] <= sizes[1] + 40, "the content stays its size: {sizes:?}");
+    assert!(group_depth(&doc) <= 4, "groups nest no deeper: {}", page_content(&doc));
+}
+
+/// Thai edition: the same as [`a_paragraph_edited_again_and_again_leaves_no_empty_groups_behind`]
+/// on the single-style path (the whole paragraph's colour and size, no parts: that path writes no
+/// `/P` marker, which the styled one does).
+#[test]
+fn plain_rewrites_again_and_again_leave_no_empty_groups_behind() {
+    let mut doc = text_page(
+        "BT /F1 12 Tf 72 700 Td (The quick brown fox jumps over the lazy dog) Tj ET BT /F1 12 Tf 72 600 Td (Another paragraph stays here) Tj ET",
+    );
+    let mut sizes = Vec::new();
+    for step in 0..12 {
+        let style = text::BlockStyle {
+            color: Some([step as f64 / 12.0, 0.0, 0.0]),
+            size: Some(if step % 2 == 0 { 13.0 } else { 12.0 }),
+            ..Default::default()
+        };
+        text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+        sizes.push(page_content(&doc).len());
+    }
+    let content = page_content(&doc);
+    assert!(!content.contains("/P BMC"), "the single-style path: {content}");
+    assert!(sizes[11] <= sizes[1] + 40, "the content stays its size: {sizes:?}");
+    assert!(group_depth(&doc) <= 3, "groups nest no deeper: {content}");
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let first = lines.iter().find(|l| l.text.starts_with("The")).unwrap();
+    assert!((first.rect[0] - 72.0).abs() < 0.01 && (first.size - 12.0).abs() < 0.01, "{:?} {}", first.rect, first.size);
+}
+
+/// Thai edition: text after a paragraph edited again and again that takes its font, spacing and
+/// colour from what was set before it (no `Tf`, `Tc` or `rg` of its own) still draws in them: the
+/// groups removed restored all they set, and the paragraph put in their place sets nothing past
+/// its own `Q`. Both paths.
+#[test]
+fn text_after_a_paragraph_edited_again_keeps_the_state_it_inherits() {
+    let content = "0.5 0 0 rg 2 Tc 80 Tz BT /F1 12 Tf 72 700 Td (The quick brown fox jumps over the lazy dog) Tj ET \
+                   BT 72 600 Td (Another paragraph stays here) Tj ET";
+    let second = |doc: &Document| {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let l = lines.iter().find(|l| l.text.starts_with("Another")).cloned().unwrap();
+        (l.size, l.color, l.rect, l.font)
+    };
+    let mut doc = text_page(content);
+    let before = second(&doc);
+    coloured_again_and_again(&mut doc, 8);
+    assert_eq!(second(&doc), before, "styled path:\n{}", page_content(&doc));
+    let mut doc = text_page(content);
+    for step in 0..8 {
+        let style = text::BlockStyle { color: Some([0.0, step as f64 / 8.0, 0.0]), ..Default::default() };
+        text::rewrite_block(&mut doc, 0, 0, None, &style).unwrap();
+    }
+    assert_eq!(second(&doc), before, "single-style path:\n{}", page_content(&doc));
 }

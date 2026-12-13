@@ -2219,3 +2219,21 @@ fn a_full_cid_map_rebuilds_a_composite_subsets_cmap_behind_two_filters() {
     let editor = embedded_sfnt(&doc, &source).expect("the map behind two filters is read");
     assert_eq!(skrifa::FontRef::new(&editor).unwrap().charmap().map('Ω'), Some(expected));
 }
+
+/// Thai edition: a name says its style after its hyphen or comma, so a family named with a style
+/// word ("BritannicBold-Regular") is not read as bold (owner's report: B showed on).
+#[test]
+fn a_style_word_in_the_family_is_not_the_style() {
+    assert_eq!(super::style_from_name("ABCDEF+BritannicBold-Regular"), (false, false));
+    assert_eq!(super::style_from_name("ABCDEE+AngsanaUPC,BoldItalic"), (true, true));
+    assert_eq!(super::style_from_name("Arial-BoldMT"), (true, false));
+    assert_eq!(super::style_from_name("TimesNewRomanPS-ItalicMT"), (false, true));
+    assert_eq!(super::style_from_name("NoSuchFamilyBlack"), (true, false), "no style part: the whole name");
+    assert_eq!(super::style_from_name("THSarabunPSK"), (false, false));
+    // The regular face of an installed family named with a style word, where this machine has
+    // it: Thai set in Britannic Bold stood in bold (Thai edition).
+    for family in crate::installed_families().iter().filter(|f| ["Britannic Bold", "Arial Black"].contains(&f.name)) {
+        assert_eq!(super::style_from_name(family.base[0]), (false, false), "{}", family.base[0]);
+        assert_eq!(super::style_from_name(&format!("ABCDEF+{}", family.base[0])), (false, false), "{}", family.base[0]);
+    }
+}

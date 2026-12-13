@@ -123,6 +123,141 @@ impl TextState {
     }
 }
 
+/// How far a fake italic leans (Thai edition): the tangent of 12°, as word processors slant a
+/// face that has no italic of its own.
+pub(crate) const FAKE_ITALIC_SLANT: f64 = 0.212_556_56;
+
+/// A fake bold's outline, as a share of the font size (Thai edition).
+pub(crate) const FAKE_BOLD_STROKE: f64 = 0.045;
+
+/// The bold and italic a family was asked for that its face doesn't have, which are drawn by
+/// hand (Thai edition): `(family, bold, italic)` as an edit asks for it.
+pub(crate) fn fake_style(asked: Option<(crate::added::Family, bool, bool)>) -> (bool, bool) {
+    asked.map_or((false, false), |(family, bold, italic)| {
+        let (has_bold, has_italic) = family.drawn_style(bold, italic);
+        (bold && !has_bold, italic && !has_italic)
+    })
+}
+
+/// Thai edition: a run drawn `bold` or `italic` by hand, as word processors do for a face that
+/// has no such style (Britannic Bold has a regular face alone). Italic slants the text matrix
+/// `tm` (text space → the space it is drawn in); bold outlines the glyphs in their fill colour
+/// (`2 Tr`), a line `FAKE_BOLD_STROKE` of the font size `size` wide. A fill colour that can't be
+/// restated as a stroke (a pattern, a colour space of its own) gets no fake bold rather than a
+/// black outline.
+pub(crate) fn synthetic_style(state: &mut TextState, tm: &mut [f64; 6], size: f64, (bold, italic): (bool, bool)) {
+    let scale = upright_height(tm);
+    if !bold && is_fake_bold(state) {
+        // Bold taken off a face drawn bold by hand (here or by a word processor).
+        state.render_mode = 0;
+    }
+    if bold && matches!(state.render_mode, 0 | 2) {
+        let stroke = stroke_like(&state.fill);
+        let width = FAKE_BOLD_STROKE * size * scale;
+        if let Some(stroke) = stroke
+            && width.is_finite()
+            && width > 0.0
+        {
+            state.stroke = vec![stroke];
+            state.line_width = Some(width);
+            state.render_mode = 2;
+        }
+    }
+    // Where its first glyph is drawn stays where it was (Thai edition): `Ts` raises text along
+    // its y axis, which leans with a fake italic, so a raised letter made italic or upright moved
+    // sideways by the lean, a gap beside it that read as a space.
+    let glyph = Matrix(*tm).apply(0.0, state.rise);
+    *tm = styled_tm(*tm, italic);
+    let moved = Matrix(*tm).apply(0.0, state.rise);
+    let (dx, dy) = (glyph.0 - moved.0, glyph.1 - moved.1);
+    if dx.is_finite() && dy.is_finite() {
+        tm[4] += dx;
+        tm[5] += dy;
+    }
+}
+
+/// Thai edition: `tm` leaning as a fake italic when `italic`, else upright, its x axis and
+/// origin kept. A lean it had (a fake italic drawn before, here or by a word processor) is taken
+/// off first, so italic on twice doesn't lean twice and italic off stands it up.
+pub(crate) fn styled_tm(tm: [f64; 6], italic: bool) -> [f64; 6] {
+    let across2 = tm[0] * tm[0] + tm[1] * tm[1];
+    let det = tm[0] * tm[3] - tm[1] * tm[2];
+    let dot = tm[0] * tm[2] + tm[1] * tm[3];
+    if !(across2 > 1e-12 && det.is_finite() && det.abs() > 1e-12 && dot.is_finite()) {
+        return tm;
+    }
+    let want = if italic { FAKE_ITALIC_SLANT * det } else { 0.0 };
+    let t = (want - dot) / across2;
+    [tm[0], tm[1], tm[2] + t * tm[0], tm[3] + t * tm[1], tm[4], tm[5]]
+}
+
+/// How far the text a matrix `tm` draws leans: the tangent of its y axis's tilt off square to
+/// its x axis (0 upright, [`FAKE_ITALIC_SLANT`] a fake italic).
+pub(crate) fn slant_of(tm: &[f64; 6]) -> f64 {
+    let det = tm[0] * tm[3] - tm[1] * tm[2];
+    let lean = (tm[0] * tm[2] + tm[1] * tm[3]) / det;
+    if lean.is_finite() { lean } else { 0.0 }
+}
+
+/// The lean of `tm` in its own x units per unit down its y axis: how far a row `down` lower must
+/// start to its right to stand under the row above (Thai edition: a leaning paragraph's rows
+/// moved left by their lean, each further than the one before).
+pub(crate) fn row_lean(tm: &[f64; 6]) -> f64 {
+    let lean = (tm[0] * tm[2] + tm[1] * tm[3]) / (tm[0] * tm[0] + tm[1] * tm[1]);
+    if lean.is_finite() { lean } else { 0.0 }
+}
+
+/// How tall a unit of text drawn in `m` stands, straight up from its baseline (Thai edition): its
+/// y axis's length for upright text, and no more for a slanted one (a fake italic read 12.3 pt
+/// for 12, came apart from its paragraph and took that size when restyled).
+pub(crate) fn upright_height(m: &[f64; 6]) -> f64 {
+    let across = m[0].hypot(m[1]);
+    let height = (m[0] * m[3] - m[1] * m[2]).abs() / across;
+    if height.is_finite() && across > 1e-12 { height } else { m[2].hypot(m[3]) }
+}
+
+/// Whether text drawn in `tm` leans as an italic does (Thai edition: a fake italic, which read
+/// back as upright, so I stayed off and couldn't take it off).
+pub(crate) fn leans_italic(tm: &[f64; 6]) -> bool {
+    (0.1..1.0).contains(&slant_of(tm))
+}
+
+/// The stroke colour operator of the fill colour `fill` (black for none), if it has one.
+fn stroke_like(fill: &[Op]) -> Option<Op> {
+    match fill {
+        [] => Some(Op::new("G", vec![Object::Real(0.0)])),
+        [op] if op.is("rg") => Some(Op::new("RG", op.operands.clone())),
+        [op] if op.is("g") => Some(Op::new("G", op.operands.clone())),
+        [op] if op.is("k") => Some(Op::new("K", op.operands.clone())),
+        _ => None,
+    }
+}
+
+/// Whether a run is drawn bold by hand: filled and outlined in the same colour.
+pub(crate) fn is_fake_bold(state: &TextState) -> bool {
+    outlined_in_fill(state.render_mode, &state.fill, &state.stroke)
+}
+
+/// Whether text drawn in `render_mode` with these fill and stroke colours is filled and
+/// outlined in the same colour, as a fake bold is.
+fn outlined_in_fill(render_mode: i64, fill: &[Op], stroke: &[Op]) -> bool {
+    // Compared by operator and values: an operator read from a page also says where it was.
+    let same = |a: &Op, b: &Op| {
+        a.op == b.op && a.operands.len() == b.operands.len() && a.operands.iter().zip(&b.operands).all(|(x, y)| x.as_f64() == y.as_f64())
+    };
+    render_mode == 2 && stroke_like(fill).is_some_and(|s| matches!(stroke, [t] if same(t, &s)))
+}
+
+/// Thai edition: a run drawn bold by hand keeps its outline in its fill colour when the fill
+/// changes to `fill`: a new colour left the old one round its letters.
+pub(crate) fn set_fill(state: &mut TextState, fill: Vec<Op>) {
+    let fake = is_fake_bold(state);
+    state.fill = fill;
+    if fake && let Some(stroke) = stroke_like(&state.fill) {
+        state.stroke = vec![stroke];
+    }
+}
+
 /// What a run is drawn in beyond its text state: the optional content groups of the `/OC`
 /// marked-content sequences around it, and the effective graphics state parameters (`gs`) in
 /// force. A rewrite writes a paragraph in its first run's place, so runs that differ here are
@@ -482,6 +617,8 @@ pub(super) struct Shown {
     pub(super) group: Option<u32>,
     /// The box size it is drawn in (Thai edition; [`TEXT_BOX_TAG`]).
     pub(super) boxed: Option<[f64; 4]>,
+    /// The operator its box opened at (Thai edition; [`TEXT_BOX_TAG`]).
+    pub(super) box_at: Option<usize>,
     pub(super) paint: Paint,
     pub(super) logical_order: bool,
     pub(super) actual_text: bool,
@@ -703,6 +840,9 @@ struct MarkedContent {
     /// The box size of each open sequence (Thai edition: `/PCBox <</W w /H h>> BDC`, what a
     /// paragraph's box dragged larger than its text writes round it), inherited inside it.
     boxes: Vec<Option<[f64; 4]>>,
+    /// Where each open sequence's box opened (Thai edition): the operator of the `/PCBox` `BDC`
+    /// it is in, inherited inside it, so two boxes of the same size are still told apart.
+    box_starts: Vec<Option<usize>>,
     layers: Vec<Option<Vec<u8>>>,
     actual_text: Vec<Option<(usize, usize, String)>>,
 }
@@ -735,13 +875,15 @@ impl MarkedContent {
                 let d = op.operands.get(1).and_then(Object::as_dict)?;
                 let w = d.get(b"W").and_then(Object::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e6)?;
                 let h = d.get(b"H").and_then(Object::as_f64).filter(|v| v.is_finite() && *v >= 0.0 && *v < 1e6).unwrap_or(0.0);
-                // Where the text sits in it: 0 at its left, 1 in its middle, 2 at its right.
-                let a = d.get(b"A").and_then(Object::as_int).filter(|a| (0..=2).contains(a)).unwrap_or(0) as f64;
+                // Where the text sits in it: 0 at its left, 1 in its middle, 2 at its right, 3
+                // justified (at its left, every row but the last filling it).
+                let a = d.get(b"A").and_then(Object::as_int).filter(|a| (0..=3).contains(a)).unwrap_or(0) as f64;
                 // Room left of left-aligned text: the box's left edge dragged out past it.
                 let x = d.get(b"X").and_then(Object::as_f64).filter(|v| v.is_finite() && *v >= 0.0 && *v < w).unwrap_or(0.0);
                 Some([w, h, a, x])
             })
             .flatten();
+        self.box_starts.push(if boxed.is_some() { Some(index) } else { self.box_starts.last().copied().flatten() });
         self.boxes.push(boxed.or_else(|| self.boxes.last().copied().flatten()));
         // A layer named in the resources is told apart by its name, an inline one by where it opens.
         let layer = op.is("BDC") && op.name(0) == Some(b"OC".as_slice());
@@ -763,6 +905,7 @@ impl MarkedContent {
         self.regions.pop();
         self.groups.pop();
         self.boxes.pop();
+        self.box_starts.pop();
         self.layers.pop();
         if let Some(Some((start, open, logical))) = self.actual_text.pop() {
             let tail = shown.split_off(start.min(shown.len()));
@@ -774,6 +917,11 @@ impl MarkedContent {
                     // box starts at the first glyph. An indent the text opens with, and the gaps
                     // after the first glyph (a subset's spaces, #4229), are.
                     let mut boxed = first.glyph_count > 0 || logical.starts_with(char::is_whitespace);
+                    // Where the pen starts and ends over what is boxed (Thai edition): along a
+                    // slanted run, its box leans out past both, so the span's start and end are
+                    // taken from these instead (below).
+                    let mut pen = boxed.then_some(((first.start_x, first.baseline), (first.end_x, first.end_y)));
+                    let mut held_end: Option<(f64, f64)> = None;
                     // Likewise a gap after the last glyph (the shift back a group move puts behind
                     // it): boxed, a part of a two-colour paragraph moved left reached back to where
                     // it had been, overlapped the next part, and the paragraph broke in two (Thai
@@ -796,8 +944,10 @@ impl MarkedContent {
                             // move's height off the rest of its row, and the row broke in three.
                             (first.tm, first.tlm, first.baseline) = (item.tm, item.tlm, item.baseline);
                             first.state = item.state.clone();
+                            pen = Some(((item.start_x, item.baseline), (item.end_x, item.end_y)));
                             boxed = true;
                         } else if boxed && item.glyph_count == 0 {
+                            held_end = Some((item.end_x, item.end_y));
                             held = Some(held.map_or((item.rect, item.frame), |(r, f)| {
                                 (
                                     [r[0].min(item.rect[0]), r[1].min(item.rect[1]), r[2].max(item.rect[2]), r[3].max(item.rect[3])],
@@ -813,12 +963,19 @@ impl MarkedContent {
                             // length past the text: the moved paragraph's box ran 100 points
                             // wide and its frame and text came apart (Thai edition).
                             held = None;
+                            held_end = None;
                             grow(&mut first, item.rect, item.frame);
+                            if let Some((_, end)) = pen.as_mut() {
+                                *end = (item.end_x, item.end_y);
+                            }
                         }
                         first.ink.extend(item.ink);
                     }
                     if let Some((rect, frame)) = held.filter(|_| logical.ends_with(char::is_whitespace)) {
                         grow(&mut first, rect, frame);
+                        if let (Some((_, end)), Some(gap)) = (pen.as_mut(), held_end) {
+                            *end = gap;
+                        }
                     }
                     first.extra_ops.extend([open, index]);
                     // Only right-to-left ActualText is already in typing order and must stay out of
@@ -826,10 +983,26 @@ impl MarkedContent {
                     first.logical_order = logical.chars().any(crate::bidi::is_rtl);
                     first.actual_text = true;
                     first.text = logical;
-                    first.start_x = first.rect[0];
-                    first.end_x = first.rect[2];
-                    first.end_y = first.baseline;
-                    first.advance = (first.end_x - first.start_x) / first.tm.then(&first.state.ctm).0[0].abs().max(1e-6);
+                    // It starts and ends where its box does along its baseline (Thai edition: for
+                    // turned text too). Taken from the box's left and right, a part of a turned
+                    // box ended where it started, and read a word space from the part after it.
+                    let (dir, ..) = first.span();
+                    let across = to_frame(dir, (first.start_x, first.baseline)).1;
+                    let from_frame = |along: f64| (along * dir.0 - across * dir.1, along * dir.1 + across * dir.0);
+                    let m = first.tm.then(&first.state.ctm).0;
+                    // Slanted (a fake italic, Thai edition), where the pen is: its box reaches
+                    // past the first letter's start by its descenders' lean, and read from there
+                    // the next edit drew the run that much right of its place, into the part
+                    // after it, and the paragraph broke in two there (the letter sweep's seed
+                    // 304). Upright, the box's ends are where the pen is, as before.
+                    let along = |p: (f64, f64)| to_frame(dir, p).0;
+                    let (from, to) = match pen.filter(|_| slant_of(&m).abs() > 1e-3) {
+                        Some((a, b)) if along(a).is_finite() && along(b).is_finite() => (along(a), along(b)),
+                        _ => (first.frame[0], first.frame[2]),
+                    };
+                    (first.start_x, first.baseline) = from_frame(from);
+                    (first.end_x, first.end_y) = from_frame(to);
+                    first.advance = (to - from) / m[0].hypot(m[1]).max(1e-6);
                     shown.push(first);
                 }
             }
@@ -1009,7 +1182,7 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
             span(a, b).iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, p| [r[0].min(p.0), r[1].min(p.1), r[2].max(p.0), r[3].max(p.1)])
         })
         .collect();
-    let size_user = (trm0.0[2].powi(2) + trm0.0[3].powi(2)).sqrt() * ts.size;
+    let size_user = upright_height(&trm0.0) * ts.size;
     // A numeric-only TJ adjusts the current text matrix but paints no glyphs.
     // Outside an `/ActualText` replacement it must not create a phantom editable
     // line or enlarge its neighbours' boxes; inside one (such as a space gap in a
@@ -1051,13 +1224,16 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
         base_font: m.base_font.clone(),
         face: ts.face.clone(),
         size: if size_user > 0.0 { size_user } else { ts.size },
-        bold: m.bold,
-        italic: m.italic,
+        // Bold and italic drawn by hand read back as bold and italic (Thai edition): B and I
+        // stayed off on them, so they couldn't be taken off.
+        bold: m.bold || outlined_in_fill(ts.render_mode, &ts.fill, &ts.stroke),
+        italic: m.italic || leans_italic(&tm.0),
         visual_order: m.visual_order,
         decodable,
         scope: marked.regions.last().copied().flatten(),
         group: marked.groups.last().copied().flatten(),
         boxed: marked.boxes.last().copied().flatten(),
+        box_at: marked.box_starts.last().copied().flatten(),
         paint: Paint { layers: marked.layers.iter().flatten().cloned().collect(), gs: ts.gs.clone() },
         logical_order: false,
         actual_text: false,
@@ -1328,4 +1504,76 @@ pub(super) fn interpret(
     out.retain(|s| s.glyph_count > 0 || s.actual_text);
     positioned_tracking(&mut out);
     Ok(out)
+}
+
+#[cfg(test)]
+mod fake_style_tests {
+    use super::*;
+
+    fn op(name: &str, values: &[f64]) -> Op {
+        Op::new(name, values.iter().map(|v| Object::Real(*v)).collect())
+    }
+
+    /// A face with no bold is outlined in its fill colour, at a share of its size in the space
+    /// drawn in; one with no italic leans (Thai edition: Britannic Bold, a regular face alone).
+    #[test]
+    fn bold_and_italic_a_face_lacks_are_drawn_by_hand() {
+        let mut state = TextState::initial();
+        state.fill = vec![op("rg", &[1.0, 0.0, 0.0])];
+        let mut tm = [2.0, 0.0, 0.0, 2.0, 10.0, 20.0];
+        synthetic_style(&mut state, &mut tm, 12.0, (true, true));
+        assert_eq!(state.render_mode, 2);
+        assert_eq!(state.stroke, vec![op("RG", &[1.0, 0.0, 0.0])]);
+        let width = state.line_width.unwrap_or_default();
+        assert!((width - FAKE_BOLD_STROKE * 12.0 * 2.0).abs() < 1e-9, "{width}");
+        assert!((tm[2] - FAKE_ITALIC_SLANT * 2.0).abs() < 1e-9 && tm[3] == 2.0 && tm[4] == 10.0, "{tm:?}");
+        assert!(is_fake_bold(&state));
+        // A new colour takes the outline with it.
+        set_fill(&mut state, vec![op("g", &[0.5])]);
+        assert_eq!(state.stroke, vec![op("G", &[0.5])]);
+        // Bold taken off: filled only again; the slant is the matrix's, not the state's.
+        synthetic_style(&mut state, &mut tm, 12.0, (false, false));
+        assert_eq!(state.render_mode, 0);
+    }
+
+    /// A colour that can't be restated as a stroke gets no outline, never a black one; text
+    /// outlined on purpose in another colour is left as it is.
+    #[test]
+    fn a_fake_bold_never_outlines_in_another_colour() {
+        let mut state = TextState::initial();
+        state.fill = vec![Op::new("cs", vec![Object::name("P0")]), Op::new("scn", vec![Object::name("Pat")])];
+        let mut tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        synthetic_style(&mut state, &mut tm, 12.0, (true, false));
+        assert_eq!((state.render_mode, state.stroke.len()), (0, 0));
+        let mut outlined = TextState::initial();
+        outlined.render_mode = 2;
+        outlined.stroke = vec![op("RG", &[0.0, 0.0, 1.0])];
+        set_fill(&mut outlined, vec![op("rg", &[1.0, 0.0, 0.0])]);
+        assert_eq!(outlined.stroke, vec![op("RG", &[0.0, 0.0, 1.0])]);
+        synthetic_style(&mut outlined, &mut tm, 12.0, (false, false));
+        assert_eq!(outlined.render_mode, 2, "not a fake bold: kept");
+    }
+
+    /// Italic leans a matrix once however often it is asked, and italic off stands it up,
+    /// whoever leaned it; a squeezed matrix leans as far as a square one.
+    #[test]
+    fn a_lean_is_set_not_added() {
+        let leaned = styled_tm([12.0, 0.0, 0.0, 12.0, 5.0, 6.0], true);
+        assert!((slant_of(&leaned) - FAKE_ITALIC_SLANT).abs() < 1e-9 && leans_italic(&leaned));
+        let twice = styled_tm(leaned, true);
+        assert!(twice.iter().zip(leaned).all(|(a, b)| (a - b).abs() < 1e-9), "{twice:?}");
+        let upright = styled_tm([12.0, 0.0, 4.0, 12.0, 5.0, 6.0], false);
+        assert_eq!(upright, [12.0, 0.0, 0.0, 12.0, 5.0, 6.0]);
+        assert!(!leans_italic(&upright));
+        let squeezed = styled_tm([6.0, 0.0, 0.0, 12.0, 0.0, 0.0], true);
+        assert!((slant_of(&squeezed) - FAKE_ITALIC_SLANT).abs() < 1e-9, "{squeezed:?}");
+        assert!((row_lean(&squeezed) * 6.0 - FAKE_ITALIC_SLANT * 12.0).abs() < 1e-9, "a row moves by its lean");
+    }
+
+    /// The standard families have every style: nothing is drawn by hand for them.
+    #[test]
+    fn the_standard_families_fake_nothing() {
+        assert_eq!(fake_style(Some((crate::added::Family::Helvetica, true, true))), (false, false));
+        assert_eq!(fake_style(None), (false, false));
+    }
 }

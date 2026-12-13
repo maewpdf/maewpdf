@@ -5093,6 +5093,42 @@ fn an_underlined_paragraph_opens_underlined_and_the_underline_comes_off() {
     assert!(!underlined(&h));
 }
 
+/// Thai edition: superscript, then subscript, then superscript again on the selected characters of
+/// a box being typed, its text focused as a user's is: each click acts on the same characters. The
+/// click on the panel took the focus from the box, which dropped its selection, so the next one did
+/// nothing.
+#[test]
+fn superscript_then_subscript_in_a_box_being_typed_act_on_the_same_characters() {
+    let mut h = harness(1, |_| {});
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(2);
+    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::AddText;
+    let draft = pdfcraft_ui_egui::TextDraft {
+        page: 0,
+        index: None,
+        rect: [20.0, 20.0, 120.0, 40.0],
+        text: "CO2".into(),
+        style: Default::default(),
+        focus: true,
+        auto: true,
+        selection: Some(2..3),
+        typing_from: None,
+    };
+    h.state_mut().views[0].content.draft = Some(draft);
+    h.run_steps(3);
+    let rise = |h: &Harness<'_, PdfCraftApp>| {
+        let draft = h.state().views[0].content.draft.clone().expect("still typing");
+        assert_eq!(draft.text, "CO2");
+        draft.style.runs.iter().find(|r| r.chars.contains(&2)).map_or(0.0, |r| r.rise)
+    };
+    for (label, raised) in [("Superscript", true), ("Subscript", false), ("Superscript", true)] {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        let rise = rise(&h);
+        assert!(if raised { rise > 0.0 } else { rise < 0.0 }, "{label}: {rise}");
+    }
+}
+
 #[test]
 fn the_format_panel_toggles_superscript_and_subscript_on_selection() {
     let mut h = harness(1, |_| {});
@@ -5779,6 +5815,14 @@ fn format_text_previews_what_the_pointer_rests_on() {
     };
     h.hover_at(swatch.center());
     for _ in 0..6 {
+        tick(&mut h);
+    }
+    // The change is made on a copy on a thread of its own (Thai edition), then drawn.
+    for _ in 0..250 {
+        if red(&mut h) > 30 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
         tick(&mut h);
     }
     assert!(red(&mut h) > 30, "the paragraph previews the colour under the pointer");

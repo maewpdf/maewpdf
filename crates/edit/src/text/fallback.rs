@@ -954,6 +954,8 @@ pub(crate) fn source_encodes(metrics: &Metrics, text: &str) -> bool {
 thread_local! {
     /// How often [`source_space`] ran on this thread, for the test that pins it out of per-character loops.
     pub(crate) static SOURCE_SPACE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Fonts [`source_space`] read in full looking for one of the family with a space (Thai edition).
+    pub(crate) static SOURCE_SPACE_FONTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn source_space(doc: &Document, fonts: &Dict, metrics: &Metrics) -> f64 {
@@ -965,13 +967,17 @@ pub(crate) fn source_space(doc: &Document, fonts: &Dict, metrics: &Metrics) -> f
     }
     let family = metrics.base_font.rsplit('+').next().unwrap_or(&metrics.base_font);
     for (_, font) in fonts.iter() {
-        if let Some(dict) = doc.resolve(font).as_dict() {
-            let m = Metrics::from_dict(doc, dict);
-            if m.base_font.rsplit('+').next() == Some(family)
-                && let Some(w) = width(&m)
-            {
-                return w;
-            }
+        // By name first (Thai edition): reading every font of a page of many in full, its widths
+        // and maps, to find one of the family took a quarter of a second of an edit there.
+        if let Some(dict) = doc.resolve(font).as_dict()
+            && pdfcraft_fonts::pdf::base_font_name(doc, dict).rsplit('+').next() == Some(family)
+            && let Some(w) = width(&{
+                #[cfg(test)]
+                SOURCE_SPACE_FONTS_READ.with(|c| c.set(c.get().saturating_add(1)));
+                Metrics::from_dict(doc, dict)
+            })
+        {
+            return w;
         }
     }
     0.33

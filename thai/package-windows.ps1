@@ -33,6 +33,11 @@ if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
 if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build-windows.ps1')
 }
+# A local test build that can record leaves this mark beside its exe: never packaged as a release.
+$TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+if (Test-Path (Join-Path $TargetDir 'x86_64-pc-windows-msvc\release\trace-build.txt')) {
+    throw 'The built exe is a local test build that can record; rebuild it for a release (drop -SkipBuild).'
+}
 # package.ps1 ships the craft-fonts licences from CRAFT_FONTS_DIR (TH Sarabun PSK's included).
 $env:CRAFT_FONTS_DIR = Join-Path $Root 'target\thai-fonts\craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83'
 $env:PDFCRAFT_VERSION = $Version

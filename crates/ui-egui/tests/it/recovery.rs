@@ -507,3 +507,24 @@ fn the_recovery_folder_is_owner_only() {
     earlier.claim();
     assert_eq!(mode(&earlier), 0o700);
 }
+
+/// Thai edition: a document recovered is the recovering instance's own, as its autosaves are: a
+/// second instance started meanwhile (the installer opens one) does not offer it again, so it
+/// can't discard it. Its sidecar named the instance that crashed, and the owner lost a recovered
+/// document's changes.
+#[test]
+fn a_recovered_document_is_not_offered_to_a_second_instance() {
+    let s = store("recovered-live");
+    let instance = || RecoveryStore::new(s.dir());
+    // An instance of its own, gone when it "crashes".
+    crashed_session(&instance(), fixture(3), None, Some("/docs/work.pdf"));
+    let mut first = harness(instance());
+    first.get_by_label("Recover").click();
+    support::wait_until(&mut first, "recovered document", |app| app.views.len() == 1);
+    let second = harness(instance());
+    assert!(second.state().recoverable.is_empty() && second.state().dialog.is_none(), "the first instance has it open");
+    drop(second);
+    drop(first);
+    let third = harness(instance());
+    assert_eq!(third.state().recoverable.len(), 1, "offered once the first instance is gone");
+}

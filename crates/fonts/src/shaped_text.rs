@@ -257,6 +257,19 @@ pub fn appearance_lines(lines: &[String], fonts: &mut Dict) -> (Vec<Vec<Piece>>,
 /// (Thai marks placed as the face lays them out, as page text is); Thai it lacks is shaped in the
 /// Thai face, and anything else is left to the standard font.
 pub fn face_pieces(line: &str, face: ShapedScript) -> Result<Vec<Piece>, GlyphError> {
+    pieces_in(line, face, true)
+}
+
+/// Thai edition: `line` with its Thai shaped in `face` (a style of the Thai face, such as TH
+/// Sarabun PSK Bold beside a field's Helvetica-Bold) and the rest left to the standard font. Thai
+/// `face` lacks is shaped in the Thai face.
+pub fn thai_face_pieces(line: &str, face: ShapedScript) -> Result<Vec<Piece>, GlyphError> {
+    pieces_in(line, face, false)
+}
+
+/// `line` split into what `face` shapes and what the standard font draws: with `own_latin`, every
+/// character `face` has; otherwise only its Thai.
+fn pieces_in(line: &str, face: ShapedScript, own_latin: bool) -> Result<Vec<Piece>, GlyphError> {
     #[derive(Clone, Copy, PartialEq)]
     enum Seg {
         Latin,
@@ -266,7 +279,8 @@ pub fn face_pieces(line: &str, face: ShapedScript) -> Result<Vec<Piece>, GlyphEr
     }
     let seg = |c: char| match (crate::script_face_has(face, c), is_thai(c)) {
         (true, true) => Seg::OwnThai,
-        (true, false) => Seg::Own,
+        (true, false) if own_latin => Seg::Own,
+        (true, false) => Seg::Latin,
         (false, true) => Seg::Thai,
         (false, false) => Seg::Latin,
     };
@@ -290,10 +304,19 @@ pub fn face_pieces(line: &str, face: ShapedScript) -> Result<Vec<Piece>, GlyphEr
 /// [`appearance_lines`] for lines drawn in a chosen face ([`face_pieces`]). A line the face can't
 /// shape is drawn as [`appearance_lines`] draws it.
 pub fn face_appearance_lines(lines: &[String], face: ShapedScript, fonts: &mut Dict) -> (Vec<Vec<Piece>>, ShapedFonts) {
+    appearance_lines_in(lines, face, true, fonts)
+}
+
+/// [`appearance_lines`] with the Thai drawn in `face` ([`thai_face_pieces`], Thai edition).
+pub fn thai_face_appearance_lines(lines: &[String], face: ShapedScript, fonts: &mut Dict) -> (Vec<Vec<Piece>>, ShapedFonts) {
+    appearance_lines_in(lines, face, false, fonts)
+}
+
+fn appearance_lines_in(lines: &[String], face: ShapedScript, own_latin: bool, fonts: &mut Dict) -> (Vec<Vec<Piece>>, ShapedFonts) {
     let fallback = |l: &String| {
         if l.chars().any(is_thai) { thai_pieces(l).unwrap_or_else(|_| vec![Piece::Latin(l.clone())]) } else { vec![Piece::Latin(l.clone())] }
     };
-    let pieces: Vec<Vec<Piece>> = lines.iter().map(|l| face_pieces(l, face).unwrap_or_else(|_| fallback(l))).collect();
+    let pieces: Vec<Vec<Piece>> = lines.iter().map(|l| pieces_in(l, face, own_latin).unwrap_or_else(|_| fallback(l))).collect();
     match ShapedFonts::new(clusters(pieces.iter().map(Vec::as_slice)), shaped_glyph, &Dict::new(), fonts, "PCTh", &mut |o| o).map_err(|(e, _)| e) {
         Ok(shaped) => (pieces, shaped),
         Err(_) => appearance_lines(lines, fonts),
@@ -419,7 +442,13 @@ fn type3_font(clusters: &[&ShapedCluster], outlines: &HashMap<(ShapedScript, u32
     let cmap = store(Object::Stream(Stream::flate(Dict::new(), cmap.as_bytes())));
     // The face's family when every glyph comes from one script; without the face, the script's
     // name (as Arabic items were always named).
-    let family = match clusters.first().map(|c| c.script).filter(|s| clusters.iter().all(|c| c.script == *s)) {
+    // The face chosen, past the Thai face standing in for the Thai it lacks and spaces drawn
+    // from another (Thai edition): English in Arial beside Thai was named for neither, and a copy
+    // of it was drawn in Helvetica.
+    let stands_in = |s: ShapedScript| s == ShapedScript::Thai || s.font().is_some_and(|f| f.family.starts_with("TH Sarabun"));
+    let letters = || clusters.iter().filter(|c| c.text.chars().any(|ch| !ch.is_whitespace()));
+    let chosen = letters().map(|c| c.script).find(|s| !stands_in(*s)).filter(|s| letters().all(|c| c.script == *s || stands_in(c.script)));
+    let family = match chosen.or_else(|| clusters.first().map(|c| c.script).filter(|s| clusters.iter().all(|c| c.script == *s))) {
         Some(script) => script.font().map_or(
             match script {
                 ShapedScript::Arabic => "Arabic",

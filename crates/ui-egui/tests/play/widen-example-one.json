@@ -12,7 +12,7 @@
     {"expect_together": {"parts": ["First paragraph, first row", "First paragraph, second row"]}},
     {"expect_together": {"parts": ["Second paragraph, first row", "Second paragraph, second row"]}},
     {"expect_apart": {"text": "Neighbor stays.", "not": "Alpha"}},
-    {"click_page": {"x": 110, "y": 370}},
+    {"click_paragraph": {"contains": "Neighbor stays."}},
     {"expect_editor": {"contains": "Neighbor stays.", "text": "Neighbor stays."}},
     {"shot": {"name": "widen-example-one"}}
   ]

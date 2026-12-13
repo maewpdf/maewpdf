@@ -68,8 +68,10 @@ impl Family {
     }
 
     fn like_plain_font(base_font: &str) -> Option<Family> {
-        let plain = pdfcraft_fonts::plain_family(base_font);
-        if matches!(plain.as_str(), "thsarabunpsk" | "thsarabunnew" | "thsarabun" | "sarabun") && Family::Sarabun.craft(false, false).is_some() {
+        let sarabun = pdfcraft_fonts::plain_family_candidates(base_font)
+            .iter()
+            .any(|plain| matches!(plain.as_str(), "thsarabunpsk" | "thsarabunnew" | "thsarabun" | "sarabun"));
+        if sarabun && Family::Sarabun.craft(false, false).is_some() {
             return Some(Family::Sarabun);
         }
         pdfcraft_fonts::installed_family_like(base_font).map(Family::Installed)
@@ -100,6 +102,18 @@ impl Family {
             Family::Installed(index) => pdfcraft_fonts::installed_face(index, bold, italic),
             Family::Helvetica | Family::Times | Family::Courier => None,
         }
+    }
+
+    /// The style (bold, italic) of the face that draws this family when asked for `bold` and
+    /// `italic` (Thai edition): less than asked when the family lacks that face, and the rest is
+    /// drawn by hand ([`crate::text::synthetic_style`]). The standard families have every style.
+    pub fn drawn_style(self, bold: bool, italic: bool) -> (bool, bool) {
+        match self {
+            Family::Sarabun => pdfcraft_fonts::document_family_style("TH Sarabun PSK", bold, italic),
+            Family::Installed(index) => pdfcraft_fonts::installed_face_style(index, bold, italic),
+            Family::Helvetica | Family::Times | Family::Courier => None,
+        }
+        .unwrap_or((bold, italic))
     }
 
     /// The standard family that draws what this family's own face can't (itself for a standard

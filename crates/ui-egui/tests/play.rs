@@ -67,6 +67,12 @@ enum Step {
         x: f32,
         y: f32,
     },
+    /// Click the paragraph that contains the words, where it is now (Thai edition): a paragraph
+    /// grown above pushes those below it down, so a point fixed in advance can land on the
+    /// grown one instead.
+    ClickParagraph {
+        contains: String,
+    },
     /// Select everything in the open paragraph and type, including line breaks.
     Type {
         text: String,
@@ -169,6 +175,18 @@ impl Step {
                 h.run_steps(2);
             }
             Step::ClickPage { x, y } => click_page(h, session, *x, *y)?,
+            Step::ClickParagraph { contains } => {
+                let at = {
+                    let s = h.state();
+                    let Some(doc) = s.views.first().and_then(|v| s.session.get(v.id)) else { return Err("no document is open".into()) };
+                    let mut found: Vec<_> = doc.text_blocks(0).into_iter().filter(|b| b.text.contains(contains.as_str())).collect();
+                    found.sort_by_key(|b| b.text.len());
+                    let Some(b) = found.first() else { return Err(format!("no paragraph contains {contains:?}")) };
+                    // Inside its first word, halfway up its rows.
+                    ((b.rect[0] + 10.0) as f32, ((b.rect[1] + b.rect[3]) / 2.0) as f32)
+                };
+                click_page(h, session, at.0, at.1)?
+            }
             Step::Type { text } => type_into_paragraph(h, text)?,
             Step::Editor { text } => {
                 let Some(editor) = h.state_mut().views.first_mut().and_then(|v| v.line_editor.as_mut()) else {
@@ -257,7 +275,9 @@ fn drag_edge(h: &mut Harness<'static, PdfCraftApp>, session: &Session, contains:
         let Some(block) = blocks.iter().find(|b| b.editor_text.contains(contains) || b.text.contains(contains)) else {
             return Err(format!("no paragraph contains {contains:?}"));
         };
-        let rect = block.rect;
+        // Its box's edge (Thai edition): a box widened past its text keeps its width, and the
+        // text's edge inside it is the box's body, where a drag moves it.
+        let rect = block.frame.unwrap_or(block.rect);
         let [pw, ph] = session.page;
         egui::pos2(page.left() + rect[2] as f32 / pw * page.width(), page.top() + (ph - (rect[1] + rect[3]) as f32 / 2.0) / ph * page.height())
     };

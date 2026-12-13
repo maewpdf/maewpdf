@@ -264,6 +264,23 @@ impl RecoveryStore {
         out
     }
 
+    /// Thai edition: rewrite `meta`'s sidecar as this instance's ([`RecoveryStore::instance`]),
+    /// for a snapshot it recovered. The PDF is untouched; without a lock nothing changes.
+    pub fn adopt(&self, meta: &RecoveryMeta) {
+        let Some(instance) = self.instance() else { return };
+        if meta.instance.as_deref() == Some(instance.as_str()) {
+            return;
+        }
+        let path = self.dir.join(format!("{}.json", meta.key));
+        let meta = RecoveryMeta { instance: Some(instance), ..meta.clone() };
+        let written = serde_json::to_vec_pretty(&meta)
+            .map_err(std::io::Error::other)
+            .and_then(|json| crate::editing::write_atomically(&path.to_string_lossy(), &json));
+        if let Err(e) = written {
+            log::warn!("couldn't take over recovery metadata {}: {e}", path.display());
+        }
+    }
+
     /// Rewrite `meta`'s sidecar when it is missing, unreadable or names another key (a snapshot
     /// recovered without metadata), so damaged metadata doesn't stay behind. The PDF is untouched.
     pub fn repair_meta(&self, meta: &RecoveryMeta) {
@@ -477,6 +494,11 @@ impl PdfCraftApp {
                 meta.encrypted = doc.info.encrypted;
             }
             store.repair_meta(&meta);
+            // Thai edition: now this instance's, as its autosaves are, so another instance
+            // started meanwhile (the installer opens one) doesn't offer it again and can't
+            // discard it. The sidecar named the instance that crashed, and the owner lost a
+            // recovered document's changes.
+            store.adopt(&meta);
         }
     }
 

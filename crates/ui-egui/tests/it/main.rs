@@ -50,6 +50,7 @@ mod find_focus;
 mod find_replace;
 mod folders;
 mod fonts;
+mod format_sweep;
 mod forms;
 mod identity;
 mod javascript;

@@ -12,7 +12,7 @@
     {"drag_edge": {"contains": "Alpha next row", "dx": -80}},
     {"expect_together": {"parts": ["Alpha first row.", "this is another", "alpha test", "Alpha next row."]}},
     {"expect_apart": {"text": "Neighbor stays.", "not": "Alpha"}},
-    {"click_page": {"x": 110, "y": 370}},
+    {"click_paragraph": {"contains": "Neighbor stays."}},
     {"expect_editor": {"contains": "Neighbor stays.", "text": "Neighbor stays."}},
     {"shot": {"name": "resize-grown-neighbor"}}
   ]

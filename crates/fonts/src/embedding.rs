@@ -79,6 +79,19 @@ pub fn names(bytes: &[u8]) -> Result<(String, String), String> {
     Ok((family, postscript))
 }
 
+/// Whether a font program is bold and italic as it says itself (Thai edition): its OS/2
+/// selection flags, else its `head` style bits. Not its name: "Britannic Bold" is a family whose
+/// one face is regular. `None` for a program with neither table (a bare subset).
+pub fn style(bytes: &[u8]) -> Option<(bool, bool)> {
+    let f = FontRef::new(bytes).ok()?;
+    if let Ok(os2) = f.os2() {
+        let bits = os2.fs_selection().bits();
+        return Some((bits & 0x0020 != 0, bits & 0x0001 != 0));
+    }
+    let bits = f.head().ok()?.mac_style().bits();
+    Some((bits & 0x0001 != 0, bits & 0x0002 != 0))
+}
+
 /// A selected external font is document input. Require its own open-licence declaration;
 /// never turn a proprietary system-interface fallback into an exported PDF font.
 pub fn validate_document_input(bytes: &[u8]) -> Result<(), String> {
@@ -247,7 +260,11 @@ pub fn embed_mapping(
     }
     cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     cid_encoding.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-    let name = family.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>();
+    // A PDF font name: the family without a subset tag, its style after a hyphen (Thai edition).
+    // "ABCDEE+AngsanaUPC,Bold" kept only its letters, "ABCDEEAngsanaUPCBold", which names no
+    // family read back: Edit text took the text for TH Sarabun PSK and B or I turned it so.
+    let untagged = family.rsplit('+').next().unwrap_or(family);
+    let name = untagged.replace(',', "-").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>();
     if name.is_empty() || name.len() > 128 {
         return Err("the font family name is invalid".into());
     }
@@ -467,6 +484,30 @@ mod tests {
         for face in crate::CRAFT_FONTS.iter().filter(|f| f.covers("Thai")) {
             assert!(draws_its_thai(face.bytes), "{} {}", face.family, face.style);
         }
+    }
+
+    /// Thai edition: a font embedded under a page font's name ("ABCDEE+AngsanaUPC,Bold") is named
+    /// as fonts are, "AngsanaUPC-Bold": kept to its letters, "ABCDEEAngsanaUPCBold" named no
+    /// family read back, and Edit text took the text for TH Sarabun PSK.
+    #[test]
+    fn an_embedded_face_keeps_its_name_readable() {
+        let bytes = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+        let mut doc = Document::new_empty();
+        let mut fonts = Dict::new();
+        let name = embed(&mut doc, &mut fonts, bytes, "ABCDEE+AngsanaUPC,Bold").unwrap();
+        let font = doc.dict(fonts.get(name.as_bytes()).unwrap()).unwrap();
+        assert_eq!(font.name(b"BaseFont"), Some(&b"AngsanaUPC-Bold"[..]));
+    }
+
+    /// Thai edition: the family a glued name written by earlier versions stands for, after the
+    /// name itself, which a family whose name says a style ("BritannicBold") is.
+    #[test]
+    fn a_glued_font_name_names_its_family() {
+        let all = crate::plain_family_candidates;
+        assert!(all("ABCDEEAngsanaUPCBold").contains(&"angsanaupc".to_string()), "{:?}", all("ABCDEEAngsanaUPCBold"));
+        assert!(all("AngsanaUPCBoldItalic").contains(&"angsanaupc".to_string()));
+        assert_eq!(all("BritannicBold").first().map(String::as_str), Some("britannicbold"));
+        assert_eq!(all("ABCDEE+AngsanaUPC,Bold").first().map(String::as_str), Some("angsanaupc"));
     }
 
     #[test]

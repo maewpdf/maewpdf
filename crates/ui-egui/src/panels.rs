@@ -12,7 +12,7 @@ pub(super) mod all_tools_ui;
 mod bookmarks;
 pub(super) mod comments_panel;
 mod edit;
-pub(crate) use edit::readable_font_name;
+pub(crate) use edit::{face_label, family_and_style, plain_family, readable_font_name};
 pub(super) mod format_text_ui;
 pub(super) mod organize_panel;
 pub(super) mod page_selection_ui;

@@ -80,6 +80,10 @@ pub struct Document {
     /// Paragraphs the last successful apply rewrote in their own font that had to be drawn in
     /// another face (Thai edition): the interface names the font to install.
     pub font_fallbacks: Vec<FontFallback>,
+    /// Pages where the last successful apply made a paragraph taller but couldn't push the content
+    /// below it down (Thai edition): a rule, a filled area or a comment is in the way with no room
+    /// above it, or the page ends. The interface says so.
+    pub push_blocked: Vec<usize>,
 }
 
 /// A paragraph rewritten in its own font, drawn in another face because its font couldn't draw
@@ -462,7 +466,7 @@ impl Document {
 
     /// Edit a PDF ▸ Edit text: the lines of existing text on `page` (0-based).
     pub fn text_lines(&self, page: usize) -> Vec<pdfcraft_edit::TextLine> {
-        self.editor.as_ref().and_then(|e| pdfcraft_edit::text_lines(&e.cos, page).ok()).unwrap_or_default()
+        self.editor.as_ref().and_then(|e| e.text_lines(page).ok()).map(|l| l.as_ref().clone()).unwrap_or_default()
     }
 
     /// The form's calculation order: its calculated fields in the order they calculate, what each

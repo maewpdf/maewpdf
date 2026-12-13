@@ -54,11 +54,32 @@ pub(crate) fn look_of(doc: &Document, page: usize, target: ObjectTarget) -> Opti
     }
 }
 
+/// A paragraph's horizontal scale (percent) and character spacing (points) where it starts, to
+/// the hundredth (Thai edition): Format text shows them, and its arrows step from them. They
+/// showed 100 % and 0 pt whatever the paragraph had, so a second click repeated the first.
+pub(crate) fn spacing_of(doc: &Document, page: usize, target: ObjectTarget) -> Option<(f64, f64)> {
+    (target.kind == ObjectKind::Text).then_some(())?;
+    let b = doc.text_blocks(page).into_iter().nth(target.index)?;
+    spacing_of_block(&b, &doc.text_lines(page))
+}
+
+/// [`spacing_of`] for a paragraph and its page's lines.
+pub(crate) fn spacing_of_block(b: &pdfcraft_engine::TextBlock, lines: &[pdfcraft_engine::TextLine]) -> Option<(f64, f64)> {
+    let line = lines.get(*b.lines.first()?)?;
+    let hundredths = |v: f64| (v * 100.0).round() / 100.0;
+    let (scale, spacing) = (hundredths(line.horizontal_scale()), hundredths(line.char_spacing()));
+    (scale.is_finite() && spacing.is_finite()).then_some((scale, spacing))
+}
+
 /// How a paragraph's rows sit in its box (Thai edition), so the alignment buttons show it and a
 /// centred paragraph can be set back to the left: centred when the rows share a centre but not a
 /// left edge, right when they share a right edge only, else left. One row: left (it fills its box,
 /// so every alignment looks the same).
 fn rows_align(b: &pdfcraft_engine::TextBlock, lines: &[pdfcraft_engine::TextLine]) -> TextAlign {
+    // Justified as its box remembers it (Thai edition): its rows fill the box, which reads as left.
+    if b.justified {
+        return TextAlign::Justify;
+    }
     if b.rotation != 0.0 {
         return TextAlign::Left;
     }
@@ -227,9 +248,15 @@ pub(crate) fn restyle_edit(
                             let (color, size) = (change.color.is_none().then_some(run.color), change.size.is_none().then_some(run.size));
                             // A weight or slant not asked for stays each part's own (Thai edition):
                             // italic for all of "Dell Latitude" with "Latitude" bold kept it bold.
+                            // Nor a font not asked for (Thai edition): a part in a font of its own
+                            // keeps it. Aligned, "(WI-…)" set in Curlz MT came back in the font of
+                            // the paragraph's first part, which it is drawn from again.
                             let family = style
                                 .family
-                                .map(|(f, _, _)| (f, change.bold.unwrap_or(run.bold), change.italic.unwrap_or(run.italic)))
+                                .map(|(f, _, _)| {
+                                    let f = if change.family.is_none() { run.family.unwrap_or(f) } else { f };
+                                    (f, change.bold.unwrap_or(run.bold), change.italic.unwrap_or(run.italic))
+                                })
                                 .filter(|own| Some(*own) != style.family);
                             if range.start < range.end && (color.is_some() || size.is_some() || family.is_some()) {
                                 style.ranges.push(pdfcraft_engine::RangeStyle {
@@ -277,7 +304,9 @@ pub(crate) fn restyle_edit(
                     // A point to spare, so measuring the text again never wraps its last word.
                     style.width = (own.is_finite() && own > 0.0).then_some(own + 1.0);
                 }
-                if let Some(size) = style.size.filter(|_| style.offset.is_none() && style.width.is_none()) {
+                // Not a paragraph in a box of its own (Thai edition): it keeps its place in its box,
+                // as it keeps its alignment there; grown about its centre, it jumped left.
+                if let Some(size) = style.size.filter(|_| style.offset.is_none() && style.width.is_none() && b.frame.is_none()) {
                     // Kept on the page: a box near the left or bottom edge grows away from it.
                     style.offset = centred_resize(b, size).map(|[dx, dy]| [dx.max(-b.rect[0].max(0.0)), dy.max(-b.rect[1].max(0.0))]);
                 }
@@ -355,16 +384,217 @@ fn paragraph_style(look0: &AddedText, change: &LookPreview) -> BlockStyle {
     }
 }
 
+/// Thai edition: what the pointer rests on in Format text, as the engine will draw it: the page
+/// rendered from a copy of the document with the change made ([`Document::edit_preview`]), so the
+/// preview is the change itself, letter for letter, not the interface's drawing of it.
+#[derive(Default)]
+pub(crate) struct LookRender {
+    /// The document's generation, the page, and what it was made for.
+    key: Option<(u64, usize, LookWanted)>,
+    renderer: Option<pdfcraft_render::RenderPool>,
+    texture: Option<egui::TextureHandle>,
+    tag: Option<u64>,
+    received: Option<u64>,
+    /// The change could not be made on the copy: the interface's drawing stands in.
+    failed: bool,
+    /// The copy being made on another thread, and what it is made for (Thai edition): made here,
+    /// each choice the pointer rested on held the window still for a quarter of a second on a
+    /// long page. One at a time: a change asked for meanwhile is made when it is done.
+    job: Option<(LookKey, std::sync::mpsc::Receiver<Option<pdfcraft_engine::TextEditPreview>>)>,
+}
+
+/// The document's generation, the page, and what a [`LookRender`] is made for.
+type LookKey = (u64, usize, LookWanted);
+
+/// What a [`LookRender`] shows: the look on the selected boxes, or the open paragraph's edit with
+/// it (the editor's own text and selection included).
+#[derive(Clone, Debug, PartialEq)]
+enum LookWanted {
+    Boxes(Vec<ObjectTarget>, LookPreview),
+    Editor(Box<Edit>),
+}
+
+impl LookRender {
+    /// Each frame: start rendering the change the pointer rests on, or take the rendered page.
+    pub(crate) fn prepare(&mut self, ctx: &egui::Context, doc: &Document, view: &DocView, scale: f32) {
+        let wanted = crate::content_ui::previewed_look(ctx).filter(|_| view.content.draft.is_none()).and_then(|preview| match &view.line_editor {
+            Some(ed) => crate::edit_text_ui::previewed_edit(ed, &preview).map(|edit| (ed.page, LookWanted::Editor(Box::new(edit)))),
+            None => text_targets(view, doc).map(|(page, targets)| (page, LookWanted::Boxes(targets, preview))),
+        });
+        let Some((page, wanted)) = wanted else {
+            if self.key.is_some() || self.job.is_some() {
+                *self = Self::default();
+            }
+            return;
+        };
+        let key = (doc.edit_generation(), page, wanted);
+        if self.key.as_ref() != Some(&key) {
+            // What is being made goes on, to be dropped when done unless it is asked for again.
+            *self = Self { key: Some(key.clone()), job: self.job.take(), ..Default::default() };
+        }
+        if self.renderer.is_none() && !self.failed {
+            self.take_finished(&key);
+            if self.renderer.is_none() && !self.failed && self.job.is_none() {
+                self.start(ctx, doc, view, key);
+            }
+        }
+        let (Some(renderer), Some(p)) = (self.renderer.as_ref(), doc.info.pages.get(page)) else { return };
+        // At the scale the page is shown at, as the textless page under an editor is.
+        let max_side = ctx.input(|i| i.max_texture_side) as f32;
+        let scale = scale.min(crate::canvas::TILE_THRESHOLD.min(max_side) / p.width.max(p.height).max(1.0));
+        let tag = (scale * 1000.0) as u64;
+        if self.tag != Some(tag) {
+            renderer.set_queue(vec![pdfcraft_render::RenderRequest { page, scale, tag, ..Default::default() }]);
+            self.tag = Some(tag);
+        }
+        if let Some(out) = renderer.try_recv() {
+            if out.error.is_some() {
+                self.renderer = None;
+                self.texture = None;
+                self.failed = true;
+                return;
+            }
+            if out.request.tag == tag {
+                self.texture = Some(ctx.load_texture(
+                    "format-text-preview",
+                    crate::canvas::texture_image([out.width as usize, out.height as usize], out.rgba),
+                    egui::TextureOptions::LINEAR,
+                ));
+                self.received = Some(tag);
+            }
+        }
+        if self.received != Some(tag) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+
+    /// Make the copy with `key`'s change on another thread (on this one where there are none).
+    fn start(&mut self, ctx: &egui::Context, doc: &Document, view: &DocView, key: LookKey) {
+        let page = key.1;
+        let edit = match &key.2 {
+            LookWanted::Boxes(targets, preview) => restyle_edit(doc, page, targets, preview, view.page_xform(page).as_ref()),
+            LookWanted::Editor(edit) => Some(edit.as_ref().clone()),
+        };
+        let Some(work) = edit.and_then(|edit| doc.edit_preview_job(page, &edit)) else {
+            self.failed = true;
+            return;
+        };
+        let (send, answer) = std::sync::mpsc::channel();
+        let repaint = ctx.clone();
+        let run = move || {
+            let _ = send.send(work().ok());
+            repaint.request_repaint();
+        };
+        self.job = Some((key, answer));
+        #[cfg(target_arch = "wasm32")]
+        run();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new().name("format-preview".into()).spawn(run) {
+            log::warn!("format preview thread: {e}");
+            self.job = None;
+            self.failed = true;
+        }
+    }
+
+    /// Take the copy made on another thread when it is done: for `key`, it is rendered; made for
+    /// another change, it is dropped.
+    fn take_finished(&mut self, key: &LookKey) {
+        use std::sync::mpsc::TryRecvError;
+        let Some((made_for, answer)) = &self.job else { return };
+        let done = match answer.try_recv() {
+            Ok(preview) => preview,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let wanted = made_for == key;
+        self.job = None;
+        if wanted {
+            self.renderer = done.map(|p| p.renderer());
+            self.failed = self.renderer.is_none();
+        }
+    }
+
+    /// Whether the change is still being rendered (nothing is shown meanwhile).
+    pub(crate) fn pending(&self, page: usize) -> bool {
+        !self.failed && self.key.as_ref().is_some_and(|k| k.1 == page) && self.texture.is_none()
+    }
+
+    /// Whether the open paragraph's change is rendered for `page`, to be drawn in its editor's
+    /// place (Thai edition).
+    pub(crate) fn shown(&self, page: usize) -> bool {
+        self.texture.is_some() && self.key.as_ref().is_some_and(|k| k.1 == page && matches!(k.2, LookWanted::Editor(_)))
+    }
+
+    /// The rendered change, drawn over `region` of `page`; `false` when there is none to draw.
+    fn paint(&self, painter: &egui::Painter, xf: &crate::canvas::PageXform, page: usize, region: egui::Rect) -> bool {
+        let Some(tex) = self.texture.as_ref().filter(|_| self.key.as_ref().is_some_and(|k| k.1 == page)) else { return false };
+        let painter = painter.with_clip_rect(painter.clip_rect().intersect(xf.rect).intersect(region));
+        xf.paint_image(&painter, tex.id(), 0.0, 0.0, 1.0, 1.0);
+        true
+    }
+}
+
+/// Where a rendered preview of `boxes` (on screen) is drawn over the page (Thai edition): the
+/// page's width, from well above the boxes to well below them, so text the change makes larger or
+/// rewraps shows too, and the rest of the page (comments, fields) stays as the viewer draws it.
+fn preview_band(page: egui::Rect, boxes: &[egui::Rect]) -> Option<egui::Rect> {
+    let all = boxes.iter().copied().reduce(|a, b| a.union(b))?;
+    let tallest = boxes.iter().map(|b| b.height()).fold(0.0, f32::max);
+    let pad = (tallest * 2.0).max(24.0);
+    Some(egui::Rect::from_x_y_ranges(page.x_range(), (all.top() - pad)..=(all.bottom() + pad)))
+}
+
 /// The selected text boxes of `page` as they would look with what the pointer rests on in
 /// Format text, drawn over the page until it moves on; nothing changes in the document. Not
 /// while a box is open for typing, whose editor shows the preview itself.
 pub(crate) fn paint_preview(ui: &egui::Ui, painter: &egui::Painter, xf: &crate::canvas::PageXform, page: usize, doc: &Document, view: &DocView) {
-    if view.line_editor.is_some() || view.content.draft.is_some() || crate::content_ui::previewed_look(ui.ctx()).is_none() {
+    if view.content.draft.is_some() || crate::content_ui::previewed_look(ui.ctx()).is_none() {
+        return;
+    }
+    // The open paragraph (Thai edition): its change rendered, drawn where it is; its editor then
+    // shows only its frame and caret, and draws the preview itself only when this can't.
+    if let Some(ed) = &view.line_editor {
+        if ed.page == page && view.look_render.shown(page) {
+            let here = xf.user_rect(&doc.info, page, ed.source_rect());
+            if let Some(band) = preview_band(xf.rect, &[here]) {
+                view.look_render.paint(painter, xf, page, band);
+            }
+        }
         return;
     }
     let Some((selected_page, targets)) = text_targets(view, doc).filter(|(p, _)| *p == page) else { return };
     let info = &doc.info;
     let blocks = doc.text_blocks(selected_page);
+    // Rendered by the engine (Thai edition): drawn as the change will be. While it renders, the
+    // page stays as it is; only when the change can't be rendered does the interface draw it.
+    if view.look_render.pending(page) {
+        return;
+    }
+    let added_boxes: Vec<Option<[f64; 4]>> = doc
+        .added()
+        .iter()
+        .filter(|a| a.page == page)
+        .map(|a| match &a.content {
+            AddedContent::Text(t) => Some(t.rect),
+            _ => None,
+        })
+        .collect();
+    let boxes: Vec<egui::Rect> = targets
+        .iter()
+        .filter_map(|t| match t.kind {
+            ObjectKind::Text => blocks.get(t.index).map(|b| xf.user_rect(info, page, b.rect.map(|v| v as f32))),
+            ObjectKind::Added => added_boxes
+                .get(t.index)
+                .copied()
+                .flatten()
+                .filter(|_| info.pages.get(page).is_some())
+                .map(|r| crate::content_ui::screen_rect(xf, info, page, r)),
+            ObjectKind::Image => None,
+        })
+        .collect();
+    if preview_band(xf.rect, &boxes).is_some_and(|band| view.look_render.paint(painter, xf, page, band)) {
+        return;
+    }
     let added: Vec<&pdfcraft_engine::Added> = doc.added().iter().filter(|a| a.page == page).collect();
     for target in targets {
         // Each box as an added text box: a paragraph in its own look over where it is.
@@ -383,8 +613,23 @@ pub(crate) fn paint_preview(ui: &egui::Ui, painter: &egui::Painter, xf: &crate::
             }
             _ => Vec::new(),
         };
+        // The paragraph's own box and its neighbours' (Thai edition): the preview hides all of its
+        // old text, and none of theirs.
+        let place = match target.kind {
+            ObjectKind::Text => crate::content_ui::PreviewPlace {
+                runs,
+                source: blocks.get(target.index).map(|b| xf.user_rect(info, page, b.rect.map(|v| v as f32))),
+                others: blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != target.index)
+                    .map(|(_, b)| xf.user_rect(info, page, b.rect.map(|v| v as f32)))
+                    .collect(),
+            },
+            _ => crate::content_ui::PreviewPlace::default(),
+        };
         if let Some(t) = shown {
-            crate::content_ui::paint_look_preview(ui, painter, xf, page, info, &t, &runs);
+            crate::content_ui::paint_look_preview(ui, painter, xf, page, info, &t, &place);
         }
     }
 }
@@ -520,6 +765,21 @@ fn turned_runs(text: &str, runs: &[pdfcraft_engine::TextRun]) -> Vec<pdfcraft_en
 mod tests {
     use super::*;
 
+    /// Thai edition: a rendered preview covers the page's width around the boxes, with room
+    /// above and below for text the change makes larger, and nothing for no boxes.
+    #[test]
+    fn a_rendered_preview_is_drawn_in_a_band_round_its_boxes() {
+        let page = egui::Rect::from_min_max(egui::pos2(100.0, 0.0), egui::pos2(700.0, 900.0));
+        let line = egui::Rect::from_min_max(egui::pos2(200.0, 400.0), egui::pos2(500.0, 420.0));
+        let band = preview_band(page, &[line]).unwrap();
+        assert_eq!(band.x_range(), page.x_range());
+        assert!(band.top() <= line.top() - 24.0 && band.bottom() >= line.bottom() + 24.0, "{band:?}");
+        let tall = egui::Rect::from_min_max(egui::pos2(200.0, 500.0), egui::pos2(500.0, 600.0));
+        let band = preview_band(page, &[line, tall]).unwrap();
+        assert!(band.top() <= 200.0 && band.bottom() >= 800.0, "{band:?}");
+        assert!(preview_band(page, &[]).is_none());
+    }
+
     #[test]
     fn a_change_touches_only_what_it_names() {
         let look0 = AddedText { size: 12.0, color: [1.0, 0.0, 0.0], bold: true, ..AddedText::default() };
@@ -548,6 +808,36 @@ mod tests {
         // Lines aligned on their own, set back to the box's alignment, is a change too.
         let mixed = AddedText { aligns: vec![None, Some(TextAlign::Right)], ..look0.clone() };
         assert_eq!(change_between(&mixed, &look0, None).align, Some(TextAlign::Left));
+    }
+
+    /// Thai edition: a paragraph its box remembers justified shows Justify picked, though its one
+    /// row fills its box and so sits at the left; without it, that row shows as left.
+    #[test]
+    fn a_remembered_justified_paragraph_shows_justify() {
+        let mut b = pdfcraft_engine::TextBlock {
+            text: "One two".into(),
+            rect: [100.0, 700.0, 300.0, 712.0],
+            base_font: "Helvetica".into(),
+            size: 10.0,
+            bold: false,
+            italic: false,
+            color: [0.0; 3],
+            rotation: 0.0,
+            lines: Vec::new(),
+            rows: Vec::new(),
+            editor_text: "One two".into(),
+            reflow_text: "One two".into(),
+            spans: Vec::new(),
+            invisible: false,
+            underlined: false,
+            underlined_parts: Vec::new(),
+            group: None,
+            frame: Some([100.0, 700.0, 300.0, 712.0]),
+            justified: false,
+        };
+        assert_eq!(rows_align(&b, &[]), TextAlign::Left);
+        b.justified = true;
+        assert_eq!(rows_align(&b, &[]), TextAlign::Justify);
     }
 
     /// Thai edition: a new size grows or shrinks a one-line paragraph about its centre, so a word
@@ -631,6 +921,45 @@ startxref
             let after = centre(&s);
             assert!((after[0] - before[0]).abs() < 0.5 && (after[1] - before[1]).abs() < 0.5, "at {size} pt: {before:?} → {after:?}");
         }
+    }
+
+    /// Thai edition: a paragraph in a box of its own (`/PCBox`, its width dragged or kept) keeps
+    /// its place in that box at a new size: grown about its centre, as a word in a table cell
+    /// is, a body row picked a size larger jumped left past the margin (the owner's log,
+    /// 2026-12-12: "moved -37.5").
+    #[test]
+    fn a_resized_paragraph_in_its_own_box_stays_put() {
+        let content = "/PCBox <</W 400/H 20>> BDC BT /F1 13 Tf 72 500 Td (A body row in a box of its own) Tj ET EMC";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len() + 1),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for o in offsets {
+            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        let mut s = pdfcraft_engine::Session::new();
+        let id = s.open("box.pdf", None, std::sync::Arc::new(pdf), None).unwrap();
+        let b = s.get(id).unwrap().text_blocks(0)[0].clone();
+        assert!(b.frame.is_some(), "in a box of its own");
+        let target = [ObjectTarget { kind: ObjectKind::Text, index: 0 }];
+        let edit = restyle_edit(s.get(id).unwrap(), 0, &target, &LookPreview { size: Some(15.0), ..Default::default() }, None).unwrap();
+        let Edit::EditTextBlock { style, .. } = &edit else { panic!("{edit:?}") };
+        assert_eq!(style.offset, None, "it stays where its box is");
+        s.apply(id, edit).unwrap();
+        let after = s.get(id).unwrap().text_blocks(0)[0].rect;
+        assert!((after[0] - b.rect[0]).abs() < 0.5, "its left edge {} stays at {}", after[0], b.rect[0]);
     }
 
     /// Thai edition: the painter lays a copied paragraph's parts over the one it paints, from its
@@ -1099,6 +1428,56 @@ startxref
             let lines = s.get(id).unwrap().text_lines(0);
             assert!(lines.iter().any(|l| l.text.starts_with('H') && l.color[0] > 0.9), "{change:?}: the orange H stays: {lines:?}");
             assert!(lines.iter().all(|l| l.rect[0] >= -0.5), "{change:?}: on the page: {lines:?}");
+        }
+    }
+
+    /// Thai edition: a paragraph in an installed font with a part in another installed font keeps
+    /// that part's font when it is aligned, resized or coloured: drawn again from the paragraph's
+    /// font, "(WI-…)" set in Curlz MT came back in the font of its first part. Skipped on a
+    /// machine without Tahoma and Verdana.
+    #[test]
+    fn a_part_in_a_font_of_its_own_keeps_it_when_the_paragraph_is_restyled() {
+        let installed = pdfcraft_fonts::installed_families();
+        let find =
+            |name: &str| installed.iter().position(|f| f.name == name).map(|i| pdfcraft_engine::FontFamily::Installed(u16::try_from(i).unwrap()));
+        let (Some(tahoma), Some(verdana)) = (find("Tahoma"), find("Verdana")) else {
+            eprintln!("skipped: Tahoma or Verdana isn't installed");
+            return;
+        };
+        let mut s = pdfcraft_engine::Session::new();
+        let pdf = s
+            .create_from_images(&[("page.png".into(), pdfcraft_engine::export::encode_png(400, 120, &vec![255u8; 400 * 120 * 4]).unwrap())])
+            .unwrap();
+        let id = s.open("page.pdf", None, pdf, None).unwrap();
+        let text =
+            AddedText { text: "Manual (WI-01) applies".into(), rect: [10.0, 10.0, 380.0, 30.0], family: tahoma, size: 14.0, ..Default::default() };
+        let run = |chars: std::ops::Range<usize>, family| pdfcraft_engine::TextRun {
+            chars,
+            color: [0.0; 3],
+            size: 14.0,
+            family: Some(family),
+            ..Default::default()
+        };
+        let runs = vec![run(0..7, tahoma), run(7..14, verdana), run(14..22, tahoma)];
+        s.apply(id, Edit::AddStyledText { page: 0, text, runs }).unwrap();
+        let target = [ObjectTarget { kind: ObjectKind::Text, index: 0 }];
+        let fonts = |s: &pdfcraft_engine::Session| {
+            let lines = s.get(id).unwrap().text_lines(0);
+            let of = |start: &str| lines.iter().find(|l| l.text.trim_start().starts_with(start)).map(|l| l.base_font.clone()).unwrap_or_default();
+            (of("Manual"), of("(WI"), lines.iter().map(|l| (l.text.clone(), l.base_font.clone())).collect::<Vec<_>>())
+        };
+        let (manual, wi, all) = fonts(&s);
+        assert!(manual.contains("Tahoma") && wi.contains("Verdana"), "as set: {all:?}");
+        for change in [
+            LookPreview { align: Some(pdfcraft_engine::TextAlign::Left), ..Default::default() },
+            LookPreview { size: Some(16.0), ..Default::default() },
+            LookPreview { color: Some([0.0, 0.0, 1.0]), ..Default::default() },
+        ] {
+            let edit = restyle_edit(s.get(id).unwrap(), 0, &target, &change, None).unwrap();
+            s.apply(id, edit).unwrap();
+            let (manual, wi, all) = fonts(&s);
+            assert!(manual.contains("Tahoma"), "{change:?}: the paragraph stays Tahoma: {all:?}");
+            assert!(wi.contains("Verdana"), "{change:?}: the part stays Verdana: {all:?}");
         }
     }
 

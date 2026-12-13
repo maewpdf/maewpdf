@@ -837,9 +837,9 @@ fn the_text_of_an_added_box_has_no_frame_of_its_own() {
     assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Move, "the box moves from there; no rewrap grip");
 }
 
-/// Thai edition: boxes split into lines, one under the other, that the page's paragraphs read as
-/// one paragraph, keep each its own frame: no outline round them all, and no rewrap grip at the
-/// edge of their text.
+/// Thai edition: boxes split into lines, one under the other, are paragraphs of their own (the
+/// page's paragraphs once read them as one), each with its own frame: no outline round them all,
+/// and no rewrap grip at the edge of their text.
 #[test]
 fn boxes_read_as_one_paragraph_have_no_frame_round_them_all() {
     let mut h = harness();
@@ -852,7 +852,7 @@ fn boxes_read_as_one_paragraph_have_no_frame_round_them_all() {
     crate::support::settle(&mut h);
     let blocks = h.state().session.get(id).unwrap().text_blocks(0);
     let block = blocks.iter().find(|b| b.text.contains("Second")).expect("their text is a paragraph");
-    assert!(block.text.contains("First") && block.text.contains("Third"), "the three read as one paragraph: {:?}", block.text);
+    assert!(!block.text.contains("First") && !block.text.contains("Third"), "each box is a paragraph: {:?}", block.text);
     let edge = at(&h, (block.rect[2] + 1.0) as f32, (500.0 - (block.rect[1] + block.rect[3]) / 2.0) as f32);
     h.hover_at(edge);
     h.run_steps(2);
@@ -1813,4 +1813,199 @@ fn ctrl_dragging_a_paragraph_onto_the_next_page_drops_the_copy_there() {
     let (page, r) = copies[0];
     assert_eq!(page, 1, "on the second page: {r:?}");
     assert!(r[1] > 100.0 && r[3] < 200.0, "where it was released, 150 up from the bottom: {r:?}");
+}
+
+/// Thai edition: a page of two one-line paragraphs, far enough apart to wrap without meeting, with
+/// a text box added below them.
+fn harness_of_paragraphs() -> Harness<'static, PdfCraftApp> {
+    let body = "BT /F1 12 Tf 40 430 Td (The quick brown fox jumps over the lazy dog again) Tj ET \
+                BT /F1 12 Tf 40 360 Td (Pack my box with five dozen liquor jugs right now) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.session = pdfcraft_engine::Session::new().with_clock(|| 1_700_000_000);
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("sides.pdf", None, bytes.clone()).unwrap();
+        let id = app.views[0].id;
+        let note = AddedText { text: "An added box of text".into(), rect: [40.0, 280.0, 300.0, 300.0], size: 12.0, ..Default::default() };
+        app.session.apply(id, Edit::AddText { page: 0, text: note }).unwrap();
+        app.set_option("zoom", "100").unwrap();
+        assert!(app.execute("edit.edit_text"));
+        app
+    });
+    crate::support::settle(&mut h);
+    h
+}
+
+/// The right edges (user space) of the page's text objects, top to bottom.
+fn right_edges(h: &Harness<'static, PdfCraftApp>) -> Vec<(String, f64)> {
+    let mut o: Vec<EditableObject> = objects(h).into_iter().filter(|o| o.text.is_some()).collect();
+    o.sort_by(|a, b| b.rect[3].total_cmp(&a.rect[3]));
+    o.into_iter().map(|o| (o.text.unwrap_or_default(), o.rect[2])).collect()
+}
+
+/// The right edges (user space) of the boxes the page's text is set in: each paragraph's own box
+/// (its frame, or its text's extent without one) and each added text box.
+fn box_rights(h: &Harness<'static, PdfCraftApp>) -> Vec<f64> {
+    // Where each added box is now (Thai edition: a paragraph above that grew pushes it down, and its
+    // stored rectangle stays where it was written).
+    let added: Vec<[f64; 4]> = objects(h).into_iter().filter(|o| o.target.kind == pdfcraft_engine::ObjectKind::Added).map(|o| o.rect).collect();
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    let mut rights: Vec<f64> = doc
+        .text_blocks(0)
+        .iter()
+        .filter(|b| !added.iter().any(|r| b.rect[1] >= r[1] - 1.0 && b.rect[3] <= r[3] + 1.0))
+        .map(|b| b.frame.unwrap_or(b.rect)[2])
+        .collect();
+    rights.extend(added.iter().map(|r| r[2]));
+    rights
+}
+
+/// Thai edition, as the owner asked: text boxes selected together (two paragraphs of the page and
+/// a box added to it, each of its own length) are set by the right side of the frame round them,
+/// all at once and as one step: every box ends where the frame's side was dragged to, however long
+/// it was, and their left sides stay. Undo brings all three back.
+#[test]
+fn text_boxes_selected_together_end_in_line_at_their_frame_side() {
+    let mut h = harness_of_paragraphs();
+    let before = right_edges(&h);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let rights = box_rights(&h);
+    assert!(
+        rights.iter().copied().fold(f64::NEG_INFINITY, f64::max) - rights.iter().copied().fold(f64::INFINITY, f64::min) > 5.0,
+        "lengths of their own: {rights:?}"
+    );
+    let (a, b) = (at(&h, 20.0, 40.0), at(&h, 390.0, 230.0));
+    drag(&mut h, a, b);
+    h.get_by_label("3 objects selected");
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 400.0;
+    let union = objects(&h).iter().filter(|o| o.text.is_some()).fold(egui::Rect::NOTHING, |r, o| {
+        r.union(egui::Rect::from_min_max(
+            page.min + egui::vec2(o.rect[0] as f32, (500.0 - o.rect[3]) as f32) * k,
+            page.min + egui::vec2(o.rect[2] as f32, (500.0 - o.rect[1]) as f32) * k,
+        ))
+    });
+    let widest = before.iter().map(|(_, r)| *r).fold(f64::NEG_INFINITY, f64::max);
+    let grip = union.expand(4.0).right_center();
+    drag_with(&mut h, grip, grip - egui::vec2(60.0 * k, 0.0), Modifiers::NONE);
+    crate::support::settle(&mut h);
+    let rights = box_rights(&h);
+    assert_eq!(rights.len(), 3, "{rights:?}");
+    let target = widest - 60.0;
+    assert!(rights.iter().all(|r| (r - target).abs() < 1.5), "every box ends at the frame's side, {target}: {rights:?}");
+    let left = objects(&h).into_iter().filter(|o| o.text.is_some()).map(|o| o.rect[0]).fold(f64::INFINITY, f64::min);
+    assert!((left - 40.0).abs() < 2.0, "their left sides stay: {left}");
+    let s = h.state();
+    assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), Some("Edit text"), "one step");
+    h.get_by_label("3 objects selected");
+    assert!(h.state_mut().execute("edit.undo"));
+    crate::support::settle(&mut h);
+    assert_eq!(right_edges(&h), before, "Undo brings them back");
+}
+
+/// Thai edition: one text box selected keeps its own side handles; the frame's sides move boxes
+/// together only when there are several, and none with a picture among them.
+#[test]
+fn a_single_selected_paragraph_keeps_its_own_edge() {
+    let mut h = harness_of_paragraphs();
+    let p = at(&h, 60.0, 70.0);
+    click(&mut h, p, Modifiers::NONE);
+    h.get_by_label("1 object selected");
+    let before = right_edges(&h);
+    // Its own right edge still rewraps it alone.
+    let first = objects(&h).into_iter().filter(|o| o.text.is_some()).max_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).unwrap();
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 400.0;
+    let edge = page.min + egui::vec2(first.rect[2] as f32, (500.0 - (first.rect[1] + first.rect[3]) / 2.0) as f32) * k;
+    drag_with(&mut h, edge, edge - egui::vec2(60.0 * k, 0.0), Modifiers::NONE);
+    crate::support::settle(&mut h);
+    let after = right_edges(&h);
+    assert_eq!(after.iter().filter(|(t, _)| t.contains("added box")).count(), 1);
+    assert_eq!(
+        after.iter().find(|(t, _)| t.contains("added box")).map(|e| e.1),
+        before.iter().find(|(t, _)| t.contains("added box")).map(|e| e.1),
+        "the added box is untouched"
+    );
+}
+
+/// Thai edition, the owner's case: a short box and a long one selected together, the frame's right
+/// side dragged a little outward: both end there, the short one as long as the long one now.
+#[test]
+fn a_short_box_widened_with_a_long_one_ends_with_it() {
+    let mut h = harness_of_paragraphs();
+    let (a, b) = (at(&h, 20.0, 40.0), at(&h, 390.0, 230.0));
+    drag(&mut h, a, b);
+    h.get_by_label("3 objects selected");
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 400.0;
+    let widest = box_rights(&h).into_iter().fold(f64::NEG_INFINITY, f64::max);
+    let right = page.min.x + widest as f32 * k + 4.0;
+    let grip = egui::pos2(right, at(&h, 0.0, 120.0).y);
+    drag_with(&mut h, grip, grip + egui::vec2(20.0 * k, 0.0), Modifiers::NONE);
+    crate::support::settle(&mut h);
+    let rights = box_rights(&h);
+    assert_eq!(rights.len(), 3, "{rights:?}");
+    assert!(rights.iter().all(|r| (r - (widest + 20.0)).abs() < 1.5), "all end 20 pt past the longest: {rights:?}");
+}
+
+/// Thai edition, as the owner asked: a paragraph's right edge dragged to just short of the added
+/// box's right edge snaps onto it, as a moved box snaps, so the two end in line.
+#[test]
+fn a_paragraphs_edge_snaps_to_another_boxs_edge_while_resized() {
+    let mut h = harness_of_paragraphs();
+    let p = at(&h, 60.0, 138.0);
+    click(&mut h, p, Modifiers::NONE);
+    h.get_by_label("1 object selected");
+    let second = objects(&h).into_iter().find(|o| o.text.as_deref().is_some_and(|t| t.starts_with("Pack"))).unwrap();
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 400.0;
+    let edge = page.min + egui::vec2(second.rect[2] as f32, (500.0 - (second.rect[1] + second.rect[3]) / 2.0) as f32) * k;
+    // 3 screen points short of the added box's right edge (300).
+    let to = egui::pos2(page.min.x + 300.0 * k - 3.0, edge.y);
+    drag_with(&mut h, edge, to, Modifiers::NONE);
+    crate::support::settle(&mut h);
+    let rights = box_rights(&h);
+    assert_eq!(rights.len(), 3, "{rights:?}");
+    assert!(rights.iter().filter(|r| (*r - 300.0).abs() < 0.3).count() >= 2, "it ends where the added box does: {rights:?}");
+}
+
+/// Thai edition, as the owner asked: the frame's side round two paragraphs dragged to just short of
+/// the added box's right edge snaps onto it, and both paragraphs end there.
+#[test]
+fn the_side_of_boxes_selected_together_snaps_to_another_boxs_edge() {
+    let mut h = harness_of_paragraphs();
+    let (a, b) = (at(&h, 20.0, 40.0), at(&h, 390.0, 150.0));
+    drag(&mut h, a, b);
+    h.get_by_label("2 objects selected");
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 400.0;
+    let widest = box_rights(&h).into_iter().take(2).fold(f64::NEG_INFINITY, f64::max);
+    let grip = egui::pos2(page.min.x + widest as f32 * k + 4.0, at(&h, 0.0, 100.0).y);
+    // The frame's side, 4 points out from the boxes, ends 3 screen points short of 300.
+    let to = egui::pos2(page.min.x + 300.0 * k - 3.0 + 4.0, grip.y);
+    drag_with(&mut h, grip, to, Modifiers::NONE);
+    crate::support::settle(&mut h);
+    let rights = box_rights(&h);
+    assert_eq!(rights.len(), 3, "{rights:?}");
+    assert!(rights.iter().all(|r| (r - 300.0).abs() < 0.3), "all end where the added box does: {rights:?}");
 }

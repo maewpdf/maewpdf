@@ -282,35 +282,188 @@ type FontNames = Vec<(String, String)>;
 /// resources sharing one program, which listed the same font over and over. The menu leaves out
 /// symbol fonts (the check marks' Wingdings) and fonts that lack letters of the paragraph's `text`,
 /// which couldn't draw it, unless the paragraph is drawn in them (`own`, its resources).
-fn font_sources(programs: impl IntoIterator<Item = (String, String, Vec<u8>)>, text: &str, own: &[String]) -> (FontNames, FontNames) {
+fn font_sources<B: AsRef<[u8]>>(programs: impl IntoIterator<Item = (String, String, B)>, text: &str, own: &[String]) -> (FontNames, FontNames) {
     struct Entry {
         resource: String,
         label: String,
         len: usize,
         approved: bool,
         usable: bool,
+        covers: bool,
     }
     let letters: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let mut all = Vec::new();
     let mut menu: Vec<Entry> = Vec::new();
     for (resource, face, bytes) in programs {
-        let label = readable_font_name(&pdfcraft_fonts::embedding::names(&bytes).map_or(face, |(_, postscript)| postscript));
+        let bytes = bytes.as_ref();
+        // Its style always said, so a program that names itself and a bare subset of the same
+        // face are one font.
+        let label = program_label(bytes).unwrap_or_else(|| {
+            let (family, bold, italic) = family_and_style(&readable_font_name(&pdfcraft_fonts::embedding::names(bytes).map_or(face, |(_, ps)| ps)));
+            styled_label(&family, bold, italic)
+        });
         let approved = resource.starts_with("PCApproved");
-        let usable =
-            !is_symbol_font(&label) && (own.contains(&resource) || letters.is_empty() || pdfcraft_fonts::embedding::covers(&bytes, &letters));
+        let covers = letters.is_empty() || pdfcraft_fonts::embedding::covers(bytes, &letters);
+        let usable = !is_symbol_font(&label) && (own.contains(&resource) || covers);
         match menu.iter_mut().find(|e| e.label == label) {
-            // A resource of the page over the edition's own face, then the complete program over a subset.
+            // A program that has the paragraph's letters first: a much edited page holds a font as
+            // many subsets, and the biggest of them lacked "ห", so picking the font failed. Then a
+            // resource of the page over the edition's own face, then the complete program over a subset.
             Some(entry) => {
-                if (entry.approved && !approved) || (entry.approved == approved && bytes.len() > entry.len) {
-                    (entry.resource, entry.len, entry.approved) = (resource.clone(), bytes.len(), approved);
+                let better = (covers, !approved, bytes.len()) > (entry.covers, !entry.approved, entry.len);
+                if better {
+                    (entry.resource, entry.len, entry.approved, entry.covers) = (resource.clone(), bytes.len(), approved, covers);
                 }
                 entry.usable |= usable;
             }
-            None => menu.push(Entry { resource: resource.clone(), label: label.clone(), len: bytes.len(), approved, usable }),
+            None => menu.push(Entry { resource: resource.clone(), label: label.clone(), len: bytes.len(), approved, usable, covers }),
         }
         all.push((resource, label));
     }
     (all, menu.into_iter().filter(|e| e.usable).map(|e| (e.resource, e.label)).collect())
+}
+
+/// A font program's name as [`family_and_style`] reads it (Thai edition): its family as the
+/// program names it, then its style as its flags say, always said ("Britannic Bold Regular").
+/// The family's own words are never taken for its style: Britannic Bold, a regular face, was
+/// listed as the bold face of a "Britannic" and B showed on. `None` when the program doesn't
+/// say (a bare subset), which is then named from its PostScript name.
+fn program_label(bytes: &[u8]) -> Option<String> {
+    let (family, _) = pdfcraft_fonts::embedding::names(bytes).ok()?;
+    let (bold, italic) = pdfcraft_fonts::embedding::style(bytes)?;
+    Some(styled_label(&readable_font_name(&family), bold, italic))
+}
+
+/// A PDF font name (`ABCDEF+BritannicBold-Regular`) as a face's name with its style said (Thai
+/// edition): its family read from the part before the style ("Britannic Bold"), and the style
+/// the font has (`bold`, `italic`), so [`family_and_style`] reads both back.
+pub(crate) fn face_label(name: &str, bold: bool, italic: bool) -> String {
+    let name = pdfcraft_engine::strip_subset_tag(name);
+    styled_label(&readable_font_name(name.split(['-', ',']).next().unwrap_or(name)), bold, italic)
+}
+
+/// A face's name with its style said: "Angsana UPC Regular", "Britannic Bold Bold".
+fn styled_label(family: &str, bold: bool, italic: bool) -> String {
+    let style = match (bold, italic) {
+        (false, false) => "Regular",
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (true, true) => "Bold Italic",
+    };
+    format!("{family} {style}")
+}
+
+/// A font's family and style from its readable name (Thai edition): "Angsana UPC Bold Italic" is
+/// ("Angsana UPC", bold, italic). One style is read off its end, so a family named with a style
+/// word keeps it when the style is said after it ("Britannic Bold Regular", "Britannic Bold
+/// Bold"). The family keeps at least one word.
+pub(crate) fn family_and_style(label: &str) -> (String, bool, bool) {
+    let mut words: Vec<&str> = label.split_whitespace().collect();
+    let last = |words: &[&str]| if words.len() > 1 { words.last().map(|w| w.to_lowercase()) } else { None };
+    let (mut bold, mut italic) = (false, false);
+    match last(&words).as_deref() {
+        Some("regular") => {
+            words.pop();
+        }
+        Some("bold") => {
+            bold = true;
+            words.pop();
+        }
+        Some("bolditalic" | "boldoblique") => {
+            (bold, italic) = (true, true);
+            words.pop();
+        }
+        Some("italic" | "oblique") => {
+            italic = true;
+            words.pop();
+            if last(&words).as_deref() == Some("bold") {
+                bold = true;
+                words.pop();
+            }
+        }
+        _ => {}
+    }
+    (words.join(" "), bold, italic)
+}
+
+/// The file's fonts a row a family (Thai edition), named by the family: a PDF holds each style as
+/// a font of its own, and the list showed "Angsana UPC", "Angsana UPC Bold", "… Italic" and
+/// "… Bold Italic" apart. A row stands for the family's regular face when the file has one.
+fn by_family(menu: &[(String, String)]) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String, bool)> = Vec::new();
+    for (resource, label) in menu {
+        let (family, bold, italic) = family_and_style(label);
+        let regular = !bold && !italic;
+        match rows.iter_mut().find(|(_, f, _)| *f == family) {
+            Some(row) if regular && !row.2 => (row.0, row.2) = (resource.clone(), true),
+            Some(_) => {}
+            None => rows.push((resource.clone(), family, regular)),
+        }
+    }
+    rows.into_iter().map(|(resource, family, _)| (resource, family)).collect()
+}
+
+/// The face of the family `row` stands for that is `bold` and `italic` as the text is (Thai
+/// edition), so picking a family keeps the text's weight and slant; else its regular face, else
+/// `row` itself. Only a face that `fits` (can draw the text) is picked.
+/// The family on this computer that writes the letters a font of the file named `base` can't
+/// (`fits` false), when it has one (Thai edition): a font MaewPDF embedded whole (PCFull29, TH
+/// Sarabun or a machine's AngsanaUPC) writes only the letters it was given, and picking it for
+/// others failed the edit ("cannot show U+0061").
+fn family_in_place_of(base: Option<&str>, fits: bool) -> Option<pdfcraft_engine::FontFamily> {
+    if fits { None } else { base.and_then(pdfcraft_engine::FontFamily::like_font) }
+}
+
+fn face_of(fonts: &[(String, String)], row: &str, bold: bool, italic: bool, fits: impl Fn(&str) -> bool) -> String {
+    let style = |r: &str| fonts.iter().find(|(res, _)| res == r).map(|(_, label)| family_and_style(label));
+    let Some((family, ..)) = style(row) else { return row.to_owned() };
+    face_in_family(fonts, &family, bold, italic, fits).unwrap_or_else(|| row.to_owned())
+}
+
+/// The file's face of `family` that is `bold` and `italic`, else its regular face (Thai edition),
+/// of those that `fits`: a page holds a font as many subsets, and one that lacks the text's
+/// letters failed the edit ("cannot show U+0E2B").
+fn face_in_family(fonts: &[(String, String)], family: &str, bold: bool, italic: bool, fits: impl Fn(&str) -> bool) -> Option<String> {
+    styled_face(fonts, family, bold, italic, &fits).or_else(|| styled_face(fonts, family, false, false, &fits))
+}
+
+/// The file's face of `family` that is `bold` and `italic` and `fits`, and no other.
+fn styled_face(fonts: &[(String, String)], family: &str, bold: bool, italic: bool, fits: &impl Fn(&str) -> bool) -> Option<String> {
+    fonts.iter().find(|(r, label)| family_and_style(label) == (family.to_owned(), bold, italic) && fits(r)).map(|(r, _)| r.clone())
+}
+
+/// B or I pressed (Thai edition): the file's face to draw the text with now, `bold` and `italic`
+/// as asked, of the family of `current` (the face chosen so far) or else `shown_family`. None when
+/// the file has no such face that `fits`: the text's family draws the style instead. The regular
+/// face in its place drew the text upright and thin while B and I showed it on (owner's report,
+/// 2026-12-10: a page with only a regular Angsana subset that had the letters).
+fn toggled_face(
+    fonts: &[(String, String)],
+    current: Option<&str>,
+    shown_family: &str,
+    bold: bool,
+    italic: bool,
+    fits: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let family = match current {
+        Some(r) => match fonts.iter().find(|(res, _)| res == r) {
+            Some((_, label)) => family_and_style(label).0,
+            // A face this list doesn't name stays: nothing here says what its family is.
+            None => return Some(r.to_owned()),
+        },
+        None => shown_family.to_owned(),
+    };
+    styled_face(fonts, &family, bold, italic, &fits)
+}
+
+/// Whether the font `base` (a PDF font name) is one this computer has no family for, so another
+/// family stands in for it (Thai edition): its bold or italic is then drawn by hand on the font
+/// itself. A font it has keeps its family's own faces (Angsana UPC's bold), and the standard
+/// fonts their standard ones.
+fn stood_in_for(base: &str) -> bool {
+    let name = pdfcraft_engine::strip_subset_tag(base).to_ascii_lowercase();
+    pdfcraft_engine::FontFamily::like_font(base).is_none()
+        && !["helvetica", "times", "courier", "arial"].iter().any(|standard| name.starts_with(standard))
 }
 
 /// A symbol font: its glyphs are pictures (check marks, arrows), not letters to write with.
@@ -364,12 +517,18 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     {
         use crate::format_text_ui::{FontChoice, Fonts};
         let mut ed = ed;
-        let programs = app.session.get(app.views[i].id).map(|d| d.text_editor_fonts(ed.page)).unwrap_or_default();
-        let (sources, menu) = font_sources(programs.into_iter().map(|f| (f.resource, f.face, f.bytes)), &ed.text, &ed.own_resources());
+        let programs = app.session.get(app.views[i].id).map(|d| d.text_editor_fonts_shared(ed.page)).unwrap_or_default();
+        let (sources, menu) =
+            font_sources(programs.iter().map(|f| (f.resource.clone(), f.face.clone(), f.bytes.as_slice())), &ed.text, &ed.own_resources());
+        // A face fits the text being changed (Thai edition) when it can be picked (not a preview
+        // face) and has the letters of the selection, or of the paragraph without one.
+        let changing: String = ed.selection.clone().and_then(|r| ed.text.get(r)).unwrap_or(&ed.text).chars().filter(|c| !c.is_whitespace()).collect();
         let fmt = ed.selection_formatting(&sources);
         ed.sync_selection_look(&fmt);
         ed.sync_selection_underline();
-        let mut shown = fmt.font_shown;
+        // One row a family (Thai edition): its bold and italic faces are what B and I pick.
+        let families = by_family(&menu);
+        let mut shown = family_and_style(&fmt.font_shown).0;
         let mixed_size = fmt.size.is_none();
         // Thai edition: the paragraph's own font, when this computer doesn't have it.
         if ed.own_font_missing() {
@@ -380,16 +539,32 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
         // A selection aligns the rows it touches; the caret alone, the whole paragraph.
         let paragraphs =
             crate::format_text_ui::Paragraphs { text: &ed.text, selection: ed.selection.clone(), tidy: false, raised: Some(ed.selection_script()) };
+        let (doc, page) = (app.session.get(app.views[i].id), ed.page);
+        let fits = |resource: &str| !resource.starts_with("PCApproved") && doc.is_some_and(|d| d.text_font_encodes(page, resource, &changing));
+        let styled = (ed.look.bold, ed.look.italic);
         let out = crate::format_text_ui::panel(
             ui,
             t,
             &mut ed.look,
             Some(&mut ed.extras),
-            Fonts { sources: Some(&menu), shown, mixed_size, directions: false, scale: true },
+            Fonts { sources: Some(&families), shown, mixed_size, directions: false, scale: true },
             Some(paragraphs),
         );
         if out.size_committed {
             ed.choose_size(ed.look.size);
+        }
+        // B or I on a font of the file (Thai edition): that family's bold or italic face.
+        // The paragraph's own font, made bold or upright: the file's face of that family, not a
+        // standard family that only looks like it (a bold Angsana turned TH Sarabun).
+        if (ed.look.bold, ed.look.italic) != styled && (ed.font_resource.is_some() || !ed.family_chosen()) {
+            let shown_family = family_and_style(&fmt.font_shown).0;
+            let face = toggled_face(&sources, ed.font_resource.as_deref(), &shown_family, ed.look.bold, ed.look.italic, fits);
+            // No such face in the file: the font the text is in, drawn bold or slanted by hand as
+            // Word does (Thai edition). A standard family took its place on a computer without
+            // the font, Britannic Bold turned Helvetica Bold.
+            // A font this computer has keeps its family's own faces (Angsana UPC's bold).
+            let own = || ed.selection_resource().filter(|(_, base)| stood_in_for(base)).map(|(r, _)| r);
+            ed.font_resource = face.or_else(|| ed.font_resource.clone().or_else(own).filter(|r| fits(r)));
         }
         if out.colour_picked {
             ed.choose_color();
@@ -417,7 +592,12 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
                 changed = true;
             }
             Some(FontChoice::Resource(resource)) => {
-                ed.font_resource = Some(resource);
+                let face = face_of(&sources, &resource, ed.look.bold, ed.look.italic, fits);
+                let base = programs.iter().find(|f| f.resource == face).map(|f| f.face.as_str());
+                match family_in_place_of(base, fits(&face)) {
+                    Some(family) => ed.choose_family(family),
+                    None => ed.font_resource = Some(face),
+                }
                 changed = true;
             }
             Some(FontChoice::Family(family)) => {
@@ -599,12 +779,16 @@ fn selected_boxes_format(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) -
     let mut look = first.text.clone();
     // Its underline shows as it is, so it can be turned off here too (Thai edition).
     // Its spacing too, so what is picked there reaches the boxes (Thai edition): it was dropped.
-    let extras0 = crate::edit_text_ui::Extras {
-        underline: first.text.underline,
-        line_spacing: first.text.line_spacing,
-        char_spacing: first.text.char_spacing,
-        ..Default::default()
-    };
+    // A paragraph's scale and spacing as the page has them (Thai edition), for its arrows to
+    // step from.
+    let (scale0, spacing0) = app
+        .session
+        .get(id)
+        .zip(targets.first())
+        .and_then(|(doc, t)| crate::restyle::spacing_of(doc, page, *t))
+        .unwrap_or((100.0, first.text.char_spacing));
+    let extras0 =
+        crate::edit_text_ui::Extras { underline: first.text.underline, line_spacing: first.text.line_spacing, char_spacing: spacing0, scale: scale0 };
     let mut extras = extras0;
     let mut shown = match &first.source_font {
         // An OCR layer's font is nobody's choice: the box shows as what draws it.
@@ -879,6 +1063,75 @@ mod font_source_tests {
         }
     }
 
+    /// Thai edition: of a font the page holds as many subsets, the menu picks one that has the
+    /// paragraph's letters, not the biggest (which lacked "ห", so picking the font failed).
+    #[test]
+    fn the_menu_picks_the_subset_that_has_the_letters() {
+        let Some((bytes, _)) = pdfcraft_engine::FontFamily::Sarabun.craft(false, false).and_then(pdfcraft_fonts::face_data) else {
+            return; // built without craft-fonts
+        };
+        let thai = bytes.to_vec();
+        let name = super::readable_font_name(&pdfcraft_fonts::embedding::names(&thai).map(|(_, ps)| ps).unwrap_or_default());
+        // A bigger program of the same name that has no letters at all.
+        let programs = vec![("PCFull0".to_owned(), name.clone(), thai.clone()), ("PCFull1".to_owned(), name, vec![0; thai.len() * 2])];
+        let (_, menu) = super::font_sources(programs, "หนังสือ", &["PCFull1".to_owned()]);
+        assert_eq!(menu.len(), 1, "{menu:?}");
+        assert_eq!(menu[0].0, "PCFull0", "the subset with the letters");
+    }
+
+    /// Thai edition: the file's fonts show a row a family, and picking one keeps the text's weight
+    /// and slant.
+    #[test]
+    fn the_files_fonts_show_a_row_a_family() {
+        let menu: Vec<(String, String)> = [
+            ("F1", "Angsana UPC Bold"),
+            ("F2", "Angsana UPC"),
+            ("F3", "Angsana UPC Italic"),
+            ("F4", "Angsana UPC Bold Italic"),
+            ("F5", "TH Sarabun PSK Italic"),
+            ("F6", "Tahoma"),
+        ]
+        .iter()
+        .map(|(r, l)| (r.to_string(), l.to_string()))
+        .collect();
+        let rows = super::by_family(&menu);
+        let shown: Vec<(&str, &str)> = rows.iter().map(|(r, l)| (r.as_str(), l.as_str())).collect();
+        assert_eq!(shown, [("F2", "Angsana UPC"), ("F5", "TH Sarabun PSK"), ("F6", "Tahoma")], "the regular face stands for its family");
+        let all = |_: &str| true;
+        assert_eq!(super::face_of(&menu, "F2", true, false, all), "F1");
+        assert_eq!(super::face_of(&menu, "F2", true, true, all), "F4");
+        assert_eq!(super::face_of(&menu, "F2", false, false, all), "F2");
+        assert_eq!(super::face_of(&menu, "F5", true, false, all), "F5", "no bold face: the one there is");
+        // A face that can't draw the text is never picked: the regular face, else none.
+        assert_eq!(super::face_of(&menu, "F2", true, true, |r| r != "F4"), "F2");
+        assert_eq!(super::face_in_family(&menu, "Angsana UPC", true, true, |r| r == "F3"), None);
+        // B or I: the face of that style, never the regular one in its place (owner's report).
+        assert_eq!(super::toggled_face(&menu, None, "Angsana UPC", true, false, all), Some("F1".into()));
+        assert_eq!(super::toggled_face(&menu, Some("F2"), "Tahoma", false, true, all), Some("F3".into()), "the chosen face's family");
+        assert_eq!(super::toggled_face(&menu, Some("F1"), "Angsana UPC", false, false, all), Some("F2".into()), "B off: the regular face");
+        assert_eq!(super::toggled_face(&menu, None, "Angsana UPC", true, false, |r| r != "F1"), None, "no bold face fits: none");
+        assert_eq!(super::toggled_face(&menu, Some("F2"), "Angsana UPC", true, true, |r| r == "F2"), None);
+        assert_eq!(super::toggled_face(&menu, None, "TH Sarabun PSK", true, false, all), None, "no bold face at all");
+        assert_eq!(super::toggled_face(&menu, Some("F9"), "Angsana UPC", true, false, all), Some("F9".into()), "a face not listed stays");
+        assert_eq!(super::family_and_style("Angsana UPC Bold Italic"), ("Angsana UPC".into(), true, true));
+        assert_eq!(super::family_and_style("Bold"), ("Bold".into(), false, false), "a family keeps a word");
+        // A family named with a style word keeps it when its style is said (owner's report).
+        assert_eq!(super::family_and_style("Britannic Bold Regular"), ("Britannic Bold".into(), false, false));
+        // A font no family here has is drawn bold on itself; a standard one has its own bold.
+        assert!(super::stood_in_for("ABCDEF+NoSuchFontAnywhere-Regular"));
+        assert!(!super::stood_in_for("ABCDEF+Arial,Bold"));
+        assert!(!super::stood_in_for("Helvetica"));
+        assert_eq!(super::family_and_style("Britannic Bold Bold"), ("Britannic Bold".into(), true, false));
+        assert_eq!(super::family_and_style("Angsana UPC Italic"), ("Angsana UPC".into(), false, true));
+        // A font MaewPDF embedded whole that can't write the letters (Thai edition, owner's log:
+        // "font resource PCFull29 (failed)"): its family writes them; a font that can, itself.
+        if pdfcraft_engine::FontFamily::Sarabun.craft(false, false).is_some() {
+            assert_eq!(super::family_in_place_of(Some("THSarabunPSK"), false), Some(pdfcraft_engine::FontFamily::Sarabun));
+        }
+        assert_eq!(super::family_in_place_of(Some("THSarabunPSK"), true), None, "it fits: itself");
+        assert_eq!(super::family_in_place_of(Some("ABCDEF+NoSuchFontAnywhere"), false), None, "no family: itself, and the edit says why");
+    }
+
     /// Thai edition: the menu leaves out symbol fonts and fonts without the paragraph's letters,
     /// but not a font the paragraph is drawn in.
     #[test]
@@ -897,8 +1150,8 @@ mod font_source_tests {
         };
         let labels = |menu: Vec<(String, String)>| menu.into_iter().map(|(_, l)| l).collect::<Vec<_>>();
         let (_, menu) = super::font_sources(programs(), "ไม่มีริ้วรอย", &[]);
-        assert_eq!(labels(menu), ["TH Sarabun PSK"], "Inter has no Thai, Wingdings is symbols");
+        assert_eq!(labels(menu), ["TH Sarabun PSK Regular"], "Inter has no Thai, Wingdings is symbols");
         let (_, menu) = super::font_sources(programs(), "ไม่มีริ้วรอย", &["F2".to_owned()]);
-        assert_eq!(labels(menu), ["TH Sarabun PSK", "Inter"], "the paragraph's own font stays");
+        assert_eq!(labels(menu), ["TH Sarabun PSK Regular", "Inter Regular"], "the paragraph's own font stays");
     }
 }

@@ -105,6 +105,17 @@ pub(super) fn wrapped_parts(t: &AddedText, width: f64) -> Vec<(String, bool, usi
     let mut out = Vec::new();
     let mut at = 0;
     for (index, para) in t.text.split('\n').enumerate() {
+        // Thai (Thai edition): rows end between the words the dictionary finds, as in a box of
+        // one look, each letter measured in its part's look. Broken only at spaces, a Thai
+        // paragraph of several looks ran on past the box's edge as one row.
+        if para.chars().any(super::layout::is_thai)
+            && !para.chars().any(|c| super::layout::is_arabic(c) || super::layout::is_hebrew(c))
+            && let Ok(rows) = thai_rows(t, para, at, width)
+        {
+            out.extend(rows.into_iter().map(|row| (row, false, index)));
+            at += para.chars().count() + 1;
+            continue;
+        }
         let (mut line, mut used) = (String::new(), 0.0);
         let mut start = at;
         for word in para.split(' ') {
@@ -127,6 +138,27 @@ pub(super) fn wrapped_parts(t: &AddedText, width: f64) -> Vec<(String, bool, usi
         at += para.chars().count() + 1;
     }
     out
+}
+
+/// Thai edition: the rows of Thai paragraph `para` (starting at character `start` of `t`'s text)
+/// wrapped at `width`: its letters, as the box's look shapes them, each measured in its own part's
+/// look, grouped into words as in a box of one look.
+fn thai_rows(t: &AddedText, para: &str, start: usize, width: f64) -> Result<Vec<String>, crate::EditError> {
+    let (laid, _) = super::layout::shaped_layout(&part_look(t, None), para, false)?;
+    let mut atoms = Vec::new();
+    let mut at = start;
+    let mut push = |text: String| {
+        let w: f64 = pieces(t, &text, at).iter().map(|(s, look)| piece_width(look, s)).sum();
+        at += text.chars().count();
+        atoms.push((text, w));
+    };
+    for piece in laid {
+        match piece {
+            super::layout::Piece::Shaped(clusters) => clusters.into_iter().for_each(|c| push(c.text)),
+            super::layout::Piece::Latin(s) => s.chars().for_each(|c| push(c.to_string())),
+        }
+    }
+    Ok(super::layout::wrap_words(super::layout::thai_words(atoms), width))
 }
 
 /// The width of `text` in the look `look`, as one line.

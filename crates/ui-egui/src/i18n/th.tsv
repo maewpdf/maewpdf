@@ -1147,6 +1147,8 @@
 	Text used as a clipping path cannot be moved with this selection.	ข้อความที่ใช้เป็นเส้นตัดภาพไม่สามารถย้ายพร้อมกับส่วนที่เลือกนี้ได้
 	Text, marks and signatures become part of the page. Other comments stay editable.	ข้อความ เครื่องหมาย และลายเซ็นจะกลายเป็นส่วนหนึ่งของหน้า ความคิดเห็นอื่นยังแก้ไขได้
 	Thai and Arabic use regular fallback fonts when available.	ภาษาไทยและอาหรับใช้แบบอักษรสำรองตัวปกติเมื่อมีให้ใช้
+	Stretches or squeezes the letters sideways: under 100 % narrower, over 100 % wider. Their height stays the same.	ยืดหรือบีบตัวอักษรตามแนวนอน: ต่ำกว่า 100 % ตัวผอมลง เกิน 100 % ตัวกว้างขึ้น ความสูงเท่าเดิม
+	The gap between letters, in points: under 0 they move closer, over 0 they spread apart. The letters keep their shape.	ช่องว่างระหว่างตัวอักษร หน่วยเป็นพอยต์: ต่ำกว่า 0 ตัวอักษรชิดกันขึ้น เกิน 0 ห่างกันขึ้น รูปร่างตัวอักษรเท่าเดิม
 	The PDF text fonts can't draw “{c}” ({code}). Choose supported text.	แบบอักษรข้อความของ PDF วาด “{c}” ({code}) ไม่ได้ โปรดเลือกข้อความที่รองรับ
 	The checker found 1 problem which may prevent the document from being fully accessible.	ตัวตรวจสอบพบ 1 ปัญหาที่อาจทำให้เอกสารเข้าถึงได้ไม่สมบูรณ์
 	The checker found no problems in this document.	ตัวตรวจสอบไม่พบปัญหาในเอกสารนี้
@@ -3348,3 +3350,6 @@ error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟ
 	Lines across a shape, as plans mark an area: right-click a rectangle, oval or polygon › {item} › {hatch}.	ลายเส้นในรูปทรงแบบที่ใช้ในแปลน: คลิกขวาที่สี่เหลี่ยม วงรี หรือรูปหลายเหลี่ยม › {item} › {hatch}
 	Only one page shows?	เห็นแค่หน้าเดียว?
 	Click the page display button at the bottom right › {fit}, or tick {continuous}.	กดปุ่มการแสดงหน้าที่มุมขวาล่าง › {fit} หรือติ๊ก {continuous}
+	Increase	เพิ่ม
+	Decrease	ลด
+	The text got longer, but what is below it couldn't move down: a line, a shape or a form field is in the way, or the page ends. Move it yourself if they overlap.	ข้อความยาวขึ้น แต่เลื่อนสิ่งที่อยู่ข้างล่างลงไม่ได้ เพราะมีเส้น รูปทรง หรือช่องฟอร์มขวางอยู่ หรือหมดหน้าแล้ว ถ้าข้อความทับกัน ให้ย้ายเอง

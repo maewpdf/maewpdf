@@ -65,7 +65,10 @@ pub mod text;
 pub use text::{
     BlockKey, BlockStyle, LineEdit, MAX_FORM_DEPTH, MAX_FORM_VISITS, RangeStyle, ReadingBlocks, RunSources, TextBlock, TextLine, TextSession,
     block_overlapping, clear_block, glyph_text_lines, reading_blocks, reading_blocks_checked, replace_block, replace_line, rewrite_block,
-    text_blocks, text_lines,
+    text_blocks, text_blocks_of_lines, text_lines,
+};
+pub use text::{
+    Followed, PUSHED_KEY, ParagraphEnd, follow_paragraph, paragraph_end, paragraph_end_with_lines, paragraphs_of_lines, rewrite_block_with_lines,
 };
 pub mod printer_marks;
 pub use printer_marks::{PrinterMarks, add_printer_marks};
@@ -107,5 +110,7 @@ pub use place::{add_page_fonts, add_type3_fonts, stamp, stamp_with_fonts, undraw
 mod find_replace_rows_tests;
 #[cfg(test)]
 mod marked_isolation_tests;
+#[cfg(test)]
+mod push_tests;
 #[cfg(test)]
 mod tests;

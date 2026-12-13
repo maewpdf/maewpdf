@@ -1823,6 +1823,7 @@ pub fn tools() -> Vec<ToolDef> {
                     "dy": { "type": "number", "description": "Paragraph only: move up by this many points (negative: down)." },
                     "width": { "type": "number", "description": "Paragraph only: rewrap to this width in points (dragging the box's edge). The box keeps that width afterwards, also wider than its text (object_list shows it)." },
                     "height": { "type": "number", "minimum": 0, "description": "Paragraph only (Thai edition): give its box this height in points from its first line's top (dragging the box's top or bottom edge); the text keeps its size." },
+                    "push_below": { "type": "boolean", "description": "Paragraph only (Thai edition): when the edit makes it taller, push the text, images and added items below it down by as much, stopping above any line, filled shape or comment there (nothing moves when they don't fit above it or the page ends: the result's push_blocked says so); when it gets shorter, bring back up what it pushed, by no more than that. As the app does." },
                     "char_spacing": { "type": "number", "description": "Points." },
                     "scale": { "type": "number", "description": "Horizontal scale in percent." } }),
                 &["doc", "page"],

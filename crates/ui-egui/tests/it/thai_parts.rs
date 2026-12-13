@@ -242,3 +242,99 @@ fn bold_and_italic_on_all_of_a_partly_coloured_paragraph_keep_its_colours() {
     assert!(red(part.color), "the part stays red: {lines:?}");
     assert!(lines.iter().filter(|l| l.text.contains("ข้า")).all(|l| !red(l.color)), "the rest stays black: {lines:?}");
 }
+
+/// A page of `content` drawn in Helvetica, A4.
+fn page_of(content: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 595 842] >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len() + 1),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    pdf
+}
+
+/// A paragraph open for typing is outlined as wide as its box, not only as its text (owner's
+/// report, 2026-12-12): a larger font wrapped the row, its text then ended short of its box, and
+/// the outline shrank to the text, as if the box had.
+#[test]
+fn an_open_paragraph_is_outlined_as_wide_as_its_box() {
+    let mut h = harness_bytes(page_of("/PCBox <</W 400/H 14>> BDC BT /F1 12 Tf 72 700 Td (Short row) Tj ET EMC"));
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(4);
+    let p = at(&h, 80.0, 704.0);
+    h.hover_at(p);
+    h.run_steps(2);
+    double_click(&mut h, p);
+    h.run_steps(6);
+    assert!(h.state().views[0].line_editor.is_some(), "the paragraph is open for typing");
+    let page = h.state().views[0].page_screen_rect(0).expect("on screen");
+    let outline = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.width == 1.5 && r.rect.expand(1.0).contains(p) => Some(r.rect),
+            _ => None,
+        })
+        .max_by(|a, b| a.width().total_cmp(&b.width()))
+        .expect("the open paragraph is outlined");
+    let box_width = 400.0 / 595.0 * page.width();
+    assert!(outline.width() >= box_width - 2.0, "outline {} wide, its box {box_width}", outline.width());
+}
+
+/// A drag across a word drawn in two pieces selects all of it (owner's report, 2026-12-13): "00)"
+/// was drawn as "00" and ")" with a wide space after them, the editor spread the word over the
+/// space too, and a drag that ended just past ")" left it out, so a colour chosen next missed it.
+#[test]
+fn a_drag_to_the_end_of_a_word_drawn_in_pieces_selects_all_of_it() {
+    let mut h = harness_bytes(page_of(
+        "BT /F1 20 Tf 72 700 Td (00) Tj ET BT /F1 20 Tf 94.24 700 Td [(\\)) -2000 ( )] TJ ET BT /F1 20 Tf 200 700 Td (next) Tj ET",
+    ));
+    assert!(h.state_mut().execute("edit.edit_text"));
+    h.run_steps(4);
+    let p = at(&h, 80.0, 706.0);
+    h.hover_at(p);
+    h.run_steps(2);
+    double_click(&mut h, p);
+    h.run_steps(6);
+    let text = h.state().views[0].line_editor.as_ref().map(|ed| ed.text.clone());
+    assert!(text.as_deref().is_some_and(|t| t.starts_with("00)")), "the paragraph is open for typing: {text:?}");
+    // From the left edge of the first "0" to just past ")", which ends at x 100.9.
+    h.run_steps(20); // not a third click of the double click
+    let (from, to) = (at(&h, 72.5, 706.0), at(&h, 102.0, 706.0));
+    h.hover_at(from);
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    for k in 1..=8 {
+        h.hover_at(from + (to - from) * (k as f32 / 8.0));
+        h.step();
+    }
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+    assert_eq!(selected(&h).as_deref().map(str::trim_end), Some("00)"));
+}

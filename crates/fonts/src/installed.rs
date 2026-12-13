@@ -85,6 +85,12 @@ pub fn installed_families() -> &'static [InstalledFamily] {
     FAMILIES.get_or_init(|| if disabled() { Vec::new() } else { scan(&directories()) })
 }
 
+/// Whether `name` (a PDF font name without its subset tag) is the font name of an installed
+/// family's regular face, such as "BritannicBold" for Britannic Bold (Thai edition).
+pub(crate) fn names_a_regular_face(name: &str) -> bool {
+    installed_families().iter().any(|f| f.sources[0].is_some() && f.base[0].eq_ignore_ascii_case(name))
+}
+
 /// The index of the installed family called `name` (any case).
 pub fn installed_family(name: &str) -> Option<u16> {
     let want = name.trim().to_lowercase();
@@ -99,32 +105,72 @@ pub fn plain_family(base_font: &str) -> String {
     family.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
+/// The family names a PDF font name may stand for, most likely first, as [`plain_family`] writes
+/// them (Thai edition): the name itself, then without a subset tag glued to it and a style glued
+/// after it. Earlier versions wrote "ABCDEE+AngsanaUPC,Bold" as "ABCDEEAngsanaUPCBold", which
+/// named no family: Edit text took the paragraph for TH Sarabun PSK, and B or I turned it so.
+/// "BritannicBold" is still Britannic Bold first, its whole name being tried before its style.
+pub fn plain_family_candidates(base_font: &str) -> Vec<String> {
+    let plain = plain_family(base_font);
+    let mut out = vec![plain.clone()];
+    let name = base_font.rsplit('+').next().unwrap_or(base_font);
+    let name = name.split(['-', ',']).next().unwrap_or(name);
+    let untagged = match name.get(..6) {
+        Some(tag) if !base_font.contains('+') && name.len() > 6 && tag.bytes().all(|b| b.is_ascii_uppercase()) => name.get(6..).unwrap_or(name),
+        _ => name,
+    };
+    for name in [name, untagged] {
+        for style in ["BoldItalic", "BoldOblique", "Bold", "Italic", "Oblique", "Regular", ""] {
+            if let Some(family) = name.strip_suffix(style).filter(|f| !f.is_empty()) {
+                let family = plain_family(family);
+                if !family.is_empty() && !out.contains(&family) {
+                    out.push(family);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The installed family a PDF font name (`ABCDEF+AngsanaNew-Bold`) names, if this machine has it.
 pub fn installed_family_like(base_font: &str) -> Option<u16> {
-    let want = plain_family(base_font);
-    if want.is_empty() {
-        return None;
-    }
-    installed_families()
-        .iter()
-        .position(|f| f.base.first().is_some_and(|plain| plain.to_ascii_lowercase() == want))
-        .and_then(|i| u16::try_from(i).ok())
+    plain_family_candidates(base_font).iter().filter(|want| !want.is_empty()).find_map(|want| {
+        installed_families()
+            .iter()
+            .position(|f| f.base.first().is_some_and(|plain| plain.to_ascii_lowercase() == *want))
+            .and_then(|i| u16::try_from(i).ok())
+    })
 }
 
 /// The face of installed family `family` in a style, read from disk the first time. A missing
 /// style falls back to the nearest one the family has.
 pub fn installed_face(family: u16, bold: bool, italic: bool) -> Option<ShapedScript> {
+    installed_slot(family, bold, italic).map(|(face, _)| face)
+}
+
+/// The face `family` is drawn in when asked for `bold` and `italic`, and its slot (bit 0 bold,
+/// bit 1 italic): the asked style, then without italic, then without bold, then whatever exists
+/// and loads.
+fn installed_slot(family: u16, bold: bool, italic: bool) -> Option<(ShapedScript, usize)> {
     let f = installed_families().get(usize::from(family))?;
     let want = usize::from(bold) | usize::from(italic) << 1;
-    // The asked style, then without italic, then without bold, then whatever exists.
     for slot in [want, want & 1, want & 2, 0, 1, 2, 3] {
         let (Some(source), Some(cell)) = (f.sources.get(slot).and_then(Option::as_ref), f.loaded.get(slot)) else { continue };
         let style = STYLES.get(slot).copied().unwrap_or("Regular");
         if let Some(face) = cell.get_or_init(|| load(&source.0, source.1, f.name, style)) {
-            return Some(*face);
+            return Some((*face, slot));
         }
     }
     None
+}
+
+/// The style (bold, italic) of the face [`installed_face`] draws `family` in when asked for
+/// `bold` and `italic` (Thai edition): that style when the family has it, else the one it falls
+/// back to. The difference is drawn by hand (a fake bold or slant), as word processors do:
+/// Britannic Bold has a regular face alone, and bold asked of it drew that face unchanged.
+/// The same face as [`installed_face`], so a face that fails to load is not taken for the style.
+pub fn installed_face_style(family: u16, bold: bool, italic: bool) -> Option<(bool, bool)> {
+    installed_slot(family, bold, italic).map(|(_, slot)| (slot & 1 != 0, slot & 2 != 0))
 }
 
 /// The font program behind a shaped face: its bytes and its index in them.

@@ -796,13 +796,23 @@ fn be(b: &[u8]) -> u32 {
     b.iter().fold(0u32, |a, x| (a << 8) | u32::from(*x))
 }
 
-fn style_from_name(name: &str) -> (bool, bool) {
-    let name = name.to_ascii_lowercase();
-    let name = name.split_once('+').map_or(name.as_str(), |(_, n)| n);
-    (
-        ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| name.contains(s)),
-        ["italic", "oblique", "slanted"].iter().any(|s| name.contains(s)),
-    )
+/// The weight and slant a PDF font name says: bold and italic.
+pub fn style_from_name(name: &str) -> (bool, bool) {
+    const BOLD: [&str; 5] = ["bold", "black", "heavy", "semibold", "demi"];
+    const ITALIC: [&str; 3] = ["italic", "oblique", "slanted"];
+    let whole = name.rsplit('+').next().unwrap_or(name);
+    let name = whole.to_ascii_lowercase();
+    // A name that says its style after a hyphen or comma says it there alone (Thai edition):
+    // "BritannicBold-Regular" is the regular face of the family Britannic Bold, not a bold one.
+    let style = name.split_once(['-', ',']).map_or(name.as_str(), |(_, style)| style);
+    let says = |words: &[&str]| words.iter().any(|s| style.contains(s));
+    // The regular face of an installed family whose name holds a style word (Thai edition):
+    // "BritannicBold" and "Arial-Black" are regular faces, and Thai set in Britannic Bold stood in
+    // bold. Looked up only when the name says a style, so other fonts never wait for the scan.
+    if (says(&BOLD) || says(&ITALIC)) && crate::installed::names_a_regular_face(whole) {
+        return (false, false);
+    }
+    (says(&BOLD), says(&ITALIC))
 }
 
 /// The next entry of a `begin… end…` section: `N` tokens, or `None` at its `end` operator or
