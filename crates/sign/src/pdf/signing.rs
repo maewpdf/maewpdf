@@ -140,6 +140,22 @@ pub fn has_signatures(doc: &Document) -> bool {
             .any(|(_, o)| o.as_dict().is_some_and(|d| (d.contains(b"ByteRange") || super::validate::is_doc_timestamp(d)) && signed(d)))
 }
 
+/// A document certified "no changes" (DocMDP `/P 1`, ISO 32000-2 §12.8.2.2, Table 257) permits no
+/// further signature, so signing it would make a document that reads as modified.
+fn check_certification(doc: &Document) -> Result<(), SignError> {
+    let certified = doc
+        .root()
+        .and_then(|r| doc.get(r).as_dict().cloned())
+        .and_then(|c| c.get(b"Perms").map(|p| doc.resolve(p)).and_then(|p| p.as_dict().and_then(|p| p.get(b"DocMDP").map(|v| doc.resolve(v)))))
+        .and_then(|v| v.as_dict().and_then(|v| super::validate::docmdp_reference(doc, v)));
+    if certified == Some(1) {
+        return Err(SignError::Pdf(
+            "the document was certified with no changes allowed, so it can't be signed again; ask its author for an uncertified copy".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Sign `doc` with `id`; returns the signed file (an incremental update when possible).
 ///
 /// The document's first signature (no [`has_signatures`]) removes the AcroForm's
@@ -181,6 +197,7 @@ fn sign_inner(
     if doc.encryption_changed() {
         return Err(SignError::Pdf("save the document's new security settings before signing it".into()));
     }
+    check_certification(doc)?;
     check_signing_permissions(doc, opts)?;
     let mut doc = doc.clone();
     let earlier_signatures = has_signatures(&doc);

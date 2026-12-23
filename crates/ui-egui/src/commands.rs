@@ -869,6 +869,10 @@ impl PdfCraftApp {
         let typing = ctx.text_edit_focused();
         let mac = mac_shortcuts(ctx);
         let mut specs: Vec<_> = COMMANDS.iter().filter_map(|c| c.shortcut_for(mac).map(|s| (c, s))).collect();
+        // Thai edition: Ctrl+Y is Redo too off macOS, as in Word and Windows' own programs.
+        if !mac && let Some(redo) = commands::command("edit.redo") {
+            specs.push((redo, Shortcut::cmd("Y")));
+        }
         specs.sort_by_key(|(_, s)| std::cmp::Reverse(s.modifier_count()));
         for (spec, s) in specs {
             // Keep the canvas's silent no-op when there is no previous/next view to visit.

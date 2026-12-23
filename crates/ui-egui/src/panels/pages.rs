@@ -317,7 +317,7 @@ fn page_drag(ui: &mut egui::Ui, t: &Tokens, view: &mut crate::DocView, rows: &[R
     if let Some(p) = pointer {
         let n = moving.len();
         let what = if n == 1 { tl!("1 page").to_string() } else { crate::i18n::fmt(tl!("{n} pages"), &[("n", &n.to_string())]) };
-        ui.painter().text(p + vec2(14.0, 14.0), Align2::LEFT_TOP, what, theme::medium(12.0), t.accent_text);
+        ui.painter().text(p + crate::widgets::beside_pointer(ui.ctx(), vec2(14.0, 14.0)), Align2::LEFT_TOP, what, theme::medium(12.0), t.accent_text);
         let clip = ui.clip_rect();
         let edge = 40.0;
         if p.y < clip.top() + edge {

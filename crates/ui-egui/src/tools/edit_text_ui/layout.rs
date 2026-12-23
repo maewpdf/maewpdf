@@ -136,6 +136,23 @@ pub(crate) fn editor_fill(text: Color32) -> Color32 {
     if contrast(text, Color32::WHITE) >= contrast(text, DARK_EDITOR_FILL) { Color32::WHITE } else { DARK_EDITOR_FILL }
 }
 
+/// Ends the atlas name of a page font that draws Thai but can't place its marks (Thai edition).
+const UNPLACED: &str = "-unplaced";
+
+/// Whether a page font's program draws Thai letters with no way to place the marks on them (Thai
+/// edition): a browser embeds its fonts without their layout tables. The test Apply makes.
+fn leaves_marks_unplaced(bytes: &[u8]) -> bool {
+    use pdfcraft_fonts::source_shaping::{draws_thai_pua_forms, has_thai_layout};
+    ["\u{0E48}", "\u{0E49}", "\u{0E34}", "\u{0E35}", "\u{0E31}"].iter().any(|mark| pdfcraft_fonts::embedding::covers(bytes, mark))
+        && !has_thai_layout(bytes)
+        && !draws_thai_pua_forms(bytes)
+}
+
+/// Whether `text` has a Thai vowel or tone mark written on the letter before it, or Sara Am.
+fn has_thai_marks(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{0E31}' | '\u{0E33}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}'))
+}
+
 /// One TextEdit lays out all source runs; its caret and selection span the whole region.
 pub(crate) fn install_source_fonts(ctx: &egui::Context, doc: &pdfcraft_engine::Document, page: usize) -> BTreeMap<String, String> {
     // Bundled replacement selectors are menu choices, never source resource names. Installing
@@ -160,7 +177,8 @@ pub(crate) fn install_source_fonts(ctx: &egui::Context, doc: &pdfcraft_engine::D
         let name = loaded
             .entry(key)
             .or_insert_with(|| {
-                let name = format!("pdf-source-{index}");
+                let unplaced = if leaves_marks_unplaced(&program.bytes) { UNPLACED } else { "" };
+                let name = format!("pdf-source-{index}{unplaced}");
                 definitions.font_data.insert(name.clone(), Arc::new(crate::theme::as_on_page(egui::FontData::from_owned(program.bytes.clone()))));
                 name
             })
@@ -394,9 +412,20 @@ pub(super) fn editor_job(ui: &egui::Ui, ed: &LineEditor, text: &str, scale: f32,
             let own_face = look.family.craft(look.bold, look.italic).is_some();
             let original_face =
                 ed_look.family == ed.look0.family && !ed.family_chosen && ed_look.bold == ed.look0.bold && ed_look.italic == ed.look0.italic;
-            let embedded = original_face && ed.fonts.contains_key(&line.font);
-            if embedded && let Some(name) = ed.fonts.get(&line.font) {
+            // Thai edition: a page font that can't place Thai marks is not what Apply writes the
+            // paragraph in: it takes the installed family, else TH Sarabun PSK, and so does the text
+            // as it is typed. In the page's own font each tone mark fell onto the vowel under it.
+            let source = ed.fonts.get(&line.font).filter(|_| original_face);
+            let source = source.filter(|name| !(name.ends_with(UNPLACED) && has_thai_marks(text)));
+            let embedded = source.is_some();
+            if let Some(name) = source {
                 font.family = FontFamily::Name(name.clone().into());
+            } else if original_face
+                && !own_face
+                && ed.fonts.contains_key(&line.font)
+                && pdfcraft_engine::FontFamily::Sarabun.craft(look.bold, look.italic).is_some()
+            {
+                font = crate::theme::document_font(ui.ctx(), pdfcraft_engine::FontFamily::Sarabun, look.bold, look.italic, font.size);
             }
             let native_width = ui.fonts_mut(|f| f.layout_no_wrap(line.text.clone(), font.clone(), Color32::BLACK).size().x);
             let target_width = ((line.rect[2] - line.rect[0]) * look.size / base.max(0.01)) as f32 * scale;

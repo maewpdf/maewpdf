@@ -376,9 +376,9 @@ fn selected_fill_text(app: &PdfCraftApp) -> Option<(usize, usize)> {
 }
 
 /// Fill & Sign's Border controls for typed text: its width, colour and shape, for the selected
-/// text (`picked`), or for new text when none is selected. The label shows in a vertical bar, as the
-/// font size's does.
-fn fill_text_border_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, picked: Option<(usize, usize)>, vertical: bool) {
+/// text (`picked`), or for new text when none is selected. Thai edition: the width and shape are in
+/// a menu of one button, as the font size is. Drop-down lists stuck out of a bar one button wide.
+fn fill_text_border_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, picked: Option<(usize, usize)>) {
     // The selected text's own border (Comment Properties may have changed it
     // since): the controls below show it and change only it. Without one they
     // set what new text gets until PdfCraft quits; Make Current Properties
@@ -395,42 +395,28 @@ fn fill_text_border_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, picked: O
     let mut border = was;
     // A border around the text, in its colour; the text keeps its place.
     let border_label = |w: f64| if w > 0.0 { format!("{w} pt") } else { tl!("None").to_string() };
-    let label = vertical.then(|| ui.label(tl!("Border:")));
-    let combo = craft_ui::ComboBox::from_id_salt("fill-text-border")
-        .selected_text(border_label(was.width))
-        .width(72.0)
-        .show_ui(ui, |ui| {
-            for w in crate::fill_sign::TEXT_BORDERS {
-                ui.selectable_value(&mut border.width, w, border_label(w));
+    let tip = format!("{} {}", tl!("Border:"), border_label(was.width));
+    let button = icons::rail_button(ui, "square-dashed", 32.0, was.width > 0.0, &tip);
+    egui::Popup::menu(&button).align(egui::RectAlign::RIGHT_START).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_min_width(140.0);
+        ui.label(egui::RichText::new(tl!("Border:")).font(theme::semibold(12.0)));
+        for w in crate::fill_sign::TEXT_BORDERS {
+            ui.selectable_value(&mut border.width, w, border_label(w));
+        }
+        // Its shape: an oval or a circle goes around the text, which keeps its place.
+        if was.width > 0.0 {
+            ui.separator();
+            ui.label(egui::RichText::new(tl!("Border shape")).font(theme::semibold(12.0)));
+            for shape in pdfcraft_engine::BorderShape::ALL {
+                ui.selectable_value(&mut border.shape, shape, tl!(shape.name()));
             }
-        })
-        .response;
-    match label {
-        Some(label) => {
-            combo.labelled_by(label.id);
         }
-        None => {
-            combo.on_hover_text(tl!("Border:"));
-        }
-    }
+    });
     // The border's own colour (the text's unless picked).
     if was.width > 0.0
         && let Some(color) = comments::border_colour_button(ui, was.color, [0.0; 3])
     {
         border.color = color;
-    }
-    // Its shape: an oval or a circle goes around the text, which keeps its place.
-    if was.width > 0.0 {
-        craft_ui::ComboBox::from_id_salt("fill-text-border-shape")
-            .selected_text(tl!(was.shape.name()))
-            .width(96.0)
-            .show_ui(ui, |ui| {
-                for shape in pdfcraft_engine::BorderShape::ALL {
-                    ui.selectable_value(&mut border.shape, shape, tl!(shape.name()));
-                }
-            })
-            .response
-            .on_hover_text(tl!("Border shape"));
     }
     // No border, no shape: an oval or a circle left without its line would
     // keep its box grown around a shape that isn't drawn.
@@ -515,7 +501,7 @@ fn active_tool_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ve
             app.apply_edit(Edit::FontAnnotation { page, index, font });
         }
         // After the text's own controls, so they keep their place in a bar that scrolls.
-        fill_text_border_controls(ui, app, selected_fill_text(app), vertical);
+        fill_text_border_controls(ui, app, selected_fill_text(app));
     }
     if let QuickTool::Comment(tool) = app.quick_tool {
         controls_divider(ui, t, vertical);

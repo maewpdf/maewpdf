@@ -292,12 +292,13 @@ fn drawn_through(doc: &Document, res: &Dict) -> (Vec<ObjRef>, Vec<Dict>) {
 /// replaced by a private copy on its node, so a dictionary object shared with other nodes is
 /// left as it is for them. Retired properties are likewise unlinked only when none of the
 /// holder's pages or inheriting forms names them. Fails closed when use cannot be determined.
+/// A doomed XObject is matched under every generation the document reads it by ([`with_aliases`]).
 pub(crate) fn unlink_doomed(doc: &mut Document, doomed: &[ObjRef], retired_properties: &[Object]) -> Result<(), RedactError> {
     crate::type3::unlink_type3(doc)?;
     if doomed.is_empty() && retired_properties.is_empty() {
         return Ok(());
     }
-    let doomed: HashSet<ObjRef> = doomed.iter().copied().collect();
+    let doomed = with_aliases(doc, doomed);
     let (holders, _) = resource_holders(doc);
     let index: HashMap<ObjRef, usize> = pdfcraft_model::pages(doc).iter().enumerate().map(|(i, p)| (p.obj, i)).collect();
     let holder_nodes: Vec<ObjRef> = holders.iter().map(|(node, _)| *node).collect();
@@ -345,6 +346,22 @@ pub(crate) fn unlink_doomed(doc: &mut Document, doomed: &[ObjRef], retired_prope
     // holder is cleaned.
     unlink_from_forms(doc, &holder_nodes, &doomed, retired_properties)?;
     Ok(())
+}
+
+/// `refs`, and every other reference that reads the same object: in a repaired file whose
+/// cross-reference row and object header give different generations, cos reads the object under
+/// either (#1143), so a resource may name it under the one the redaction didn't see. A generation
+/// the document doesn't accept for that number reads as null and names nothing, so it isn't added.
+fn with_aliases(doc: &Document, refs: &[ObjRef]) -> HashSet<ObjRef> {
+    let mut all = HashSet::with_capacity(refs.len());
+    for r in refs {
+        all.insert(*r);
+        let accepted = doc.accepted_generations(r.num);
+        if accepted.contains(&r.generation) {
+            all.extend(accepted.into_iter().map(|generation| ObjRef::new(r.num, generation)));
+        }
+    }
+    all
 }
 
 /// Retire only properties removed from a rewritten scope, preserving names still used by any
@@ -563,15 +580,15 @@ pub(super) fn extgstate_font(
     let entry = doc.resolve(state.get(b"Font")?).as_array().cloned()?;
     let [font, size] = entry.as_slice() else { return None };
     let size = doc.resolve(size).as_f64()?;
-    let font_dict = doc.resolve(font).as_dict().cloned();
-    let vertical = font_dict.as_ref().is_some_and(|d| is_vertical(doc, d));
     let key = [b"\0".as_slice(), name].concat();
-    let metrics = match scope.fonts.get(&key) {
-        Some(m) => m.clone(),
+    let (metrics, vertical, _) = match scope.fonts.get(&key) {
+        Some(f) => f.clone(),
         None => {
+            let font_dict = doc.resolve(font).as_dict().cloned();
             let m = font_dict.as_ref().map(|d| Rc::new(Metrics::from_dict(doc, d))).unwrap_or_else(|| fallback.clone());
-            scope.fonts.insert(key, m.clone());
-            m
+            let f = (m, font_dict.as_ref().is_some_and(|d| is_vertical(doc, d)), false);
+            scope.fonts.insert(key, f.clone());
+            f
         }
     };
     Some((metrics, vertical, size))

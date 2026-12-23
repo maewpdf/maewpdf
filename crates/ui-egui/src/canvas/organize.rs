@@ -93,13 +93,19 @@ pub(crate) fn grid_page_rect(cell: Rect, page: Vec2) -> Rect {
     if wide.intersects(checkbox) { fit(30.0) } else { wide }
 }
 
+/// The room the organize toolbar needs to fit on one row.
+const ONE_ROW_WIDTH: f32 = 560.0;
+
 /// The organize toolbar: page operations on the selection (Acrobat's Organize Pages bar).
 fn organize_toolbar(view: &mut DocView, info: &DocInfo, editable: bool, dirty: bool, keys: PageKeys, ui: &mut egui::Ui, t: &Tokens) {
     let targets = view.target_pages();
     let n = info.pages.len();
     let (first, last) = (targets.first().copied().unwrap_or(0), targets.last().copied().unwrap_or(0));
     egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        // Thai edition: with side panels open in a small window the two ends of the bar were drawn
+        // over each other, so there the page tools go on a row of their own.
+        let narrow = ui.available_width() < ONE_ROW_WIDTH;
+        let place = |ui: &mut egui::Ui, view: &mut DocView| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let label = match view.selected.len() {
                 0 => crate::i18n::fmt(tl!("Page {p} of {n}"), &[("p", &(view.current + 1).to_string()), ("n", &n.to_string())]),
@@ -117,6 +123,9 @@ fn organize_toolbar(view: &mut DocView, info: &DocInfo, editable: bool, dirty: b
                     view.pending_edit = Some(Edit::MovePages { pages: targets.clone(), to: first + 1 });
                 }
             });
+        };
+        let tools = |ui: &mut egui::Ui, view: &mut DocView| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::ghost_button(ui, "x", tl!("Close")).tip(tl!("Back to the document")).clicked() {
                     view.organize = false;
@@ -151,7 +160,16 @@ fn organize_toolbar(view: &mut DocView, info: &DocInfo, editable: bool, dirty: b
                     view.grid_zoom_request = Some(zoom / GRID_ZOOM_STEP);
                 }
             });
-        });
+        };
+        if narrow {
+            ui.horizontal(|ui| place(ui, view));
+            ui.horizontal(|ui| tools(ui, view));
+        } else {
+            ui.horizontal(|ui| {
+                place(ui, view);
+                tools(ui, view);
+            });
+        }
     });
     // Keys act on the selection unless a text field or a dialog has them (Delete under
     // Preferences deleted the selected pages).
@@ -484,10 +502,10 @@ pub(super) fn organize_grid(
                 };
                 let row = cells.iter().find(|(i, _)| *i == gap).or(cells.last()).map(|(_, r)| r.y_range()).unwrap_or(egui::Rangef::new(0.0, 0.0));
                 ui.painter().line_segment([pos2(x, row.min + 10.0), pos2(x, row.max - 10.0)], Stroke::new(3.0, t.accent));
-                let mut text_at = p + vec2(14.0, 14.0);
+                let mut text_at = p + crate::widgets::beside_pointer(ui.ctx(), vec2(14.0, 14.0));
                 if copying {
                     // A "+" by the pointer: this drop copies the pages, it doesn't move them.
-                    let badge = p + vec2(12.0, 12.0);
+                    let badge = p + crate::widgets::beside_pointer(ui.ctx(), vec2(12.0, 12.0));
                     ui.painter().circle(badge, 9.0, t.accent, Stroke::new(1.0, t.accent));
                     let ink = Stroke::new(1.5, Color32::WHITE);
                     ui.painter().line_segment([badge - vec2(4.0, 0.0), badge + vec2(4.0, 0.0)], ink);
@@ -541,7 +559,7 @@ pub(super) fn organize_grid(
         }
         // A "+" that follows the pointer.
         if let Some(p) = pointer {
-            let at = p + vec2(16.0, 16.0);
+            let at = p + crate::widgets::beside_pointer(ui.ctx(), vec2(16.0, 16.0));
             painter.circle_filled(at, 9.0, t.accent);
             painter.line_segment([at - vec2(4.0, 0.0), at + vec2(4.0, 0.0)], Stroke::new(1.5, Color32::WHITE));
             painter.line_segment([at - vec2(0.0, 4.0), at + vec2(0.0, 4.0)], Stroke::new(1.5, Color32::WHITE));

@@ -2925,6 +2925,60 @@ C", &picked
         assert!(sizes.iter().all(|size| (size - 11.0).abs() < 0.05), "every word at the phrase's 11 pt: {sizes:?}");
     }
 
+    /// Thai edition: a browser embeds a Thai font without its layout tables. Typing in its paragraph
+    /// drew each tone mark down on the vowel under it ("ที่", "นี้") until the edit was applied, which
+    /// writes the text in a face that places them. The draft is drawn in such a face too; text
+    /// without marks keeps the page's own font, and so does Thai in a font that places its marks.
+    #[test]
+    fn typing_in_a_browsers_thai_font_places_the_tone_marks() {
+        let Some(face) = pdfcraft_fonts::CRAFT_FONTS.iter().find(|f| f.family == "Noto Sans Thai" && !f.name().contains("Bold")) else {
+            return; // built without craft-fonts
+        };
+        // Without its variations, which a page font can't have; then without its GSUB and GPOS too, as
+        // a browser's subsetter leaves it.
+        let without = |tags: &[&[u8; 4]]| {
+            let mut program = face.bytes.to_vec();
+            let count = usize::from(u16::from_be_bytes([program[4], program[5]]));
+            let records: Vec<Vec<u8>> =
+                program[12..12 + count * 16].chunks(16).filter(|r| !tags.iter().any(|t| r.starts_with(*t))).map(<[u8]>::to_vec).collect();
+            program[4..6].copy_from_slice(&u16::try_from(records.len()).unwrap().to_be_bytes());
+            for (i, record) in records.iter().enumerate() {
+                program[12 + i * 16..28 + i * 16].copy_from_slice(record);
+            }
+            program
+        };
+        for (program, places) in [(without(&[b"fvar", b"GSUB", b"GPOS"]), false), (without(&[b"fvar"]), true)] {
+            let (mut app, mut ed) = preview_app();
+            let id = app.views[0].id;
+            app.session.apply(id, Edit::RegisterTextFont { page: 0, bytes: Arc::new(program.clone()) }).unwrap();
+            let doc = app.session.get(id).unwrap();
+            let resource = doc.text_editor_fonts(0).into_iter().find(|f| f.bytes == program).expect("the font is on the page").resource;
+            let mut lines = doc.text_lines(0).to_vec();
+            lines.iter_mut().for_each(|l| l.font = resource.clone());
+            ed.source = Some((doc.text_blocks(0).remove(0), lines));
+            let ctx = egui::Context::default();
+            let mut drawn = Vec::new();
+            for frame in 0..4 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if frame == 0 {
+                        crate::theme::install_fonts(ui.ctx());
+                    } else if frame == 1 {
+                        ed.fonts = install_source_fonts(ui.ctx(), doc, 0);
+                    } else {
+                        drawn = ["ที่นี้ Preview", "Preview"]
+                            .map(|text| editor_job(ui, &ed, text, 1.0, f32::INFINITY).sections[0].format.font_id.family.clone())
+                            .to_vec();
+                    }
+                })
+                .textures_delta
+                .clear();
+            }
+            let own = egui::FontFamily::Name(ed.fonts[&resource].clone().into());
+            assert_eq!(drawn[0] == own, places, "Thai marks in a font that places them: {places}, drawn in {drawn:?}");
+            assert_eq!(drawn[1], own, "text without marks keeps the page's font");
+        }
+    }
+
     #[test]
     fn a_refused_paragraph_stays_open_with_its_text() {
         let (mut app, mut ed) = preview_app();

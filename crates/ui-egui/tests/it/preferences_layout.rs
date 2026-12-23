@@ -93,13 +93,13 @@ fn the_dialog_opens_at_its_full_size_and_does_not_grow_afterwards() {
 
 #[test]
 fn a_very_tall_window_does_not_leave_a_blank_gap_above_ok() {
-    // The settings are some 1 400 pt tall; in a taller window the scroll area is not stretched
+    // The settings are some 2 500 pt tall; in a taller window the scroll area is not stretched
     // past them.
-    let mut h = harness(2600.0);
+    let mut h = harness(2900.0);
     h.run_steps(6);
     let ok = h.get_by_label("OK").rect();
     let last = h.get_by_label_contains("Enable Acrobat JavaScript").rect();
-    assert!(on_screen(ok, 2600.0) && on_screen(last, 2600.0), "{last:?} {ok:?}");
+    assert!(on_screen(ok, 2900.0) && on_screen(last, 2900.0), "{last:?} {ok:?}");
     assert!(ok.min.y - last.max.y < 120.0, "a gap of {} pt between the last setting and OK", ok.min.y - last.max.y);
 }
 
@@ -271,4 +271,33 @@ fn search_scrolls_option_only_and_theme_card_matches_into_visible_viewport() {
         dark_card.min.y >= title.max.y && dark_card.max.y <= ok.min.y,
         "Dark theme card scrolled into visible viewport: {dark_card:?} between title {title:?} and OK {ok:?}"
     );
+}
+
+/// Thai edition: Appearance sets the page cursor's size and colour, and gives each back to Windows.
+#[test]
+fn the_cursor_gets_a_size_and_a_colour_of_the_users_own_and_goes_back_to_windows() {
+    use egui::accesskit::Role;
+    let mut h = harness(2600.0);
+    let style = |h: &Harness<'static, PdfCraftApp>| h.state().cursor_style;
+    assert_eq!(style(&h), Default::default(), "as it comes, it follows Windows");
+    assert!(h.query_by_role_and_label(Role::Slider, "Cursor size").is_none(), "no size to set while it follows Windows");
+    h.get_by_label("My own size").click();
+    h.run_steps(3);
+    let start = style(&h).percent.expect("a size of its own, from the size it had");
+    let slider = h.get_by_role_and_label(Role::Slider, "Cursor size");
+    slider.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(style(&h).percent.is_some_and(|p| p > start), "larger than {start}: {:?}", style(&h));
+    h.get_by_label("Cursor colour: Red").click();
+    h.run_steps(3);
+    assert_eq!(style(&h).colour, Some([0xD9, 0x2D, 0x20]));
+    h.get_by_label("Same as Windows").click();
+    h.run_steps(3);
+    assert_eq!(style(&h).percent, None);
+    assert_eq!(style(&h).colour, Some([0xD9, 0x2D, 0x20]), "the colour stays");
+    h.get_by_label("Cursor colour: Same as Windows").click();
+    h.run_steps(3);
+    assert_eq!(style(&h), Default::default(), "both follow Windows again");
 }

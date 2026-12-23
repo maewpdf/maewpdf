@@ -119,6 +119,11 @@ fn merge(drawn: &[Drawn], text: String) -> Option<Drawn> {
     Some((quarter, u, TextGlyph { text, rect, quad, direction: first.2.direction }))
 }
 
+/// Whether `c` is a Thai or Lao mark drawn above or below the letter before it.
+fn sits_on_a_letter(c: char) -> bool {
+    matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' | '\u{0EB1}' | '\u{0EB4}'..='\u{0EBC}' | '\u{0EC8}'..='\u{0ECE}')
+}
+
 /// The widest or tallest box (view-space points) a glyph, or the paint standing in for one, may
 /// have and still be placed: anything bigger is damage, not text.
 const MAX_GLYPH_EXTENT: f64 = 10_000.0;
@@ -504,6 +509,24 @@ impl<'a> Device<'a> for TextDevice {
                 .map(f64::from)
                 .unwrap_or_else(|| g.outline().bounding_box().width().max(500.0)),
             Glyph::Type3(g) => g.advance_width().filter(|a| a.is_finite() && *a > 0.0).map(f64::from).unwrap_or(600.0),
+        };
+        // Thai edition: a mark over or under its letter that moves the pen nowhere takes the room its
+        // ink does past the pen, not half an em: a found word ended 8 pt past its last letter, and
+        // redacting it took the next word's first letter too. A browser gives the raised form of a tone
+        // mark no character of its own, only the `/ActualText` of its cluster ("ที่").
+        let on_a_letter = if text.chars().all(char::is_control) {
+            self.actual.as_ref().is_some_and(|(_, _, drawn)| !drawn.is_empty())
+        } else {
+            text.chars().all(sits_on_a_letter)
+        };
+        let advance = match glyph {
+            Glyph::Outline(g) if on_a_letter && g.advance_width() == Some(0.0) && g.vertical_glyph_width().is_none() => {
+                let ink = g.outline().bounding_box().x1;
+                // Always a little past the pen, so a box over the word holds the mark's origin, which is
+                // what redaction goes by for a glyph without width.
+                if ink.is_finite() { ink.max(20.0).min(advance) } else { advance }
+            }
+            _ => advance,
         };
         // The baseline direction in view space (y down).
         let coefficients = t.as_coeffs();

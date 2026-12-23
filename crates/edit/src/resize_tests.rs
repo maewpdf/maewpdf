@@ -110,6 +110,41 @@ fn thai_in_a_styled_range_is_written_on_a_resized_page() {
     assert!(thai.rect[2] <= 300.0 && thai.rect[3] <= 400.0, "on the resized page: {:?}", thai.rect);
 }
 
+/// The page's pattern `P0`: its matrix.
+fn pattern_matrix(doc: &Document, page: usize) -> Vec<f64> {
+    let p = &pdfcraft_model::pages(doc)[page];
+    let resources = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
+    let patterns = doc.resolve(resources.get(b"Pattern").unwrap()).as_dict().unwrap().clone();
+    let pattern = doc.resolve(patterns.get(b"P0").unwrap()).as_dict().unwrap().clone();
+    let matrix = doc.resolve(pattern.get(b"Matrix").unwrap());
+    matrix.as_array().unwrap().iter().map(|o| doc.resolve(o).as_f64().unwrap()).collect()
+}
+
+/// A gradient or tiling fill is placed in the page's space, which the content's `cm` does not
+/// change: it is scaled with the page, and a page sharing the pattern keeps its own.
+#[test]
+fn a_pattern_fill_is_scaled_with_its_page() {
+    let mut doc = fixture();
+    let mut pattern = Dict::new();
+    pattern.set(b"PatternType".to_vec(), Object::Int(2));
+    pattern.set(b"Matrix".to_vec(), Object::Array([0.75, 0.0, 0.0, -0.75, 63.0, 448.0].map(Object::Real).to_vec()));
+    let pattern = doc.add(Object::Dict(pattern));
+    for page in 0..2 {
+        let page = pdfcraft_model::pages(&doc)[page].clone();
+        let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
+        let mut patterns = Dict::new();
+        patterns.set(b"P0".to_vec(), Object::Ref(pattern));
+        resources.set(b"Pattern".to_vec(), Object::Dict(patterns));
+        doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
+    }
+    let before = media(&doc, 0);
+    resize_pages(&mut doc, &[0], size(before[2] / 2.0, before[3] / 2.0)).unwrap();
+    let doc = reopen(&doc);
+    let near = |a: Vec<f64>, b: [f64; 6]| a.len() == 6 && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+    assert!(near(pattern_matrix(&doc, 0), [0.375, 0.0, 0.0, -0.375, 31.5, 224.0]), "{:?}", pattern_matrix(&doc, 0));
+    assert!(near(pattern_matrix(&doc, 1), [0.75, 0.0, 0.0, -0.75, 63.0, 448.0]), "{:?}", pattern_matrix(&doc, 1));
+}
+
 #[test]
 fn a_page_of_another_shape_is_centred_in_the_new_size() {
     let mut doc = mixed_region_page();

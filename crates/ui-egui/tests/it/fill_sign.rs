@@ -441,9 +441,7 @@ fn the_toolbar_shows_and_changes_the_selected_texts_border() {
         (a.page, a.index)
     };
     let props = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(h.state().views[0].id).unwrap().comment_props(page, index).unwrap();
-    let shows = |h: &Harness<'static, PdfCraftApp>, value: &str| {
-        h.query_all_by_role(egui::accesskit::Role::ComboBox).any(|n| n.value().as_deref() == Some(value))
-    };
+    let shows = |h: &Harness<'static, PdfCraftApp>, value: &str| h.query_by_label(&format!("Border: {value}")).is_some();
     h.state_mut().views[0].comments.selected = Some((page, index));
     // As Comment Properties ▸ Thickness does.
     h.state_mut().apply_edit(pdfcraft_engine::Edit::StyleAnnotation { page, index, color: None, opacity: None, width: Some(2.0), endings: None });
@@ -469,6 +467,43 @@ fn the_toolbar_shows_and_changes_the_selected_texts_border() {
     assert!(shows(&h, "None"));
 }
 
+/// Opens the menu of the toolbar's Border button, which shows the width `now`.
+fn open_border_menu(h: &mut Harness<'static, PdfCraftApp>, now: &str) {
+    let label = format!("Border: {now}");
+    // The last of the text's controls: in a bar that scrolls it may be below the end.
+    h.get_by_label(&label).scroll_to_me();
+    h.run_steps(2);
+    // Still open from the choice before.
+    if h.query_by_label("Border:").is_none() {
+        h.get_by_label(&label).click();
+        h.run_steps(2);
+    }
+}
+
+/// Whether the open menu's choice `label` is the one in force.
+fn ticked(h: &Harness<'static, PdfCraftApp>, label: &str) -> bool {
+    use egui_kittest::kittest::NodeT as _;
+    h.query_all_by_label(label).any(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+}
+
+/// Thai edition: the border's controls fit the vertical bar, whatever the language: their label
+/// and list stuck out of both its sides and made it nearly twice as wide.
+#[test]
+fn the_border_control_fits_the_bar() {
+    for language in ["en", "th"] {
+        let mut h = harness();
+        h.state_mut().set_option("language", language).unwrap();
+        h.state_mut().execute("sign.fill.text");
+        h.state_mut().fill_text_border = 2.0;
+        h.run_steps(4);
+        let word = if language == "th" { "เส้นขอบ:" } else { "Border:" };
+        let border = h.get_by_label(&format!("{word} 2 pt")).rect();
+        let size = h.get_by_label(if language == "th" { "ขนาดฟอนต์" } else { "Font size" }).rect();
+        assert_eq!((border.left(), border.width()), (size.left(), size.width()), "{language}: in line with the button above");
+        assert!(h.query_by_label(word).is_none(), "{language}: no label of its own in the bar");
+    }
+}
+
 /// With a border, typed text can have an oval or a circle around it instead of a box (a
 /// position number in a circle on a plan): the toolbar's shape control sets it for new text and
 /// for the selected text, and shows the selected text's own. The text stays where it was typed.
@@ -481,23 +516,8 @@ fn typed_text_takes_an_oval_or_a_circle_from_the_toolbar() {
     assert_eq!(h.query_all_by_label("Border shape").count(), 0, "no shape without a border");
     h.state_mut().fill_text_border = 1.0;
     h.run_steps(2);
-    // The shape control shows "Rectangle"; pick Circle for new text. It is the last of the text's
-    // controls, so in a vertical bar it may sit below the bar's end: scrolled to first, as by hand.
-    h.query_all_by_role(egui::accesskit::Role::ComboBox)
-        .find(|n| n.value().as_deref() == Some("Rectangle"))
-        .expect("the shape control")
-        .scroll_to_me();
-    h.run_steps(2);
-    // Thai edition: the bar is longer (its Font button), so the control may be only partly in
-    // view after scrolling: a click on its top edge, as by hand, rather than its centre.
-    let r =
-        h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|n| n.value().as_deref() == Some("Rectangle")).expect("the shape control").rect();
-    let at = egui::pos2(r.center().x, r.top() + 4.0);
-    h.event(egui::Event::PointerMoved(at));
-    h.run_steps(1);
-    h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-    h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-    h.run_steps(2);
+    // Pick Circle for new text, in the Border button's menu.
+    open_border_menu(&mut h, "1 pt");
     h.get_by_label("Circle").click();
     h.run_steps(2);
     assert_eq!(h.state().fill_text_border_shape, BorderShape::Circle);
@@ -522,13 +542,12 @@ fn typed_text_takes_an_oval_or_a_circle_from_the_toolbar() {
     // Selected, an oval from the toolbar: one undo step.
     h.state_mut().views[0].comments.selected = Some((page, index));
     h.run_steps(3);
-    h.query_all_by_role(egui::accesskit::Role::ComboBox)
-        .find(|n| n.value().as_deref() == Some("Circle"))
-        .expect("shows the text's own")
-        .scroll_to_me();
+    h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|n| n.value().as_deref() == Some("Circle")).expect("shows the text's own").click();
+    h.state_mut().views[0].comments.selected = Some((page, index));
     h.run_steps(2);
+    open_border_menu(&mut h, "1 pt");
+    assert!(ticked(&h, "Circle"), "shows the text's own");
     h.get_by_label("Oval").click();
     h.run_steps(4);
     assert_eq!(props(&h).border_shape, Some(BorderShape::Oval));
@@ -537,7 +556,10 @@ fn typed_text_takes_an_oval_or_a_circle_from_the_toolbar() {
     // As Comment Properties does: the toolbar shows it.
     h.state_mut().apply_edit(pdfcraft_engine::Edit::BorderShapeAnnotation { page, index, shape: BorderShape::Rectangle });
     h.run_steps(3);
-    assert!(h.query_all_by_role(egui::accesskit::Role::ComboBox).any(|n| n.value().as_deref() == Some("Rectangle")), "the selected text's own");
+    if h.query_by_label("Border shape").is_none() {
+        open_border_menu(&mut h, "1 pt");
+    }
+    assert!(ticked(&h, "Rectangle"), "the selected text's own");
 
     // The circle for new text lasts until PdfCraft quits; a saved default is read back.
     let mut restored = PdfCraftApp::new();
@@ -571,8 +593,7 @@ fn no_border_takes_the_oval_or_circle_away_too() {
     let props = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(h.state().views[0].id).unwrap().comment_props(page, index).unwrap();
     assert_eq!(props(&h).border_shape, Some(BorderShape::Circle));
     let no_border = |h: &mut Harness<'static, PdfCraftApp>| {
-        h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|n| n.value().as_deref() == Some("1 pt")).expect("the Border control").click();
-        h.run_steps(2);
+        open_border_menu(h, "1 pt");
         h.get_by_label("None").click();
         h.run_steps(4);
     };
@@ -603,7 +624,7 @@ fn fill_text_border_frames_new_and_selected_text() {
     let mut h = harness();
     h.state_mut().execute("sign.fill.text");
     h.run_steps(2);
-    h.get_by_label("Border:");
+    h.get_by_label("Border: None");
     let type_at = |h: &mut Harness<'static, PdfCraftApp>, y: f32| {
         click(h, 50.0, y);
         h.event(egui::Event::Text("Same".into()));
@@ -630,11 +651,8 @@ fn fill_text_border_frames_new_and_selected_text() {
 
     // The plain text selected, then framed with 2 pt from the toolbar.
     h.state_mut().views[0].comments.selected = Some((page, index));
-    h.query_all_by_role(egui::accesskit::Role::ComboBox)
-        .find(|n| n.value().as_deref() == Some("1.5 pt"))
-        .expect("the Border control, showing the border for new text")
-        .click();
     h.run_steps(2);
+    open_border_menu(&mut h, "None");
     h.get_by_label("2 pt").click();
     h.run_steps(4);
     assert_eq!(h.state().fill_text_border, 1.5, "new text keeps its own");
@@ -2564,8 +2582,10 @@ fn mode_tab_cursors(
     h.run_steps(4);
     let under = what(h);
     ["All tools", "Edit", "Convert", "E-Sign"].map(|label| {
-        let at = mode_tab(h, label).center();
-        assert!(under.contains(at), "{under:?} lies under {label} at {at:?}");
+        // The part of the tab it is under: it may end inside the last one.
+        let over = mode_tab(h, label).intersect(under);
+        assert!(over.width() >= 4.0 && over.height() >= 4.0, "{under:?} lies under {label}: {over:?}");
+        let at = over.center();
         h.hover_at(at);
         h.run_steps(2);
         (label, h.output().platform_output.cursor_icon)

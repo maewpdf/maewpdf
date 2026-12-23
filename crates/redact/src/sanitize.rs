@@ -28,8 +28,9 @@ pub enum Hidden {
     Bookmarks,
     /// Links, actions (open action, additional actions, what bookmarks run) and document JavaScript.
     LinksActionsScripts,
-    /// Private data of other applications (`/PieceInfo`), and prepress data on images and Forms
-    /// (`/OPI`, `/Alternates`).
+    /// Private data of other applications (`/PieceInfo`), prepress data on images and Forms
+    /// (`/OPI`, `/Alternates`), and page thumbnails (`/Thumb`), which a producer stores as a
+    /// picture of the page as it was.
     PrivateData,
 }
 
@@ -419,6 +420,56 @@ fn strip_owned(o: &mut Object, role: Held, keys: &[&[u8]], depth: usize) {
     }
 }
 
+/// The pages that hold a thumbnail (`/Thumb`), a picture of the page as it was whatever was removed
+/// from it since (#6749). Only a page's own entry is one: elsewhere `/Thumb` can be a name a
+/// producer chose (a collection item's field), so it is not swept like an [`OWNED`] key.
+///
+/// The page tree's leaves come from the page walk, which also finds leaves without `/Type /Page`.
+/// That walk stops at its limits and skips pages outside the tree, and a full save still keeps
+/// such a page when something else names it (a destination), so every object of the file that
+/// says it is a page is looked at as well, and so is every leaf of a page tree node (one with
+/// `/Type /Pages`, or reached from the catalog's `/Pages`) that has no other `/Type`, which keeps
+/// one the walk cut off before reaching (a limit) when it has no `/Type /Page`. A `/Kids` array
+/// elsewhere (a form field's widgets) does not name pages.
+fn page_thumbnails(doc: &Document) -> Vec<ObjRef> {
+    let mut found: std::collections::BTreeSet<ObjRef> = pdfcraft_model::pages(doc)
+        .into_iter()
+        .filter(|p| p.dict.contains(b"Thumb") && matches!(p.dict.name(b"Type"), None | Some(b"Page")))
+        .map(|p| p.obj)
+        .collect();
+    let mut nodes: Vec<ObjRef> = doc.root().and_then(|r| doc.get(r).as_dict().and_then(|d| d.reference(b"Pages"))).into_iter().collect();
+    for num in doc.object_numbers() {
+        let r = ObjRef::new(num, doc.generation(num));
+        let obj = doc.get(r);
+        let Some(d) = obj.as_dict() else { continue };
+        if d.name(b"Type") == Some(b"Page") && d.contains(b"Thumb") {
+            found.insert(r);
+        }
+        if d.name(b"Type") == Some(b"Pages") {
+            nodes.push(r);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    while let Some(node) = nodes.pop() {
+        if !seen.insert(node) {
+            continue;
+        }
+        let obj = doc.get(node);
+        let Some(kids) = obj.as_dict().and_then(|d| d.get(b"Kids")) else { continue };
+        let kids = doc.resolve(kids);
+        for kid in kids.as_array().into_iter().flatten().filter_map(|k| k.as_ref()) {
+            let child = doc.get(kid);
+            let Some(k) = child.as_dict() else { continue };
+            if k.contains(b"Kids") {
+                nodes.push(kid);
+            } else if k.contains(b"Thumb") && matches!(k.name(b"Type"), None | Some(b"Page")) {
+                found.insert(kid);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// Every value of `key` held outside a name map, as [`owners`] finds them: with the indirect
 /// object that holds it and whether it is that object's own entry (rather than one in a
 /// dictionary written inside it). Fails as [`owners`] does for a graph nested too deeply.
@@ -658,7 +709,7 @@ fn content_pass(doc: &mut Document, text: bool, layers: bool, write: bool) -> Re
         scope.layers_enabled = layers;
         let out = process(doc, &mut scope, &data, &resources, Matrix::IDENTITY);
         if let Some(error) = out.error {
-            return Err(error.into());
+            return Err(error);
         }
         // Bytes the parser can't read, or an inline image whose end is a guess: the walk reads past
         // them, so what it reads around them may not be what other readers draw (hidden text in a
@@ -671,12 +722,17 @@ fn content_pass(doc: &mut Document, text: bool, layers: bool, write: bool) -> Re
             total += 1;
             continue;
         }
+        // Vertical text is laid out horizontally here, so whether it lies off the page can't be
+        // told: removal refuses the page, and a scan counts it so that removal runs and refuses.
+        if out.vertical && write {
+            return Err(RedactError::VerticalText(pi + 1));
+        }
         let blocks = scope.layer_blocks;
         let glyphs = scope.report.glyphs;
         let retained_for_page = std::mem::take(&mut scope.retained_off_layers);
         // What the walk leaves of the page's allowance, the cleanups below spend.
         let mut budget = scope.into_budget();
-        total += out.residue + blocks + glyphs;
+        total += out.residue + blocks + glyphs + usize::from(out.vertical);
         retained_off_layers.extend(retained_for_page);
         if !write {
             continue;
@@ -815,11 +871,15 @@ pub fn scan_only(doc: &Document, which: &[Hidden]) -> Vec<(Hidden, usize)> {
                     count_sub(b"Link")
                         + usize::from(cat.get(b"OpenAction").is_some_and(|a| doc.resolve(a).as_dict().is_some()))
                         + owned(Hidden::LinksActionsScripts)
-                        + annots().iter().filter(|a| !a.contains(b"AA") && a.name(b"Subtype") == Some(b"Widget") && a.contains(b"A")).count()
+                        + annots().iter().filter(|a| primary_action_only(a)).count()
+                        + field_dicts(doc)
+                            .into_iter()
+                            .filter(|&r| doc.get(r).as_dict().is_some_and(|d| !d.contains(b"Subtype") && primary_action_only(d)))
+                            .count()
                         + sub(doc, names(), b"JavaScript").map_or(0, |t| name_tree_len(doc, &t))
                         + outline_action_count(doc, &cat)
                 }
-                Hidden::PrivateData => owned(Hidden::PrivateData),
+                Hidden::PrivateData => owned(Hidden::PrivateData) + page_thumbnails(doc).len(),
             };
             (h, n)
         })
@@ -882,6 +942,40 @@ pub fn remove_hidden(doc: &mut Document, which: &[Hidden]) -> Result<Vec<(Hidden
     remove_counted(doc, which, &counts, false)
 }
 
+/// The form-field dictionaries under `/AcroForm /Fields` (through `/Kids`), each once. A field's
+/// own `/A` acts when its widgets are used, so action removal must reach it as well as the
+/// widgets the pages list.
+fn field_dicts(doc: &Document) -> Vec<ObjRef> {
+    let Some((_, cat)) = catalog(doc) else { return Vec::new() };
+    let refs = |o: Option<&Object>| -> Vec<ObjRef> {
+        o.map(|f| doc.resolve(f)).and_then(|f| f.as_array().map(|a| a.iter().filter_map(Object::as_ref).collect())).unwrap_or_default()
+    };
+    let mut todo = refs(sub(doc, &cat, b"AcroForm").as_ref().and_then(|af| af.get(b"Fields")));
+    let mut seen = std::collections::HashSet::new();
+    let mut fields = Vec::new();
+    while let Some(r) = todo.pop() {
+        if !seen.insert(r) {
+            continue;
+        }
+        fields.push(r);
+        todo.extend(refs(doc.get(r).as_dict().and_then(|d| d.get(b"Kids"))));
+    }
+    fields
+}
+
+/// Whether an annotation or field dictionary holds a primary action (`/A`) that only action
+/// removal takes out: links go whole, and one with `/AA` is counted through it.
+fn primary_action_only(d: &Dict) -> bool {
+    has_primary_action(d) && !d.contains(b"AA") && d.name(b"Subtype") != Some(b"Link")
+}
+
+/// Whether an annotation's `/A` is an action. A Movie annotation's is not: it says whether and how
+/// its movie plays, and playing is the default (ISO 32000, movie annotations), so taking out
+/// `/A false` would turn playback on.
+fn has_primary_action(d: &Dict) -> bool {
+    d.contains(b"A") && d.name(b"Subtype") != Some(b"Movie")
+}
+
 /// Take off every page the annotations the chosen categories remove (with `fields`, the widgets
 /// flattening kept), and the actions of those that stay when links, actions and scripts go.
 fn drop_page_annotations(doc: &mut Document, which: &[Hidden], fields: bool) -> Result<(), RedactError> {
@@ -918,10 +1012,13 @@ fn drop_page_annotations(doc: &mut Document, which: &[Hidden], fields: bool) -> 
             if removed.contains(&r) || (d.name(b"Subtype") == Some(b"Popup") && parent_gone) {
                 continue;
             }
-            if which.contains(&Hidden::LinksActionsScripts) && (d.contains(b"AA") || (d.name(b"Subtype") == Some(b"Widget") && d.contains(b"A"))) {
+            // An annotation's `/A` is an action (a Screen's as much as a widget's), but for a Movie's.
+            if which.contains(&Hidden::LinksActionsScripts) && (d.contains(b"AA") || has_primary_action(&d)) {
                 doc.update_dict(r, |d| {
+                    if has_primary_action(d) {
+                        d.remove(b"A");
+                    }
                     d.remove(b"AA");
-                    d.remove(b"A");
                 })?;
             }
             kept.push(a);
@@ -1008,6 +1105,13 @@ pub(crate) fn remove_counted(
                 if cat.get(b"OpenAction").is_some_and(|a| doc.resolve(a).as_dict().is_some()) {
                     cat.remove(b"OpenAction");
                 }
+                for r in field_dicts(doc) {
+                    if doc.get(r).as_dict().is_some_and(|d| d.contains(b"A")) {
+                        doc.update_dict(r, |d| {
+                            d.remove(b"A");
+                        })?;
+                    }
+                }
                 if let Some(n) = names.as_mut() {
                     n.remove(b"JavaScript");
                 }
@@ -1042,6 +1146,13 @@ pub(crate) fn remove_counted(
             }
             Hidden::FormFields => {
                 cat.remove(b"AcroForm");
+            }
+            Hidden::PrivateData => {
+                for page in page_thumbnails(doc) {
+                    doc.update_dict(page, |d| {
+                        d.remove(b"Thumb");
+                    })?;
+                }
             }
             _ => {}
         }

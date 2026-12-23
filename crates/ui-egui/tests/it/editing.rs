@@ -1380,6 +1380,34 @@ fn edit_menu_names_the_step_to_undo() {
     assert_eq!(doc.info.pages[0].rotation, 0);
 }
 
+/// The top bar's Undo and Redo buttons (a user's request, 2026-12-22): greyed out with nothing to
+/// take back, named after the edit as in the Edit menu, and a click does what the menu does.
+#[test]
+fn the_top_bar_has_undo_and_redo_buttons() {
+    let mut h = harness(2, |_| {});
+    h.ctx.set_os(egui::os::OperatingSystem::Windows);
+    h.run_steps(2);
+    assert!(h.get_by_label("Undo (Ctrl+Z)").accesskit_node().is_disabled(), "nothing to undo yet");
+    assert!(h.get_by_label("Redo (Ctrl+Shift+Z)").accesskit_node().is_disabled(), "nothing to redo yet");
+    h.state_mut().apply_edit(pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
+    h.run_steps(2);
+    let rotation = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(h.state().views[0].id).unwrap().info.pages[0].rotation;
+    assert_eq!(rotation(&h), 90);
+    h.get_by_label("Undo Rotate page (Ctrl+Z)").click();
+    h.run_steps(3);
+    assert_eq!(rotation(&h), 0, "Undo turned the page back");
+    assert!(h.get_by_label("Undo (Ctrl+Z)").accesskit_node().is_disabled(), "it was the only edit");
+    h.get_by_label("Redo Rotate page (Ctrl+Shift+Z)").click();
+    h.run_steps(3);
+    assert_eq!(rotation(&h), 90, "Redo turned it again");
+    // Save stands before them and Print after, as in Word, each only there.
+    let x = |label: &str| h.get_by_label(label).rect().center().x;
+    assert!(x("Save (Ctrl+S)") < x("Undo Rotate page (Ctrl+Z)"));
+    assert!(x("Undo Rotate page (Ctrl+Z)") < x("Redo (Ctrl+Shift+Z)"));
+    assert!(x("Redo (Ctrl+Shift+Z)") < x("Print (Ctrl+P)"));
+    assert!(x("Print (Ctrl+P)") < mode_tab(&h, "All tools").center().x, "all four before the tabs");
+}
+
 // ── Combine / insert from file / extract / split ──────────────────────────────────────────────
 
 /// A one-page PDF whose form holds one text field named `name`.
@@ -3657,6 +3685,71 @@ fn opening_a_paragraph_leaves_the_page_as_it_is() {
         assert!(n < 20, "frame {frame} after the click changed {n} pixels of the paragraph");
     }
     assert_eq!(h.state().views[0].line_editor.as_ref().map(|e| e.text.as_str()), Some("White on a banner"));
+}
+
+/// Thai edition: Ctrl+Y puts back what Ctrl+Z took off, as in Word.
+#[test]
+fn ctrl_y_redoes_on_windows() {
+    let _gpu = gpu();
+    let bytes = source_font_fixture_with_text("BT /F1 24 Tf 20 220 Td (Top) Tj ET");
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_os(egui::os::OperatingSystem::Windows).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.open_bytes("boxes.pdf", None, bytes).expect("opens");
+        app
+    });
+    h.run_steps(4);
+    let id = h.state().views[0].id;
+    let turned = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().dirty;
+    assert!(h.state_mut().execute("page.rotate"));
+    h.run_steps(3);
+    assert!(turned(&h));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert!(!turned(&h), "undone");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+    h.run_steps(3);
+    assert!(turned(&h), "redone");
+}
+
+/// Thai edition: with Add text on, typing in a paragraph and then clicking an empty place applies
+/// the typing, for a quick click and a slow one.
+#[test]
+fn a_click_on_an_empty_place_applies_the_open_paragraph() {
+    for quick in [true, false] {
+        let _gpu = gpu();
+        let bytes = source_font_fixture_with_text("BT /F1 24 Tf 20 220 Td (Top) Tj ET");
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+            let mut app = PdfCraftApp::new();
+            app.set_option("language", "en").unwrap();
+            app.open_bytes("boxes.pdf", None, bytes.clone()).expect("opens");
+            app
+        });
+        h.run_steps(4);
+        assert!(h.state_mut().execute("edit.text"));
+        h.run_steps(2);
+        let page = h.state().views[0].page_screen_rect(0).expect("on screen");
+        let k = page.width() / 300.0;
+        double_click(&mut h, page.min + egui::vec2(35.0 * k, 72.0 * k));
+        crate::support::settle(&mut h);
+        assert!(h.state().views[0].line_editor.is_some(), "the paragraph opens");
+        h.key_press(egui::Key::End);
+        h.event(egui::Event::Text("To".into()));
+        h.run_steps(3);
+        let empty = page.min + egui::vec2(150.0 * k, 200.0 * k);
+        h.hover_at(empty);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: empty, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            if !quick {
+                h.run_steps(2);
+            }
+        }
+        h.run_steps(4);
+        assert!(h.state().views[0].line_editor.is_none(), "quick {quick}: the paragraph is closed");
+        let s = h.state();
+        let blocks = s.session.get(s.views[0].id).unwrap().text_blocks(0);
+        assert!(blocks.iter().any(|b| b.text.contains("TopTo")), "quick {quick}: {:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+    }
 }
 
 /// A quick click (press and release in one frame) from an open, unchanged paragraph straight into
@@ -11064,8 +11157,11 @@ fn mode_tab_cursors(h: &mut Harness<'static, PdfCraftApp>, text: egui::Rect) -> 
     h.run_steps(4);
     let offset = h.state().views[0].page_screen_rect(0).expect("on screen").top();
     ["Edit", "Convert", "E-Sign"].map(|label| {
-        let at = mode_tab(h, label).center();
-        assert!(text.translate(egui::vec2(0.0, offset)).contains(at), "the text lies under {label}");
+        // The part of the tab the text is under: The buttons before the tabs leave the last
+        // one past the end of the text.
+        let over = mode_tab(h, label).intersect(text.translate(egui::vec2(0.0, offset)));
+        assert!(over.width() >= 4.0 && over.height() >= 4.0, "the text lies under {label}: {over:?}");
+        let at = over.center();
         h.hover_at(at);
         h.run_steps(2);
         (label, h.output().platform_output.cursor_icon)
@@ -11090,6 +11186,9 @@ fn page_text(h: &Harness<'static, PdfCraftApp>) -> egui::Rect {
 #[test]
 fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
     let mut h = harness(2, |app| app.set_option("left", "closed").unwrap());
+    // Wide enough that the page's text reaches under E-Sign, past the buttons before the tabs.
+    h.set_size(egui::vec2(1500.0, 900.0));
+    h.run_steps(4);
     let text = page_text(&h);
     // Where the page shows, its text takes the I-beam, once the page's text has arrived.
     h.state_mut().views[0].goto = Some((0, 0.3));
@@ -11112,6 +11211,9 @@ fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
 #[test]
 fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     let mut h = harness(2, |_| {});
+    // Wide enough that the page's text reaches under E-Sign, past the buttons before the tabs.
+    h.set_size(egui::vec2(1500.0, 900.0));
+    h.run_steps(4);
     assert!(h.state_mut().execute("edit.edit_text"));
     h.state_mut().set_option("left", "closed").unwrap();
     h.run_steps(4);

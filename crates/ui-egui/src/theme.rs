@@ -56,6 +56,9 @@ pub struct Tokens {
     pub text_muted: Color32,
     pub text_faint: Color32,
     pub icon: Color32,
+    /// Thai edition: the mode bar's Save, Undo, Redo and Print, in the amber of MaewPDF's site, so
+    /// they stand out. Not the accent, which marks what is selected.
+    pub quick_action: Color32,
     pub hover: Color32,
     pub pressed: Color32,
     pub selected: Color32,
@@ -84,6 +87,7 @@ impl Tokens {
                 text_muted: Color32::from_rgb(0x5E, 0x5E, 0x66),
                 text_faint: Color32::from_rgb(0x6B, 0x6B, 0x73),
                 icon: Color32::from_rgb(0x44, 0x44, 0x4B),
+                quick_action: Color32::from_rgb(0xB4, 0x53, 0x09),
                 hover: Color32::from_rgb(0xF0, 0xF0, 0xF3),
                 pressed: Color32::from_rgb(0xE4, 0xE4, 0xE9),
                 selected: Color32::from_rgb(0xE6, 0xEE, 0xFD),
@@ -108,6 +112,7 @@ impl Tokens {
                 text_muted: Color32::from_rgb(0xAE, 0xAE, 0xB6),
                 text_faint: Color32::from_rgb(0x97, 0x97, 0x9E),
                 icon: Color32::from_rgb(0xD4, 0xD4, 0xDA),
+                quick_action: Color32::from_rgb(0xFF, 0xB8, 0x4D),
                 hover: Color32::from_rgb(0x34, 0x34, 0x3A),
                 pressed: Color32::from_rgb(0x3E, 0x3E, 0x45),
                 selected: Color32::from_rgb(0x23, 0x3A, 0x63),
@@ -653,3 +658,17 @@ pub fn readable(color: Color32, background: Color32, text: Color32) -> Color32 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod quick_actions_tests {
+    #[test]
+    fn the_quick_actions_stand_out_on_the_mode_bar_at_rest_and_hovered() {
+        for kind in [super::ThemeKind::Light, super::ThemeKind::Dark] {
+            let t = super::Tokens::for_kind(kind);
+            for background in [t.chrome, t.hover, t.pressed] {
+                let ratio = super::contrast(t.quick_action, background);
+                assert!(ratio >= 3.9, "{kind:?} on {background:?}: {ratio}");
+            }
+        }
+    }
+}

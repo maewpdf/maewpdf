@@ -1,5 +1,7 @@
 use super::{Color32, CornerRadius, DocInfo, DocView, PdfCraftApp, Pos2, Rect, Sense, SnapshotKind, Stroke, Tokens, icons, vec2};
 
+use crate::cursor_style::CursorNews;
+
 /// Whether `p` lies in the bottom-left quadrant of `area`, where the page size shows (#1855).
 pub(super) fn in_size_hint_zone(area: Rect, p: Pos2) -> bool {
     p.x >= area.min.x && p.x < area.center().x && p.y > area.center().y && p.y <= area.max.y
@@ -273,6 +275,35 @@ pub(super) fn notices(
         return Some(Notice::HideSecured);
     }
     open_security.then_some(Notice::Security).or(toggled)
+}
+
+/// Thai edition: once, for someone who updates, that the cursor's size and colour can be set, with a
+/// button to the setting ([`CursorNews`]). Not for someone who has set one, nor over a dialog or in
+/// full screen, where it would come and go unread.
+pub(super) fn cursor_news(app: &mut crate::PdfCraftApp, index: usize, ui: &mut egui::Ui, t: &Tokens) {
+    if app.cursor_news == CursorNews::Seen || app.views.get(index).is_none_or(|v| v.presentation.is_some()) {
+        return;
+    }
+    if app.cursor_style != Default::default() {
+        app.cursor_news = CursorNews::Seen;
+        return;
+    }
+    if app.cursor_news == CursorNews::Due {
+        if !app.own_crosshair || !app.editing_tips_shown || app.modal_open() {
+            return;
+        }
+        app.cursor_news = CursorNews::Open;
+    }
+    notice_bar(ui, t, "mouse-pointer-2", t.accent_text, tl!("New: you can set the size and colour of the cursor.").to_string(), |ui| {
+        if icons::button(ui, "x", 22.0, false, tl!("Dismiss")).clicked() {
+            app.cursor_news = CursorNews::Seen;
+        }
+        if crate::widgets::pill_button(ui, tl!("Open the setting"), true).clicked() {
+            app.cursor_news = CursorNews::Seen;
+            app.dialog = Some(crate::Dialog::Preferences);
+            crate::dialogs::preferences::show_cursor_section(ui.ctx());
+        }
+    });
 }
 
 /// The bar naming the pages whose content was cut at the renderer's limits (#623).

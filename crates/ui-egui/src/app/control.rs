@@ -54,6 +54,14 @@ impl PdfCraftApp {
             ("scroll_speed", _) => {
                 self.scroll_speed = scroll_speed::ScrollSpeed::parse(value).ok_or("scroll_speed must be slow, normal, or fast")?;
             }
+            // Thai edition: the I-beam and crosshair MaewPDF draws.
+            ("cursor-size", _) => {
+                self.cursor_style.percent =
+                    cursor_style::CursorStyle::parse_size(value).ok_or("cursor-size must be system or a percentage from 50 to 400")?;
+            }
+            ("cursor-colour", _) => {
+                self.cursor_style.colour = cursor_style::CursorStyle::parse_colour(value).ok_or("cursor-colour must be system or #RRGGBB")?;
+            }
             ("invert_middle_drag", _) => {
                 self.invert_middle_drag = value.parse::<bool>().map_err(|_| "invert_middle_drag must be true or false")?;
             }

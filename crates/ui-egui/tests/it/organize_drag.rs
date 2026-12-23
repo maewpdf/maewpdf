@@ -190,3 +190,41 @@ fn replacing_a_document_cancels_an_organize_drag_before_pointer_release() {
     assert_eq!(page_texts(h.state()), expected, "releasing the old drag must not reorder replacement pages");
     assert_saved_order(&h, &expected);
 }
+
+/// Thai edition: in a small window with the side panels open, the ends of the organize bar don't
+/// cover each other ("Page 1 of 3" was drawn under the zoom buttons).
+#[test]
+fn the_organize_bar_covers_nothing_in_a_small_window() {
+    use egui_kittest::kittest::Queryable as _;
+    let _gpu = crate::gpu();
+    for (width, language) in [(1024.0, "th"), (1024.0, "en"), (1600.0, "th")] {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, 570.0)).build_eframe(move |_cc| {
+            let mut app = pdfcraft_ui_egui::PdfCraftApp::new();
+            app.set_option("language", language).unwrap();
+            app.open_bytes("form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+            app
+        });
+        h.run_steps(4);
+        assert!(h.state_mut().set_option("panel", "comments").is_ok());
+        h.state_mut().execute("page.organize");
+        h.run_steps(6);
+        let names = if language == "th" {
+            ["ย้ายไปก่อนหน้า", "ย้ายไปข้างหลัง", "หน้าที่เล็กกว่า", "หน้าที่ใหญ่กว่า", "บันทึกหน้า"]
+        } else {
+            ["Move earlier", "Move later", "Smaller pages", "Larger pages", "Save pages"]
+        };
+        let page = h
+            .query_all_by_role(egui::accesskit::Role::Label)
+            .filter(|n| n.value().is_some_and(|v| v.contains(if language == "th" { "จาก" } else { " of " })))
+            .map(|n| n.rect())
+            .next()
+            .expect("the page count");
+        let mut rects = vec![page];
+        rects.extend(names.map(|n| h.get_by_label(n).rect()));
+        for (i, a) in rects.iter().enumerate() {
+            for b in rects.iter().skip(i + 1) {
+                assert!(!a.shrink(1.0).intersects(b.shrink(1.0)), "{width} {language}: {a:?} covers {b:?}");
+            }
+        }
+    }
+}

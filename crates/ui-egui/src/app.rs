@@ -11,7 +11,7 @@ mod clipboard;
 mod commands;
 mod control;
 // Thai edition: the page tools' crosshair, drawn black with a white edge.
-mod crosshair;
+pub(crate) mod crosshair;
 mod files;
 mod frame;
 mod held_input;
@@ -154,6 +154,8 @@ impl PdfCraftApp {
             editing_tips_shown: false,
             offer_editing_tips: false,
             own_crosshair: false,
+            cursor_style: Default::default(),
+            cursor_news: Default::default(),
             updates: updates::Updates::default(),
             printer_source: None,
             options_source: None,
@@ -626,7 +628,7 @@ impl eframe::App for PdfCraftApp {
         self.held_input.consumed();
         self.begin_ui();
         self.guarded_frame(|app| app.ui_unguarded(ui));
-        self.draw_own_crosshair(ui.ctx());
+        self.draw_own_cursor(ui.ctx());
         self.end_ui();
     }
 }

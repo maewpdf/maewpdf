@@ -1654,6 +1654,8 @@ fn offer_editing_tips(app: &mut PdfCraftApp, ctx: &egui::Context) {
         return;
     }
     app.editing_tips_shown = true;
+    // The tips say it.
+    app.cursor_news = crate::cursor_style::CursorNews::Seen;
     app.dialog = Some(Dialog::EditingTips);
 }
 
@@ -1745,6 +1747,16 @@ fn tips(ctx: &egui::Context, tab: usize) -> Vec<Tip> {
                 keys("view.split"),
             ),
             tip("moon", tl!("Light or dark").into(), tl!("Click the theme button at the top right."), String::new()),
+            // Thai edition: the cursor's own size and colour (the owner's request, 2026-12-23).
+            tip(
+                "text-cursor-input",
+                tl!("Cursor size and colour").into(),
+                &crate::i18n::fmt(
+                    tl!("Cursor hard to see, or too big? {prefs} › {appearance} › {cursor}."),
+                    &[("prefs", tl!("Preferences")), ("appearance", tl_ctx!("theme", "Appearance")), ("cursor", tl!("Cursor in MaewPDF"))],
+                ),
+                String::new(),
+            ),
             // Thai edition: Fit one full page shows one page at a time, and the next seems gone.
             tip(
                 "maximize-2",

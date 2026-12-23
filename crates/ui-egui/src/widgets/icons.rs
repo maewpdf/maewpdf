@@ -39,17 +39,22 @@ pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tool
     labeled_button(ui, name, box_size, selected, tooltip, tooltip)
 }
 
+/// [`button`] with its icon in `tint`, never selected.
+pub fn tinted_button(ui: &mut egui::Ui, name: &str, box_size: f32, tint: Color32, tooltip: &str) -> Response {
+    crate::widgets::Tip::tip(bare_button(ui, name, box_size, false, tooltip, tint), tooltip)
+}
+
 /// [`button`] whose tooltip says more than its accessible name (`label`). It shows that one
 /// tooltip, so callers add no `on_hover_text` of their own (#6548: two tooltips stacked).
 pub fn labeled_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, label: &str, tooltip: &str) -> Response {
-    let resp = bare_button(ui, name, box_size, selected, label);
+    let resp = bare_button(ui, name, box_size, selected, label, Tokens::get(ui.ctx()).icon);
     if tooltip.is_empty() { resp } else { crate::widgets::Tip::tip(resp, tooltip) }
 }
 
 /// [`button`] for a vertical tool rail: the tooltip opens to the right of the button, where the
 /// pointer (which sits on the button) doesn't cover it.
 pub fn rail_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tooltip: &str) -> Response {
-    let resp = bare_button(ui, name, box_size, selected, tooltip);
+    let resp = bare_button(ui, name, box_size, selected, tooltip, Tokens::get(ui.ctx()).icon);
     if tooltip.is_empty() { resp } else { rail_tip(resp, tooltip) }
 }
 
@@ -66,15 +71,15 @@ pub fn rail_tip(resp: Response, text: &str) -> Response {
     resp
 }
 
-/// The icon button itself, with `label` its accessible name and no tooltip.
-fn bare_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, label: &str) -> Response {
+/// The icon button itself, with `label` its accessible name, its icon in `tint` and no tooltip.
+fn bare_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, label: &str, tint: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
     // The shared button paints no fill of its own: the eased press wash below replaces it.
     let clear = |icon| ButtonVisuals { fill: Color32::TRANSPARENT, stroke: Stroke::NONE, icon };
     let style = IconButtonStyle {
-        normal: clear(t.icon),
-        hovered: clear(t.icon),
-        pressed: Some(clear(t.icon)),
+        normal: clear(tint),
+        hovered: clear(tint),
+        pressed: Some(clear(tint)),
         selected: clear(t.accent_text),
         corner_radius: t.radius.into(),
         focus_stroke: Stroke::new(1.0, t.accent),

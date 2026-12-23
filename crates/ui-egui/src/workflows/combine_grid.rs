@@ -341,7 +341,13 @@ pub(crate) fn grid(
             }
             let moving = if picked_pages.contains(&page) { picked_pages.len() } else { 1 };
             let label = if moving == 1 { tl!("1 page").to_string() } else { crate::i18n::fmt(tl!("{n} pages"), &[("n", &moving.to_string())]) };
-            ui.painter().text(p + vec2(14.0, 14.0), Align2::LEFT_TOP, label, theme::medium(12.0), t.accent_text);
+            ui.painter().text(
+                p + crate::widgets::beside_pointer(ui.ctx(), vec2(14.0, 14.0)),
+                Align2::LEFT_TOP,
+                label,
+                theme::medium(12.0),
+                t.accent_text,
+            );
             if released
                 && viewport.contains(p)
                 && let Some(at) = at
@@ -377,7 +383,13 @@ pub(crate) fn grid(
                 .position(|f| f.id == d.file)
                 .map_or(1, |i| if selected.get(i).copied().unwrap_or(false) { selected.iter().filter(|s| **s).count() } else { 1 });
             let label = if moving == 1 { tl!("1 file").to_string() } else { crate::i18n::fmt(tl!("{n} files"), &[("n", &moving.to_string())]) };
-            ui.painter().text(p + vec2(14.0, 14.0), Align2::LEFT_TOP, label, theme::medium(12.0), t.accent_text);
+            ui.painter().text(
+                p + crate::widgets::beside_pointer(ui.ctx(), vec2(14.0, 14.0)),
+                Align2::LEFT_TOP,
+                label,
+                theme::medium(12.0),
+                t.accent_text,
+            );
             // Dropped in the grid: there. Anywhere else: nothing moves.
             if released
                 && viewport.contains(p)

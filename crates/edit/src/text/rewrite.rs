@@ -795,6 +795,72 @@ fn line_lead(block: &TextBlock, lines: &[TextLine], style: &BlockStyle, scale: &
     if scale.leading > 0.0 { scale.leading } else { scale.size * 1.2 }
 }
 
+/// How far below the one before it each of `wrapped` goes, in text space (Thai edition; the first
+/// goes nowhere). A letter's paragraphs grouped into one block stand further apart than the rows
+/// of one of them, and `lead` is only the distance between the first two rows: written with it, a
+/// change of one letter moved every row after them. Each line of `draft` keeps the distance it had
+/// to the row before it, a line typed in takes that of the line it follows, and a row wrapped off
+/// a line goes as close as the block's closest rows. Evenly spaced rows, a line spacing asked for
+/// and a rewrite without a draft keep `lead`.
+fn row_leads(
+    block: &TextBlock,
+    lines: &[TextLine],
+    style: &BlockStyle,
+    scale: &LeadScale,
+    draft: Option<&str>,
+    wrapped: &[(String, bool, usize)],
+    lead: f64,
+) -> Vec<f64> {
+    let even = || wrapped.iter().enumerate().map(|(i, _)| if i == 0 { 0.0 } else { lead }).collect::<Vec<_>>();
+    let Some(draft) = draft.filter(|_| style.line_spacing.is_none()) else { return even() };
+    let across: Vec<f64> = block.rows.iter().filter_map(|row| row.first().and_then(|i| lines.get(*i))).map(|l| l.frame_origin().1).collect();
+    let gaps: Vec<f64> = across.windows(2).map(|w| (w[0] - w[1]) / scale.k * scale.size / scale.old_size).collect();
+    let (least, most) = gaps.iter().fold((f64::INFINITY, 0.0_f64), |(a, b), g| (a.min(*g), b.max(*g)));
+    let sound = across.len() == block.rows.len() && gaps.iter().all(|g| g.is_finite() && *g > 0.0);
+    if !sound || gaps.len() < 2 || most - least <= most * 0.02 {
+        return even();
+    }
+    // Which line of the text each row is on, and so the distance above each line's first row.
+    let mut above: HashMap<usize, f64> = HashMap::new();
+    let mut seen = HashSet::new();
+    for (r, row) in block.rows.iter().enumerate() {
+        let start = block.spans.iter().filter(|(_, i)| row.contains(i)).map(|(range, _)| range.start).min();
+        let Some(before) = start.and_then(|at| block.editor_text.get(..at)) else { return even() };
+        let line = before.matches('\n').count();
+        if seen.insert(line)
+            && let Some(gap) = r.checked_sub(1).and_then(|g| gaps.get(g))
+        {
+            above.insert(line, *gap);
+        }
+    }
+    let close = gaps.iter().copied().filter(|g| *g >= scale.size * 0.9).fold(f64::INFINITY, f64::min);
+    let close = if close.is_finite() { close } else { lead };
+    // The draft's lines beside the ones they were: the same at both ends, in order between them.
+    let draft = paragraph_text(draft);
+    let (old, new): (Vec<&str>, Vec<&str>) = (block.editor_text.split('\n').collect(), draft.split('\n').collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old.iter().rev().zip(new.iter().rev()).take(old.len().min(new.len()) - head).take_while(|(a, b)| a == b).count();
+    let mut leads = Vec::with_capacity(wrapped.len());
+    let (mut line, mut hard) = (0usize, lead);
+    for (i, (_, soft, _)) in wrapped.iter().enumerate() {
+        if i == 0 {
+            leads.push(0.0);
+        } else if *soft {
+            leads.push(close);
+        } else {
+            line = line.saturating_add(1);
+            let was = if line >= new.len().saturating_sub(tail) {
+                (line + old.len()).checked_sub(new.len())
+            } else {
+                Some(line).filter(|l| *l < old.len() - tail)
+            };
+            hard = was.and_then(|l| above.get(&l)).copied().unwrap_or(hard);
+            leads.push(hard);
+        }
+    }
+    leads
+}
+
 /// The stroking twin of a fill colour operator.
 fn stroke_twin(fill: &Op) -> Op {
     let name = match fill.op.as_slice() {
@@ -868,7 +934,8 @@ struct LineWriter<'a> {
     size: f64,
     space: f64,
     char_spacing: f64,
-    lead: f64,
+    /// How far below the one before it each row goes ([`row_leads`]).
+    leads: Vec<f64>,
     /// How far right of the rows after it the paragraph's first row starts, in text space (Thai
     /// edition): a first-line indent, which the rows after it don't take.
     indent: f64,
@@ -991,7 +1058,7 @@ impl LineWriter<'_> {
             ops.push(Op::new("EMC", vec![]));
         }
         if index > 0 || dx != 0.0 {
-            let down = if index > 0 { self.lead } else { 0.0 };
+            let down = self.leads.get(index).copied().unwrap_or(0.0);
             ops.push(Op::new("Td", vec![n(dx - cursor.x + self.slant * down), n(-down)]));
         }
         cursor.x = dx;
@@ -1034,7 +1101,7 @@ impl LineWriter<'_> {
         // Underlined to the line's last word, over its stretched gaps.
         let gaps = tw * interior as f64 + spread * thai_letters(body).len().saturating_sub(1) as f64;
         let w = (visible + gaps * self.scale * self.k) / self.k;
-        Ok((dx, dx + w, -(index as f64) * self.lead - self.size * 0.12))
+        Ok((dx, dx + w, -self.leads.iter().take(index.saturating_add(1)).sum::<f64>() - self.size * 0.12))
     }
 
     fn show_piece(&self, piece: &str, line: &str, tw: f64, cursor: &mut LineCursor, ops: &mut Vec<Op>) -> Result<(), EditError> {
@@ -1362,6 +1429,7 @@ pub(crate) fn rewrite_block_from(
         return rewrite_styled_block(doc, page, &b, &lines, text, style, max_glyphs);
     }
     let upright = dispatch.upright;
+    let draft = text;
     let text = paragraph_text(text.unwrap_or(&b.text));
     // The characters to show, for choosing fonts: the breaks are moves, not glyphs.
     let flat = text.replace('\n', " ");
@@ -1497,7 +1565,10 @@ pub(crate) fn rewrite_block_from(
         },
         &mut fonts_res,
     )?;
-    let lead = line_lead(&b, &lines, style, &LeadScale { k, size, old_size, leading: o_state.leading });
+    let lead_scale = LeadScale { k, size, old_size, leading: o_state.leading };
+    let lead = line_lead(&b, &lines, style, &lead_scale);
+    let leads = row_leads(&b, &lines, style, &lead_scale, draft, &wrapped, lead);
+    let pitch = leads.iter().copied().fold(lead, f64::max) * k;
     let start = last.ops.first().copied().unwrap_or(emit.bt_op);
     let split = shows_before_paragraph(&ops, emit.bt_op, start, &dropped);
     // What the text after the paragraph expects, and what is in force where the paragraph is
@@ -1524,7 +1595,7 @@ pub(crate) fn rewrite_block_from(
         size,
         space: source.space,
         char_spacing: o_state.char_spacing,
-        lead,
+        leads,
         indent: first_row_indent(&b, &lines, upright, style) / k,
         // The lean the rows are drawn in: the chosen style's, else the paragraph's own.
         slant: super::interp::row_lean(&if style.family.is_some() { super::interp::styled_tm(tm, fake_style(style.family).1) } else { tm }),
@@ -1533,7 +1604,7 @@ pub(crate) fn rewrite_block_from(
     // Revealed OCR text that something is painted over goes on top of the page, where it starts
     // from the initial state.
     let widest = wrapped.iter().map(|(l, _, _)| advance.of(l)).fold(width, f64::max);
-    let reach = crate::Reach { rect: b.rect, offset: [dx, dy], width: widest, rows: wrapped.len(), pitch: lead * k, upright };
+    let reach = crate::Reach { rect: b.rect, offset: [dx, dy], width: widest, rows: wrapped.len(), pitch, upright };
     let over = crate::revealed_under_paint(doc, page, b.invisible, reach.bounds(), &ops, at);
     let initial = TextState::initial();
     let drawn_from = if over { &initial } else { after };

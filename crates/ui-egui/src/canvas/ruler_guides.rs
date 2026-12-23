@@ -271,7 +271,8 @@ pub(crate) fn guides(ui: &egui::Ui, view: &mut DocView, frame: &GuideFrame<'_>) 
         if points.is_finite() {
             let text = readout(drag.upright, points, frame.units);
             let galley = fg.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
-            let at = if drag.upright { Pos2::new(to + 12.0, p.y + 12.0) } else { Pos2::new(p.x + 12.0, to + 12.0) };
+            let held = if drag.upright { Pos2::new(to, p.y) } else { Pos2::new(p.x, to) };
+            let at = held + crate::widgets::beside_pointer(&ctx, egui::vec2(12.0, 12.0));
             let r = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 8.0));
             fg.rect_filled(r, egui::CornerRadius::same(3), Color32::from_rgba_unmultiplied(40, 40, 40, 230));
             fg.galley(r.min + egui::vec2(6.0, 4.0), galley, Color32::WHITE);

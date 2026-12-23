@@ -586,11 +586,39 @@ fn tab(ui: &mut egui::Ui, spec: TabSpec<'_>, close: &mut Option<usize>) -> egui:
     theme::hand(resp).tip(if dirty { crate::i18n::fmt(tl!("{name} — unsaved changes"), &[("name", &shown)]) } else { shown })
 }
 
-/// Width the print, save and info buttons and their gaps take in the mode bar: three buttons, the
-/// 4 pt `item_spacing` after each of them (three gaps, not two), and the 8 pt spacer.
-const MODE_BAR_RIGHT: f32 = 3.0 * 32.0 + 3.0 * 4.0 + 8.0;
+/// Width the info button takes in the mode bar: the button, the 4 pt `item_spacing` after it and
+/// the 8 pt spacer.
+const MODE_BAR_RIGHT: f32 = 32.0 + 4.0 + 8.0;
 /// Narrowest search field the mode bar shows; below it the field becomes an icon button.
 const MODE_BAR_SEARCH_MIN: f32 = 140.0;
+
+/// The mode bar's Undo or Redo button (`id`): greyed out with nothing to take back, and named, as
+/// the Edit menu names it, after the edit it acts on.
+fn history_button(app: &mut PdfCraftApp, ui: &mut egui::Ui, id: &'static str) {
+    let Some(spec) = pdfcraft_engine::commands::command(id) else { return };
+    let current = pdfcraft_engine::commands::current_label(spec, &app.session, app.active_ids().map(|(_, doc)| doc));
+    let label = crate::i18n::menu_label(id, &current);
+    let keys = crate::commands::command_shortcut_label(ui.ctx(), id);
+    let tip = if keys.is_empty() { label } else { format!("{label} ({keys})") };
+    let enabled = app.command_enabled(spec);
+    if ui.add_enabled_ui(enabled, |ui| icons::tinted_button(ui, spec.icon, 32.0, Tokens::get(ui.ctx()).quick_action, &tip)).inner.clicked() {
+        app.run_command(id);
+    }
+}
+
+/// The mode bar's Print button.
+fn print_button(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let tip = crate::commands::command_tip(ui.ctx(), tl!("Print ({key})"), "print.dialog");
+    // A document that forbids printing says so here, before the dialog (#2669).
+    let may_print = app.active.is_none() || pdfcraft_engine::commands::command("print.dialog").is_some_and(|c| app.command_enabled(c));
+    let mut print = ui.add_enabled_ui(may_print, |ui| icons::tinted_button(ui, "printer", 32.0, Tokens::get(ui.ctx()).quick_action, &tip)).inner;
+    if !may_print {
+        print = print.disabled_tip(crate::print_refused());
+    }
+    if print.clicked() {
+        app.run_command("print.dialog");
+    }
+}
 
 pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
@@ -612,10 +640,26 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 if hidden.toolbar {
                     return;
                 }
+                // Thai edition: Save, Undo, Redo and Print together at the left, as Word and Excel have
+                // them (a user's request, 2026-12-22). Save and Print were at the far right; Undo and
+                // Redo only in the Edit menu and on the keyboard.
+                ui.add_enabled_ui(app.active.is_some(), |ui| {
+                    let tip = crate::commands::command_tip(ui.ctx(), tl!("Save ({key})"), "file.save");
+                    if icons::tinted_button(ui, "save", 32.0, Tokens::get(ui.ctx()).quick_action, &tip).clicked() {
+                        app.run_command("file.save");
+                    }
+                });
+                for id in ["edit.undo", "edit.redo"] {
+                    history_button(app, ui, id);
+                }
+                ui.add_enabled_ui(app.active.is_some(), |ui| print_button(app, ui));
+                ui.add_space(6.0);
+                ui.painter().vline(ui.cursor().left(), ui.max_rect().y_range().shrink(12.0), Stroke::new(1.0, t.divider));
+                ui.add_space(8.0);
                 // Acrobat's mode bar has no Read tab: reading is what the viewer does with no tool
                 // in use. Read mode (the panes hidden) stays a View command and a default workspace.
                 let modes = [(Mode::AllTools, "All tools"), (Mode::Edit, "Edit"), (Mode::Convert, "Convert"), (Mode::Sign, "E-Sign")];
-                // What the right side needs (three 32 px buttons, gaps) and the least search box worth showing.
+                // What the right side needs (a 32 px button, gaps) and the least search box worth showing.
                 let avail = ui.available_width();
                 let tabs_w: f32 = modes.iter().map(|(_, l)| widgets::mode_tab_width(ui, tl!(*l))).sum::<f32>() + 2.0 * (modes.len() as f32 - 1.0);
                 let inline_tabs = avail >= tabs_w + MODE_BAR_RIGHT + MODE_BAR_SEARCH_MIN;
@@ -648,20 +692,6 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let has_doc = app.active.is_some();
                     ui.add_enabled_ui(has_doc, |ui| {
-                        let tip = crate::commands::command_tip(ui.ctx(), tl!("Print ({key})"), "print.dialog");
-                        // A document that forbids printing says so here, before the dialog (#2669).
-                        let may_print = !has_doc || pdfcraft_engine::commands::command("print.dialog").is_some_and(|c| app.command_enabled(c));
-                        let mut print = ui.add_enabled_ui(may_print, |ui| icons::button(ui, "printer", 32.0, false, &tip)).inner;
-                        if !may_print {
-                            print = print.disabled_tip(crate::print_refused());
-                        }
-                        if print.clicked() {
-                            app.run_command("print.dialog");
-                        }
-                        let tip = crate::commands::command_tip(ui.ctx(), tl!("Save ({key})"), "file.save");
-                        if icons::button(ui, "save", 32.0, false, &tip).clicked() {
-                            app.run_command("file.save");
-                        }
                         let tip = crate::commands::command_tip(ui.ctx(), tl!("Document properties ({key})"), "file.properties");
                         if icons::button(ui, "info", 32.0, false, &tip).clicked() {
                             app.dialog = Some(Dialog::Properties(PropsTab::Description));

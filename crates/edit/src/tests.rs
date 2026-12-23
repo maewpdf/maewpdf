@@ -18790,3 +18790,39 @@ fn text_after_a_paragraph_edited_again_keeps_the_state_it_inherits() {
     }
     assert_eq!(second(&doc), before, "single-style path:\n{}", page_content(&doc));
 }
+
+/// Thai edition: a letter's paragraphs grouped into one block keep the space between them, and the
+/// rows of one of them stay close, whatever is typed. Before, every row went as far down as the
+/// second one was from the first, so changing one letter pushed the last row onto what is below.
+#[test]
+fn an_edit_keeps_each_rows_own_distance() {
+    let tops = |doc: &Document| -> Vec<f64> { text_lines(doc, 0).unwrap().iter().map(|l| l.origin_baseline()).collect() };
+    let page = || {
+        text_page(
+            "BT /F1 16 Tf 60 700 Td (Number one) Tj 0 -37.5 Td (Dear friend) Tj 0 -37.5 Td (As you asked us about the price of) Tj 0 -21.8 Td (goods and services) Tj ET",
+        )
+    };
+    let near = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05);
+    let edited = |draft: &str| {
+        let mut doc = page();
+        assert_eq!(text_blocks(&doc, 0).unwrap().len(), 1, "one block");
+        rewrite_block(&mut doc, 0, 0, Some(draft), &BlockStyle { family: Some((Family::Times, false, false)), ..Default::default() }).unwrap();
+        tops(&doc)
+    };
+    let text = text_blocks(&page(), 0).unwrap()[0].editor_text.clone();
+    assert_eq!(text.matches('\n').count(), 3, "{text:?}");
+    let was = [700.0, 662.5, 625.0, 603.2];
+    for draft in [text.replace("Dear", "Deaf"), text.replace("Number", "Numbers"), format!("{text}!")] {
+        let now = edited(&draft);
+        assert!(near(&now, &was), "{draft:?}: {now:?}");
+    }
+    // Enter in the last line: the new line is as close as the one it was cut from.
+    let now = edited(&text.replace("goods and", "goods\nand"));
+    assert!(near(&now, &[700.0, 662.5, 625.0, 603.2, 581.4]), "{now:?}");
+    // The second line gone: the ones after it move up, each as far below the one before as it was.
+    let now = edited(&text.replace("Dear friend\n", ""));
+    assert!(near(&now, &[700.0, 662.5, 640.7]), "{now:?}");
+    // A line that wraps goes on close below itself, not a paragraph's space down.
+    let now = edited(&text.replace("Dear friend", &"Dear friend of ours ".repeat(8)));
+    assert!(now.len() > 4 && (now[1] - now[2] - 21.8).abs() < 0.05, "{now:?}");
+}

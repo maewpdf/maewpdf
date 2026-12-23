@@ -686,7 +686,92 @@ fn card_appearance(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &m
     ui.add_space(4.0);
     crate::appearance::preferences_section_with_context(ui, app, t, ctx);
     ui.add_space(8.0);
+    cursor_section(ui, app, t, ctx);
+    ui.add_space(8.0);
     reading_colours_section(ui, app, t, ctx);
+}
+
+fn show_cursor_id() -> egui::Id {
+    egui::Id::unique("maewpdf-preferences-show-cursor")
+}
+
+/// Preferences, about to open, scrolls to the cursor's size and colour.
+pub(crate) fn show_cursor_section(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(show_cursor_id(), true));
+}
+
+/// Thai edition: the size and colour of the cursors over the window, with a sample on paper and on
+/// a dark page.
+fn cursor_section(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefSearchContext) {
+    use crate::cursor_style::CursorStyle;
+    let title = ctx.label(ui, tl!("Cursor in MaewPDF"), theme::semibold(13.0), t.text);
+    if ui.data_mut(|d| d.remove_temp::<bool>(show_cursor_id())).is_some() {
+        title.scroll_to_me(Some(egui::Align::Min));
+    }
+    let (system, windows) = (crate::widgets::pointer_scale(ui.ctx()), crate::widgets::pointer_colour());
+    ui.horizontal(|ui| {
+        ctx.label_primary(ui, tl!("Cursor size"), t);
+        let mut own = app.cursor_style.percent.is_some();
+        if ctx.pill_choice(ui, t, &mut own, &[(false, tl!("Same as Windows")), (true, tl!("My own size"))]) {
+            // Starts from the size it has now.
+            app.cursor_style.percent = own.then(|| (system * 10.0).round() as u16 * 10);
+            app.cursor_style = app.cursor_style.in_range();
+        }
+        if let Some(percent) = &mut app.cursor_style.percent {
+            let slider = egui::Slider::new(percent, CursorStyle::MIN_PERCENT..=CursorStyle::MAX_PERCENT).step_by(10.0).suffix("%");
+            let resp = ui.add(slider);
+            resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*percent), tl!("Cursor size")));
+        }
+    });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        let name = tl!("Cursor colour");
+        ctx.label_primary(ui, name, t);
+        let choices = std::iter::once((None, "Same as Windows")).chain(CursorStyle::COLOURS.map(|(colour, label)| (Some(colour), label)));
+        let labels: Vec<_> = choices.map(|(colour, label)| (colour, tl!(label), format!("{name}: {}", tl!(label)))).collect();
+        let options: Vec<(Option<[u8; 3]>, &str, &str)> = labels.iter().map(|(colour, label, a11y)| (*colour, *label, a11y.as_str())).collect();
+        ctx.pill_choice_a11y(ui, t, &mut app.cursor_style.colour, &options);
+        let other = ctx.label_primary(ui, tl!("Another colour"), t);
+        // Shows the colour in use; Windows' is followed until another is picked here.
+        let [r, g, b, _] = app.cursor_style.ink(egui::CursorIcon::Default, windows).to_array();
+        let mut colour = [r, g, b];
+        if ui.color_edit_button_srgb(&mut colour).labelled_by(other.id).changed() {
+            app.cursor_style.colour = Some(colour);
+        }
+    });
+    ui.add_space(4.0);
+    let style = app.cursor_style;
+    // Nothing set: the cursors are Windows' own, not these shapes.
+    if style != CursorStyle::default() {
+        let size = style.own_scale().unwrap_or(system);
+        // Each shape's size, and where the pointer is from its left edge and from its middle.
+        let shapes = [
+            (egui::CursorIcon::Default, size, 12.0, vec2(0.0, -9.2)),
+            (egui::CursorIcon::PointingHand, size, 19.0, vec2(7.0, -10.5)),
+            (egui::CursorIcon::Text, size, 8.0, vec2(4.0, 0.0)),
+            (egui::CursorIcon::Crosshair, size, 24.0, vec2(12.0, 0.0)),
+        ];
+        let width = 16.0 + shapes.iter().map(|(_, k, width, _)| width * k + 16.0).sum::<f32>();
+        let half = vec2(width, 22.0 * size + 20.0);
+        // Beside each other, or one over the other where a large cursor leaves no room.
+        let stacked = half.x * 2.0 > ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(if stacked { vec2(half.x, half.y * 2.0) } else { vec2(half.x * 2.0, half.y) }, Sense::hover());
+        let painter = ui.painter_at(rect);
+        for (i, ground) in [Color32::WHITE, Color32::from_rgb(0x26, 0x26, 0x2A)].into_iter().enumerate() {
+            let step = if stacked { vec2(0.0, half.y) } else { vec2(half.x, 0.0) };
+            let side = Rect::from_min_size(rect.min + step * i as f32, half);
+            painter.rect_filled(side, 0.0, ground);
+            let mut left = side.left() + 16.0;
+            for (icon, scale, width, from) in shapes {
+                if let Some(parts) = crate::app::crosshair::shape(icon, scale) {
+                    crate::app::crosshair::paint(&painter, egui::pos2(left, side.center().y) + from * scale, &parts, style.ink(icon, windows));
+                }
+                left += width * scale + 16.0;
+            }
+        }
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    }
+    ctx.label_secondary(ui, tl!("Once you set a size or a colour, every cursor in MaewPDF uses it. Outside MaewPDF, the cursor is Windows' own."), t);
 }
 
 #[derive(Clone, Copy, Default)]

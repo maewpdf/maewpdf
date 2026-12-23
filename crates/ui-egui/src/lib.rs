@@ -237,6 +237,7 @@ use persist::recovery;
 pub use persist::units;
 #[cfg(not(target_arch = "wasm32"))]
 pub use persist::window_state;
+pub use platform::cursor_style;
 use platform::drag_pointer;
 use platform::file_filter;
 #[cfg(not(target_arch = "wasm32"))]
@@ -561,9 +562,13 @@ pub struct PdfCraftApp {
     /// Thai edition: show the editing tips with the first document until they have been shown. The
     /// desktop app sets it; tests and embedders start without it.
     pub offer_editing_tips: bool,
-    /// Thai edition: the page tools' crosshair is drawn by the app, black with a white edge,
-    /// instead of the system's (`app::crosshair`). Off until the desktop app turns it on.
+    /// Thai edition: cursors are drawn by the app once the user has set their size or colour
+    /// (`app::crosshair`). Off until the desktop app turns it on.
     pub own_crosshair: bool,
+    /// Thai edition: the size and colour of those cursors, kept across launches.
+    pub cursor_style: cursor_style::CursorStyle,
+    /// Thai edition: whether the bar telling about them has shown, kept across launches.
+    pub cursor_news: cursor_style::CursorNews,
     pub(crate) updates: updates::Updates,
     /// Lists the Print dialog's printers in the background (the desktop app sets it; see
     /// [`PrinterSource`]).

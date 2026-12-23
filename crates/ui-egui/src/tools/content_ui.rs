@@ -725,7 +725,7 @@ pub(crate) fn paint_offset(painter: &egui::Painter, xf: &PageXform, at: Pos2, d:
     }
     let text = format!("\u{394}X: {dx:.0} pt\n\u{394}Y: {dy:.0} pt");
     let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
-    let rect = Rect::from_min_size(at + egui::vec2(16.0, 16.0), galley.size() + egui::vec2(12.0, 8.0));
+    let rect = Rect::from_min_size(at + crate::widgets::beside_pointer(painter.ctx(), egui::vec2(16.0, 16.0)), galley.size() + egui::vec2(12.0, 8.0));
     painter.rect_filled(rect, CornerRadius::same(3), Color32::from_rgba_unmultiplied(40, 40, 40, 230));
     painter.galley(rect.min + egui::vec2(6.0, 4.0), galley, Color32::WHITE);
 }

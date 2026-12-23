@@ -38,6 +38,8 @@
 //!   for this session without changing the saved preference. `ui.state.default_mode` reports it.
 //!   `theme=light|dark|system` changes the saved theme preference; `ui.state.theme_preference`
 //!   reports the choice and `ui.state.theme` reports the resolved light/dark colours.
+//!   `cursor-size=system|50..400` and `cursor-colour=system|#RRGGBB` set the page cursor (Thai edition);
+//!   `ui.state.cursor_style` reports them.
 //!   `comment-tool-pinned=true|false` remembers the annotation quick bar's pin across restarts;
 //!   `hotbar-tools` accepts comma-separated command IDs (empty clears the bar), and
 //!   `hotbar-side=float|left|right|top|bottom` floats or docks the customizable hotbar;

@@ -105,6 +105,7 @@ impl PdfCraftApp {
             "pinned_folders_collapsed": self.pinned.collapsed,
             "theme": self.theme_preference,
             "scroll_speed": self.scroll_speed,
+            "cursor_style": self.cursor_style,
             "invert_middle_drag": self.invert_middle_drag,
             "animation_effects": self.animation_effects,
             "default_mode": self.default_mode,
@@ -196,6 +197,7 @@ impl PdfCraftApp {
         v["show_smart_guides"] = self.show_smart_guides.into();
         v["snap_to_guides"] = self.snap_to_guides.into();
         v["editing_tips_shown"] = self.editing_tips_shown.into();
+        v["cursor_news_seen"] = (self.cursor_news != cursor_style::CursorNews::Due).into();
         v["hotbar"] = serde_json::to_value(&self.hotbar).unwrap_or_default();
         v["comment_tool_pinned"] = serde_json::Value::Bool(self.comment_prefs.pinned);
         v["show_secured_notice"] = serde_json::Value::Bool(self.show_secured_notice);
@@ -303,6 +305,9 @@ impl PdfCraftApp {
         }
         if let Ok(speed) = serde_json::from_value::<scroll_speed::ScrollSpeed>(v["scroll_speed"].clone()) {
             self.scroll_speed = speed;
+        }
+        if let Ok(style) = serde_json::from_value::<cursor_style::CursorStyle>(v["cursor_style"].clone()) {
+            self.cursor_style = style.in_range();
         }
         if let Some(invert) = v["invert_middle_drag"].as_bool() {
             self.invert_middle_drag = invert;
@@ -446,6 +451,9 @@ impl PdfCraftApp {
         }
         if let Some(shown) = v["editing_tips_shown"].as_bool() {
             self.editing_tips_shown = shown;
+        }
+        if v["cursor_news_seen"].as_bool() == Some(true) {
+            self.cursor_news = cursor_style::CursorNews::Seen;
         }
         self.update_attempt = v["update_attempt"].as_str().filter(|s| s.len() <= 64).map(str::to_owned);
         self.update_asked_on = v["update_asked_on"].as_str().filter(|s| s.len() <= 16).unwrap_or_default().to_owned();

@@ -126,7 +126,11 @@ pub fn resize_pages(doc: &mut Document, pages: &[usize], size: PageSize) -> Resu
         let old_boxes: Vec<(&[u8], Option<[f64; 4]>)> =
             [&b"BleedBox"[..], b"TrimBox", b"ArtBox"].into_iter().map(|k| (k, rect_of(doc, page.dict.get(k)))).collect();
         let annots = page_dict.get(b"Annots").cloned();
+        let resources = scaled_patterns(doc, page.dict.get(b"Resources"), fit);
         doc.update_dict(page.obj, |d| {
+            if let Some(r) = resources {
+                d.set(b"Resources".to_vec(), Object::Dict(r));
+            }
             d.set(b"Contents".to_vec(), Object::Array(new_list));
             d.set(b"MediaBox".to_vec(), real_array(&media));
             d.remove(b"CropBox");
@@ -145,6 +149,42 @@ pub fn resize_pages(doc: &mut Document, pages: &[usize], size: PageSize) -> Resu
         }
     }
     Ok(())
+}
+
+/// The page's resources with its patterns moved by `fit`, or `None` when it has none. A pattern's
+/// `/Matrix` maps to the page's own space, not to the one a `cm` sets (ISO 32000-2 §8.7.2), so the
+/// scale in the content does not reach it: a gradient kept its old size and place, and the resized
+/// shape showed another part of it. The patterns are copied, since other pages may use them.
+fn scaled_patterns(doc: &mut Document, resources: Option<&Object>, fit: Fit) -> Option<crate::Dict> {
+    let mut resources = doc.resolve(resources?).as_dict().cloned()?;
+    let mut patterns = doc.resolve(resources.get(b"Pattern")?).as_dict().cloned()?;
+    let names: Vec<Vec<u8>> = patterns.iter().map(|(name, _)| name.to_vec()).collect();
+    let mut changed = false;
+    for name in names {
+        let Some(mut pattern) = patterns.get(&name).map(|p| Object::clone(&doc.resolve(p))) else { continue };
+        let d = match &mut pattern {
+            Object::Dict(d) => d,
+            Object::Stream(s) => &mut s.dict,
+            _ => continue,
+        };
+        let m = match d.get(b"Matrix") {
+            None => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            Some(o) => match numbers(doc, o).and_then(|v| <[f64; 6]>::try_from(v).ok()) {
+                Some(m) => m,
+                None => continue,
+            },
+        };
+        let (x, y) = fit.point(m[4], m[5]);
+        d.set(b"Matrix".to_vec(), real_array(&[m[0] * fit.k, m[1] * fit.k, m[2] * fit.k, m[3] * fit.k, x, y]));
+        let copy = doc.add(pattern);
+        patterns.set(name, Object::Ref(copy));
+        changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    resources.set(b"Pattern".to_vec(), Object::Dict(patterns));
+    Some(resources)
 }
 
 /// 1-based number of the page `obj`, for messages.

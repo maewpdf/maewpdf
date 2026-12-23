@@ -3,6 +3,7 @@
 use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, vec2};
 
 use crate::PdfCraftApp;
+use crate::cursor_style::SystemColour;
 use crate::theme::{self, Tokens};
 
 pub(super) mod icon_data;
@@ -21,26 +22,48 @@ const DIALOG_PAD_Y: i8 = 16;
 /// The mouse cursor's size in physical pixels where the system doesn't say (Windows' default).
 const DEFAULT_CURSOR_PX: u32 = 32;
 
-/// The system mouse cursor's size in physical pixels: Windows' Settings ▸ Accessibility ▸ Mouse
-/// pointer ▸ Size, read once (a size changed while the app runs is seen after a restart).
-fn cursor_px() -> u32 {
-    static SIZE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *SIZE.get_or_init(|| system_cursor_px().filter(|px| (16..=512).contains(px)).unwrap_or(DEFAULT_CURSOR_PX))
-}
-
-/// `HKCU\Control Panel\Cursors\CursorBaseSize`; `None` when missing or not a number.
+/// The system mouse cursor's size in physical pixels and its colour: Windows' Settings ▸
+/// Accessibility ▸ Mouse pointer, read again at most once a second, so a change shows without a
+/// restart.
 #[cfg(target_os = "windows")]
-fn system_cursor_px() -> Option<u32> {
-    use winsafe::{HKEY, RegistryValue, co::RRF};
-    match HKEY::CURRENT_USER.RegGetValue(Some("Control Panel\\Cursors"), Some("CursorBaseSize"), RRF::RT_REG_DWORD).ok()? {
-        RegistryValue::Dword(v) => Some(v),
-        _ => None,
+fn system_cursor() -> (u32, SystemColour) {
+    use std::time::{Duration, Instant};
+    static CURSOR: std::sync::Mutex<Option<(Instant, (u32, SystemColour))>> = std::sync::Mutex::new(None);
+    let mut cursor = CURSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match *cursor {
+        Some((read, found)) if read.elapsed() < Duration::from_secs(1) => found,
+        _ => {
+            let px = registry_number("Control Panel\\Cursors", "CursorBaseSize").filter(|px| (16..=512).contains(px)).unwrap_or(DEFAULT_CURSOR_PX);
+            let accessibility = |name| registry_number("Software\\Microsoft\\Accessibility", name);
+            let found = (px, SystemColour::from_registry(accessibility("CursorType"), accessibility("CursorColor")));
+            *cursor = Some((Instant::now(), found));
+            found
+        }
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn system_cursor_px() -> Option<u32> {
-    None
+fn system_cursor() -> (u32, SystemColour) {
+    (DEFAULT_CURSOR_PX, SystemColour::default())
+}
+
+fn cursor_px() -> u32 {
+    system_cursor().0
+}
+
+/// The colour of the system's own cursors.
+pub(crate) fn pointer_colour() -> SystemColour {
+    system_cursor().1
+}
+
+/// The number `name` under `HKCU\key`; `None` when missing or not a number.
+#[cfg(target_os = "windows")]
+fn registry_number(key: &str, name: &str) -> Option<u32> {
+    use winsafe::{HKEY, RegistryValue, co::RRF};
+    match HKEY::CURRENT_USER.RegGetValue(Some(key), Some(name), RRF::RT_REG_DWORD).ok()? {
+        RegistryValue::Dword(v) => Some(v),
+        _ => None,
+    }
 }
 
 /// How far below the pointer's tip a tooltip opens, in points: past the cursor, which hangs down
@@ -53,7 +76,33 @@ fn pointer_clearance(cursor_px: u32, pixels_per_point: f32) -> f32 {
 
 /// How far right of the pointer's tip the cursor reaches, in points (for tooltips beside it).
 pub(crate) fn pointer_reach(ctx: &egui::Context) -> f32 {
-    cursor_px() as f32 / ctx.pixels_per_point().max(0.5) * 0.75
+    (cursor_px() as f32 / ctx.pixels_per_point().max(0.5) * 0.75).max(drawn_cursor(ctx).1.x + 5.0)
+}
+
+/// How many times its usual 32 points the system's cursor is: 1 unless the user enlarged it.
+pub(crate) fn pointer_scale(ctx: &egui::Context) -> f32 {
+    (cursor_px() as f32 / ctx.pixels_per_point().max(0.5) / 32.0).clamp(1.0, 4.0)
+}
+
+/// What [`set_drawn_cursor`] keeps: the size of the cursor MaewPDF drew last frame.
+fn drawn_cursor_id() -> egui::Id {
+    egui::Id::unique("maewpdf-drawn-cursor")
+}
+
+/// The cursor MaewPDF draws this frame is `scale` times its usual size and reaches `reach` right
+/// of the pointer and below it, in points; zeros when the system's shows.
+pub(crate) fn set_drawn_cursor(ctx: &egui::Context, scale: f32, reach: egui::Vec2) {
+    ctx.data_mut(|d| d.insert_temp(drawn_cursor_id(), (scale, reach)));
+}
+
+fn drawn_cursor(ctx: &egui::Context) -> (f32, egui::Vec2) {
+    ctx.data(|d| d.get_temp(drawn_cursor_id())).unwrap_or((0.0, egui::Vec2::ZERO))
+}
+
+/// Where a label that goes with the pointer starts, `usual` from it with a cursor of the usual
+/// size: further for a larger one, Windows' or the user's own, which would lie over the text.
+pub(crate) fn beside_pointer(ctx: &egui::Context, usual: egui::Vec2) -> egui::Vec2 {
+    usual * pointer_scale(ctx).max(drawn_cursor(ctx).0)
 }
 
 /// Hover tooltips that open below the pointer, clear of the cursor (Thai edition). egui opens them
@@ -99,7 +148,8 @@ fn describe_for_accessibility(resp: &Response, text: &str) {
 fn show_tip(mut tip: egui::Tooltip<'_>, resp: &Response, text: egui::WidgetText) {
     // Without a pointer (keyboard focus) egui's place under the widget is right.
     if let Some(pointer) = resp.ctx.pointer_hover_pos() {
-        let gap = pointer_clearance(cursor_px(), resp.ctx.pixels_per_point());
+        // Past the cursor MaewPDF draws too, which the user may have made larger than Windows'.
+        let gap = pointer_clearance(cursor_px(), resp.ctx.pixels_per_point()).max(drawn_cursor(&resp.ctx).1.y + 5.0);
         tip.popup = tip.popup.at_position(pointer).align(egui::RectAlign::BOTTOM_START).gap(gap);
     }
     tip.show(|ui| {
@@ -869,6 +919,22 @@ mod tests {
         // Never zero, never absurd, whatever the inputs.
         assert_eq!(pointer_clearance(0, 1.0), 16.0);
         assert_eq!(pointer_clearance(u32::MAX, 0.0), 200.0);
+    }
+
+    /// Labels that go with the pointer start past the cursor MaewPDF draws, at any size the user
+    /// sets: the I-beam reaches 9 points down and the crosshair 11, times that size.
+    #[test]
+    fn labels_beside_the_pointer_clear_a_larger_cursor() {
+        let ctx = egui::Context::default();
+        let system = pointer_scale(&ctx);
+        assert_eq!(beside_pointer(&ctx, vec2(14.0, 16.0)), vec2(14.0, 16.0) * system, "the system's cursor");
+        for scale in [1.0, 2.5, 4.0] {
+            set_drawn_cursor(&ctx, scale, vec2(12.0, 21.0) * scale);
+            assert!(pointer_reach(&ctx) > 12.0 * scale, "at {scale}");
+            assert!(beside_pointer(&ctx, vec2(12.0, 12.0)).y > 11.0 * scale, "at {scale}");
+        }
+        set_drawn_cursor(&ctx, 0.0, egui::Vec2::ZERO);
+        assert_eq!(beside_pointer(&ctx, vec2(14.0, 16.0)), vec2(14.0, 16.0) * system);
     }
 
     #[test]

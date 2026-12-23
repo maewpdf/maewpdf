@@ -173,7 +173,7 @@ fn table_body(ui: &mut egui::Ui, context: TableBody<'_>) {
     if let (Some(dragged), Some(pos)) = (egui::DragAndDrop::payload::<HeadingDrag>(ui.ctx()), ui.ctx().pointer_latest_pos()) {
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("combine-heading-drag")));
         let galley = painter.layout_no_wrap(dragged.0.label().to_owned(), theme::medium(12.5), t.text);
-        let r = Rect::from_min_size(pos + vec2(10.0, 8.0), galley.size() + vec2(16.0, 8.0));
+        let r = Rect::from_min_size(pos + crate::widgets::beside_pointer(ui.ctx(), vec2(10.0, 8.0)), galley.size() + vec2(16.0, 8.0));
         painter.rect(r, CornerRadius::same(4), t.card, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         painter.galley(r.min + vec2(8.0, 4.0), galley, t.text);
     }

@@ -138,8 +138,52 @@ fn the_tips_tabs_show_layout_and_general_tips() {
     h.get_by_label("General").click_accesskit();
     crate::support::settle(&mut h);
     h.get_by_label("Light or dark");
+    h.get_by_label("Cursor size and colour");
     h.get_by_label("Move around the page");
     h.get_by_label("Got it").click();
     crate::support::settle(&mut h);
     assert_eq!(h.state().dialog, None);
+}
+
+/// An update tells about the cursor's size and colour once, above the pages, with a button that
+/// opens Preferences at the setting. A new user has it in the tips, and someone who has set a
+/// cursor knows.
+#[test]
+fn an_update_tells_once_that_the_cursor_can_be_set() {
+    const NEWS: &str = "New: you can set the size and colour of the cursor.";
+    let start = |saved: &str| {
+        let mut h = harness(true, saved);
+        h.state_mut().own_crosshair = true;
+        open(&mut h);
+        h
+    };
+    let updated = r#"{"editing_tips_shown": true}"#;
+    let mut h = start(updated);
+    h.get_by_label(NEWS);
+    // It stays while it is unread, and doesn't come back at the next launch.
+    open(&mut h);
+    h.get_by_label(NEWS);
+    assert!(start(&h.state().persist()).query_by_label(NEWS).is_none(), "shown once across launches");
+    h.get_by_label("Open the setting").click();
+    crate::support::settle(&mut h);
+    assert_eq!(h.state().dialog, Some(Dialog::Preferences));
+    assert!(h.query_by_label(NEWS).is_none());
+    // The scroll glides there.
+    h.run_steps(20);
+    let (section, window) = (h.get_by_label("Cursor in MaewPDF").rect(), egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0)));
+    let ok = h.get_by_label("OK").rect();
+    assert!(window.contains_rect(section) && section.bottom() < ok.top(), "scrolled to the setting: {section:?}, OK at {ok:?}");
+
+    let mut h = start(updated);
+    h.get_by_label("Dismiss").click();
+    crate::support::settle(&mut h);
+    assert!(h.query_by_label(NEWS).is_none(), "closed");
+    assert_eq!(h.state().dialog, None);
+
+    let mut h = start("{}");
+    h.get_by_label("Got it").click();
+    crate::support::settle(&mut h);
+    assert!(h.query_by_label(NEWS).is_none(), "a new user read it in the tips");
+    let set = r#"{"editing_tips_shown": true, "cursor_style": {"percent": 150, "colour": null}}"#;
+    assert!(start(set).query_by_label(NEWS).is_none(), "a cursor is already set");
 }

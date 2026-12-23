@@ -6202,8 +6202,8 @@ milestone = "M8"
 status = "shipped"
 commands = ["protect.remove_hidden"]
 tools = ["doc_hidden_info", "doc_remove_hidden"]
-evidence = ["crates/redact/src/tests.rs::hidden_information_is_counted_and_removed", "crates/ui-egui/tests/it/redact.rs::removing_hidden_information_and_sanitizing", "crates/automation/tests/it/automation.rs::removing_hidden_information_through_tools", "crates/redact/src/tests.rs::removed_links_and_comments_leave_the_structure_tree_and_the_saved_file"]
-notes = "metadata, attachments, comments, form fields (flattened), hidden text, hidden layers, bookmarks, links/actions/scripts (with the structure tree's references to removed links and comments, #2447), private data; overlapping objects and cropped content pending"
+evidence = ["crates/redact/src/tests.rs::hidden_information_is_counted_and_removed", "crates/ui-egui/tests/it/redact.rs::removing_hidden_information_and_sanitizing", "crates/automation/tests/it/automation.rs::removing_hidden_information_through_tools", "crates/redact/src/tests.rs::removed_links_and_comments_leave_the_structure_tree_and_the_saved_file", "crates/redact/src/tests.rs::page_thumbnails_go_with_private_data_and_sanitize"]
+notes = "metadata, attachments, comments, form fields (flattened), hidden text, hidden layers, bookmarks, links/actions/scripts (with the structure tree's references to removed links and comments, #2447), private data (page thumbnails included, #6749); overlapping objects and cropped content pending"
 
 [[feature]]
 id = "protect.sanitize"
@@ -10635,3 +10635,15 @@ commands = ["edit.edit_text"]
 tools = ["text_edit"]
 evidence = ["crates/edit/src/push_tests.rs::a_taller_paragraph_pushes_the_one_below_and_brings_it_back_when_shorter", "crates/edit/src/push_tests.rs::a_push_stops_above_a_rule_and_leaves_what_is_under_it", "crates/edit/src/push_tests.rs::a_push_with_no_room_above_a_rule_or_a_field_moves_nothing", "crates/edit/src/push_tests.rs::a_paragraph_that_pushed_nothing_pulls_nothing_up_when_shorter", "crates/automation/tests/it/automation.rs::text_edit_push_below_moves_the_paragraph_below_with_it", "crates/ui-egui/tests/it/restyle.rs::a_paragraph_made_taller_in_the_app_pushes_the_one_below"]
 notes = "Thai edition: a paragraph edited in Edit text & images that gets taller (more rows, a bigger or taller font) pushes the text, images and added items below it down by as much; one that gets shorter brings back up what it pushed, by no more than that (remembered on the page as /PCPushed), and content it never pushed stays. Lines, filled shapes, comments and fields can't move: the push stops above them, and when what is between doesn't fit above them or above the page's bottom, nothing moves and the app says so. Turned text and turned pages are left alone. Headless: text_edit push_below."
+
+[[feature]]
+id = "misc.prefs-page-cursor"
+title = "Preferences: size and colour of the page cursor"
+area = "N"
+tier = "P2"
+milestone = "M14"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/src/app/crosshair.rs::the_cursor_is_drawn_in_the_size_and_colour_the_user_set", "crates/ui-egui/tests/it/preferences_layout.rs::the_cursor_gets_a_size_and_a_colour_of_the_users_own_and_goes_back_to_windows"]
+notes = "Thai edition: a size (50 to 400 percent) and a colour for the cursors over the window, from Preferences > Appearance. As it comes, every cursor is Windows' own, in its shape, size and colour. Once the user sets a size or a colour, the desktop app draws the arrow, the I-beam, the crosshair, the hands, and the move, resize, copy, help and not-allowed cursors in it, and the one not set follows Windows. An edge, white or black, keeps every colour visible. Outside the window the cursor is always Windows' own. Through the control channel: ui set cursor-size=system|50..400 and cursor-colour=system|#RRGGBB."

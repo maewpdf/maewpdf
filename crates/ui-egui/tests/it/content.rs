@@ -3,7 +3,7 @@
 
 use egui::{Pos2, pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use pdfcraft_ui_egui::{PdfCraftApp, QuickTool};
 
 use crate::gpu;
@@ -1965,6 +1965,48 @@ fn redo_from_the_menu_with_retyping_in_the_box_keeps_the_documents_redo() {
     assert_eq!(h.state().views[0].content.draft.as_ref().map(|d| d.text.as_str()), Some("Reviewed twice"), "Redo from the menu puts it back");
     let s = h.state();
     assert_eq!(s.session.get(s.views[0].id).unwrap().can_redo(), Some("Edit content"), "the document's Redo still waits");
+}
+
+/// The top bar's Undo and Redo, clicked with the mouse while typing in an added text box: the
+/// typing goes and comes back, and no other edit is lost.
+#[test]
+fn the_top_bars_undo_and_redo_work_while_typing_in_a_box() {
+    let mut h = harness();
+    let rect = [40.0, 195.0, 240.0, 210.0];
+    let text = pdfcraft_engine::AddedText { rect, text: "Reviewed".into(), ..Default::default() };
+    assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AddText { page: 0, text }));
+    assert!(h.state_mut().execute("edit.text"));
+    h.run_steps(3);
+    let point = at(&h, 45.0, 195.0);
+    click(&mut h, point);
+    assert_eq!(h.state().views[0].content.draft.as_ref().and_then(|d| d.index), Some(0), "the editor opened on the text");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::End);
+    h.event(egui::Event::Text(" twice".into()));
+    h.run_steps(2);
+    // The words the user sees: the open box's, or the page's once the box is closed.
+    let shown = |h: &Harness<'static, PdfCraftApp>| match h.state().views[0].content.draft.as_ref() {
+        Some(d) => d.text.clone(),
+        None => match added(h).first().map(|a| a.content.clone()) {
+            Some(pdfcraft_engine::AddedContent::Text(t)) => t.text,
+            _ => String::new(),
+        },
+    };
+    assert_eq!(shown(&h), "Reviewed twice");
+    let button = |h: &Harness<'static, PdfCraftApp>, verb: &str| {
+        let all: Vec<_> = h
+            .get_all_by_label_contains(verb)
+            .filter(|n| n.rect().bottom() < 120.0 && !n.accesskit_node().is_disabled())
+            .map(|n| n.rect().center())
+            .collect();
+        assert_eq!(all.len(), 1, "one live {verb} button in the top bar");
+        all[0]
+    };
+    let undo = button(&h, "Undo");
+    click(&mut h, undo);
+    assert_eq!(shown(&h), "Reviewed", "Undo takes back the typing alone");
+    let redo = button(&h, "Redo");
+    click(&mut h, redo);
+    assert_eq!(shown(&h), "Reviewed twice", "Redo puts it back");
 }
 
 /// Undo from the menu with retyping the page doesn't have yet in an added text box: the box takes

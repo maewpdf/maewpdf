@@ -554,7 +554,7 @@ pub(crate) fn tooltip(resp: &egui::Response, form: &[FormField], hover: Option<&
     if let Some(Owner::Field { field, .. }) = hover.map(|h| h.owner)
         && let Some(tip) = form.get(field).and_then(|f| f.tooltip.as_deref()).filter(|t| !t.trim().is_empty())
     {
-        resp.clone().on_hover_text_at_pointer(tip);
+        crate::widgets::Tip::tip(resp.clone(), tip);
     }
 }
 

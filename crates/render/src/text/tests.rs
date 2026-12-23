@@ -3403,8 +3403,13 @@ fn text_outside_the_crop_box_is_clipped() {
 /// base shifted by `mark_dx` points (a mark-positioning offset), words 260 units apart, with a space glyph or
 /// without one.
 fn one_glyph_per_show(text: &str, mark_dx: f32, space_glyphs: bool) -> Pdf {
+    one_glyph_per_show_as(text, mark_dx, space_glyphs, b"a")
+}
+
+/// [`one_glyph_per_show`] with the combining marks drawn as the Helvetica glyph `mark`.
+fn one_glyph_per_show_as(text: &str, mark_dx: f32, space_glyphs: bool, mark: &[u8]) -> Pdf {
     use lopdf::{Document, Object, Stream, dictionary};
-    let is_mark = |c: char| unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM;
+    let is_mark = |c: char| c == '\u{1}' || unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM;
     let mut chars: Vec<char> = Vec::new();
     for c in text.chars() {
         if !chars.contains(&c) {
@@ -3444,7 +3449,7 @@ fn one_glyph_per_show(text: &str, mark_dx: f32, space_glyphs: bool) -> Pdf {
     let mut doc = Document::with_version("1.7");
     let unicode = doc.add_object(Stream::new(dictionary! {}, cmap.into_bytes()));
     let mut differences = vec![Object::Integer(0x21)];
-    differences.extend(chars.iter().map(|_| Object::Name(b"a".to_vec())));
+    differences.extend(chars.iter().map(|&c| Object::Name(if is_mark(c) { mark } else { b"a" }.to_vec())));
     let font = doc.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "FirstChar" => 0x21, "LastChar" => 0x20 + chars.len() as i64,
         "Widths" => widths, "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences }, "ToUnicode" => unicode
@@ -3475,6 +3480,43 @@ fn thai_marks_drawn_one_glyph_at_a_time_keep_their_place_and_words() {
             }
         }
     }
+}
+
+/// A Thai mark that moves the pen nowhere takes the room of its ink past the pen, not half an em: the box of a found
+/// word ending in one reached 10 pt over the next letter, and redacting the word took that letter too.
+#[test]
+fn a_found_word_ending_in_a_thai_mark_stops_at_the_mark() {
+    let pdf = one_glyph_per_show_as("ที่1", 0.0, true, b"period");
+    let text = extract_page(&pdf, 0, &InterpreterSettings::default()).unwrap();
+    assert_eq!(text.plain_text(), "ที่1");
+    let found = text.find("ที่");
+    assert_eq!(found.len(), 1);
+    let rect = text.line_rects(found[0].clone())[0];
+    // The letter ends at 62, where "1" starts; the full stop standing in for the mark inks under 0.2 em (4 pt).
+    assert!((49.9..=50.1).contains(&rect[0]) && (62.0..66.0).contains(&rect[2]), "{rect:?}");
+}
+
+/// The same for a browser's raised tone mark, whose own code reads as nothing: the cluster's `/ActualText` holds it.
+#[test]
+fn a_cluster_whose_raised_mark_has_no_character_stops_at_the_mark() {
+    use lopdf::{Document, Object};
+    let pdf = one_glyph_per_show_as("ที\u{1}น", 0.0, true, b"period");
+    let mut doc = Document::load_mem(pdf.data().as_ref()).unwrap();
+    for object in doc.objects.values_mut() {
+        if let Object::Stream(s) = object
+            && s.content.starts_with(b"BT /F1")
+        {
+            let ops = String::from_utf8(s.content.clone()).unwrap();
+            let last = ops.rfind("BT ").unwrap();
+            s.set_plain_content(format!("/Span << /ActualText <FEFF0E170E350E48> >> BDC\n{}EMC\n{}", &ops[..last], &ops[last..]).into_bytes());
+        }
+    }
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    let text = extract_page(&Pdf::new(std::sync::Arc::new(bytes)).unwrap(), 0, &InterpreterSettings::default()).unwrap();
+    assert_eq!(text.plain_text(), "ที่น");
+    let rect = text.line_rects(text.find("ที่")[0].clone())[0];
+    assert!((62.0..66.0).contains(&rect[2]), "the letter ends at 62: {rect:?}");
 }
 
 /// Combining marks of other left-to-right scripts ride on their base the same way: Devanagari signs (virama,
