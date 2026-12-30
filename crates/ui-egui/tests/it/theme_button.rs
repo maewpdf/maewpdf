@@ -46,7 +46,10 @@ fn a_click_lists_the_themes_and_a_right_click_does_too() {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, pick).click();
         h.run_steps(4);
         assert_eq!(preference(&h), next);
-        assert!(h.query_by_label("Appearance settings…").is_none(), "the menu closes");
+        assert!(h.query_by_label("Appearance settings…").is_some(), "the menu stays open for trying another");
+        h.get_by_label(&format!("Display theme: {pick}")).click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Appearance settings…").is_none(), "the button closes it");
     }
 
     h.get_by_label("Display theme: Use system setting").click_secondary();

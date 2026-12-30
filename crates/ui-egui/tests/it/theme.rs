@@ -29,12 +29,15 @@ fn assert_theme(h: &Harness<'static, PdfCraftApp>, preference: ThemePreference, 
     }
 }
 
-/// The title bar's theme button names the theme and opens the list of them.
+/// The title bar's theme button names the theme and opens the list of them; Esc puts it away.
 fn pick_from_toolbar(h: &mut Harness<'static, PdfCraftApp>, shown: &str, pick: &str) {
     h.get_by_label(&format!("Display theme: {shown}")).click();
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::RadioButton, pick).click();
     h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Appearance settings…").is_none());
 }
 
 fn open_view_menu(h: &mut Harness<'static, PdfCraftApp>) {
@@ -330,9 +333,36 @@ fn the_cat_pattern_is_turned_off_from_the_theme_list() {
     h.get_by_label("Cat pattern in the coloured themes").click();
     h.run_steps(3);
     assert!(!h.state().cat_pattern);
+    h.get_by_label("Cat pattern in the coloured themes");
     assert_theme(&h, ThemePreference::Ginger, ThemeKind::Ginger);
     h.state_mut().run_command("view.cat_pattern");
     assert!(h.state().cat_pattern);
+}
+
+/// The list of themes stays open while one after another is tried; a click elsewhere closes it.
+#[test]
+fn the_theme_list_stays_open_until_a_click_elsewhere() {
+    use egui::accesskit::Role::RadioButton;
+    let mut h = harness();
+    h.get_by_label("Display theme: Use system setting").click();
+    h.run_steps(3);
+    for (pick, preference, kind) in
+        [("Ginger cat", ThemePreference::Ginger, ThemeKind::Ginger), ("Dark gray", ThemePreference::Dark, ThemeKind::Dark)]
+    {
+        h.get_by_role_and_label(RadioButton, pick).click();
+        h.run_steps(3);
+        assert_theme(&h, preference, kind);
+        h.get_by_role_and_label(RadioButton, pick);
+    }
+    let outside = egui::pos2(500.0, 780.0);
+    h.hover_at(outside);
+    h.run_steps(1);
+    h.drag_at(outside);
+    h.run_steps(1);
+    h.drop_at(outside);
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(RadioButton, "Dark gray").is_none());
+    assert_theme(&h, ThemePreference::Dark, ThemeKind::Dark);
 }
 
 /// In a low window the list of themes scrolls, and the choices below it stay on screen.

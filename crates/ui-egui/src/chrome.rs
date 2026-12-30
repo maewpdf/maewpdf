@@ -263,8 +263,12 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     let tip = format!("{}: {label}", tl!("Display theme"));
                     let response = icons::button(ui, icon, button, false, &tip);
                     // Thai edition: a click opens the list of themes; there are too many to cycle.
-                    egui::Popup::menu(&response).id(response.id.with("theme_list")).show(|ui| appearance_menu(app, ui));
-                    egui::Popup::context_menu(&response).id(response.id.with("theme_menu")).show(|ui| appearance_menu(app, ui));
+                    // It stays open while themes are tried, until a click elsewhere.
+                    let stay = egui::PopupCloseBehavior::CloseOnClickOutside;
+                    let list = egui::Popup::menu(&response).id(response.id.with("theme_list")).close_behavior(stay);
+                    list.show(|ui| appearance_menu(app, ui));
+                    let menu = egui::Popup::context_menu(&response).id(response.id.with("theme_menu")).close_behavior(stay);
+                    menu.show(|ui| appearance_menu(app, ui));
                     if icons::button(ui, "circle-help", button, false, tl!("Keyboard shortcuts")).clicked() {
                         app.dialog = Some(Dialog::Shortcuts);
                     }
@@ -292,14 +296,11 @@ fn appearance_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             }
             if ui.add(widgets::radio(app.theme_preference == choice.preference, tl!(choice.label))).clicked() {
                 app.execute(choice.command);
-                ui.close();
             }
         }
     });
     ui.separator();
-    if ui.add(widgets::checkbox(&mut app.cat_pattern, tl!("Cat pattern in the coloured themes"))).clicked() {
-        ui.close();
-    }
+    ui.add(widgets::checkbox(&mut app.cat_pattern, tl!("Cat pattern in the coloured themes")));
     if ui.button(tl!("Appearance settings…")).clicked() {
         app.dialog = Some(Dialog::Preferences);
         ui.close();
