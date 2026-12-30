@@ -225,8 +225,9 @@ fn run(task: ExportTask<'_>, mut sink: impl FnMut(&str, Vec<u8>) -> Result<(), S
 impl PdfCraftApp {
     /// Start exporting the active document with the dialog's settings.
     pub(crate) fn start_export(&mut self, kind: ExportKind) {
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        let Some((_, id)) = self.active_ids() else { return };
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
         let Some((_, id)) = self.active_ids() else { return };

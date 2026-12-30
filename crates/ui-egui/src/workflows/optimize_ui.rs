@@ -394,8 +394,8 @@ impl PdfCraftApp {
 
     /// [`Self::start_optimize`] for document `id`, saving to `destination` if that's known already.
     pub(crate) fn run_optimize(&mut self, id: DocId, kind: OptimizeKind, settings: &Settings, discard: &[Hidden], destination: Option<String>) {
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
         if self.optimize_run.is_some() {

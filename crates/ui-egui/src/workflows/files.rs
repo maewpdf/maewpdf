@@ -700,8 +700,9 @@ impl PdfCraftApp {
     /// Copy the pages typed in Extract pages, else the selected pages (or the current page), into
     /// a new unsaved document tab.
     pub fn extract_selection(&mut self) {
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        let Some((_, id)) = self.active_ids() else { return };
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
         let Some((i, id)) = self.active_ids() else { return };
@@ -862,8 +863,9 @@ impl PdfCraftApp {
     /// Split the active document and write the parts: into a chosen folder (desktop, written on
     /// a later frame once the user has chosen it) or as downloads (web).
     pub fn split_active(&mut self, plan: &SplitPlan) {
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        let Some((_, id)) = self.active_ids() else { return };
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
         let Some((_, id)) = self.active_ids() else { return };
@@ -991,8 +993,9 @@ impl PdfCraftApp {
     /// Export all comments / form data: the format follows the file name's extension.
     /// Export a PDF ▸ Word, HTML or RTF: ask where (`save_override` in tests), then write.
     pub fn export_office_dialog(&mut self, format: pdfcraft_engine::compare::OfficeFormat) {
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        let Some((_, id)) = self.active_ids() else { return };
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
         let Some((_, id)) = self.active_ids() else { return };

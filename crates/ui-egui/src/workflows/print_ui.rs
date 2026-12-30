@@ -181,6 +181,15 @@ impl Drop for WakeOnExit {
 }
 
 impl PdfCraftApp {
+    /// Print as the user asks for it: what is still being typed, in a form field or an open text box,
+    /// goes into the document first, so the preview shows it. Text the document refuses stays open,
+    /// and the dialog doesn't.
+    pub(crate) fn commit_and_open_print(&mut self) {
+        if self.active_ids().is_some_and(|(_, id)| self.commit_typing_in(id)) {
+            self.open_print();
+        }
+    }
+
     /// Open the Print dialog, preselecting the default printer and reading papers in the background.
     pub fn open_print(&mut self) {
         let Some((i, _)) = self.active_ids() else { return };
@@ -628,11 +637,11 @@ impl PdfCraftApp {
         if still_looking(&self.print_draft) || self.print_draft.papers_loading() {
             return false;
         }
-        // What's typed in a form field is part of what's printed (#166).
-        if !self.commit_form_typing() {
+        let Some((_, id)) = self.active_ids() else { return false };
+        // What's typed in a form field (#166) or an open text box is part of what's printed.
+        if !self.commit_typing_in(id) {
             return false;
         }
-        let Some((_, id)) = self.active_ids() else { return false };
         // A form's Will Print script runs first: what it changes is printed.
         if self.session.get(id).is_some_and(|d| d.allows_printing()) {
             let before = self.session.get(id).map(|d| d.edit_generation());

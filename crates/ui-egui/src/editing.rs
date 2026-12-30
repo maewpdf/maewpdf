@@ -1707,6 +1707,93 @@ mod revert_draft_tests {
         }
     }
 
+    fn app_with_an_open_text_box() -> PdfCraftApp {
+        use crate::content_ui::{TextDraft, default_style};
+        let mut app = PdfCraftApp::new();
+        app.open_bytes("source.pdf", None, include_bytes!("../tests/data/form.pdf").to_vec()).unwrap();
+        app.views[0].content.draft = Some(TextDraft {
+            page: 0,
+            index: None,
+            rect: [72.0, 72.0, 272.0, 92.0],
+            text: "Typed".into(),
+            style: default_style(),
+            focus: true,
+            auto: false,
+            selection: None,
+            typing_from: None,
+        });
+        app
+    }
+    fn first_page_says_typed(bytes: Vec<u8>) -> bool {
+        let mut r = pdfcraft_render::PageRenderer::new(std::sync::Arc::new(bytes), Default::default());
+        let q = pdfcraft_render::RenderRequest { page: 0, kind: pdfcraft_render::RequestKind::Text, scale: 1.0, ..Default::default() };
+        r.render(q).text.unwrap().plain_text().contains("Typed")
+    }
+    #[test]
+    fn printing_includes_the_text_box_still_being_typed() {
+        let mut app = app_with_an_open_text_box();
+        let out = std::env::temp_dir().join(format!("pdfcraft-ui-print-typed-{}.pdf", std::process::id()));
+        app.save_override = Some(out.to_string_lossy().into_owned());
+        assert!(app.execute("print.dialog"));
+        assert!(app.views[0].content.draft.is_none(), "the preview shows it too");
+        app.print_draft.printer = None;
+        assert!(app.print_now());
+        let bytes = std::fs::read(&out).expect("a file was printed");
+        let _ = std::fs::remove_file(&out);
+        assert!(first_page_says_typed(bytes), "typed text missing from the print");
+    }
+    #[test]
+    fn extracted_pages_include_the_text_box_still_being_typed() {
+        let mut app = app_with_an_open_text_box();
+        let dir = std::env::temp_dir().join(format!("pdfcraft-ui-extract-typed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.export_dir_override = Some(dir.to_string_lossy().into_owned());
+        app.extract_draft.separate = true;
+        app.extract_selection();
+        let file = std::fs::read_dir(&dir).unwrap().next().expect("a file was extracted").unwrap().path();
+        let bytes = std::fs::read(file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(first_page_says_typed(bytes), "typed text missing from the extracted page");
+    }
+
+    /// Text the document refuses stays in its box, and nothing is printed without it.
+    #[test]
+    fn print_does_not_open_over_a_text_box_the_document_refuses() {
+        let mut app = app_with_an_open_text_box();
+        app.views[0].content.draft.as_mut().unwrap().page = 9;
+        app.execute("print.dialog");
+        assert_ne!(app.dialog, Some(crate::Dialog::Print));
+        assert_eq!(app.views[0].content.draft.as_ref().map(|d| d.text.as_str()), Some("Typed"));
+    }
+
+    /// Everything else that writes a copy of the document applies the open text box first.
+    #[test]
+    fn copies_of_the_document_include_the_text_box_still_being_typed() {
+        use crate::export_ui::ExportKind;
+        use crate::optimize_ui::OptimizeKind;
+        use pdfcraft_engine::{compare::OfficeFormat, optimize::Settings};
+        type Run = fn(&mut PdfCraftApp);
+        let runs: [(&str, Run); 6] = [
+            ("split", |app| app.split_active(&crate::files::SplitPlan::Size(usize::MAX))),
+            ("word", |app| app.export_office_dialog(OfficeFormat::Docx)),
+            ("text", |app| app.start_export(ExportKind::Text)),
+            ("optimize", |app| app.start_optimize(OptimizeKind::Advanced, &Settings::default(), &[])),
+            ("reduced", |app| app.reduce_file_size()),
+            ("scan clean-up", |app| app.start_scan_clean()),
+        ];
+        let dir = std::env::temp_dir().join(format!("pdfcraft-ui-copies-typed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, run) in runs {
+            let mut app = app_with_an_open_text_box();
+            app.export_dir_override = Some(dir.to_string_lossy().into_owned());
+            app.save_override = Some(dir.join("copy.out").to_string_lossy().into_owned());
+            run(&mut app);
+            assert!(app.views[0].content.draft.is_none(), "{name}: the box is still open");
+            assert_eq!(app.session.get(app.views[0].id).unwrap().added().len(), 1, "{name}: the text is in the document");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Revert drops the focus without running the exit of the field that had it: the document
     /// is the saved one again, and nothing changes it after.
     #[test]

@@ -135,7 +135,7 @@ fn summary(r: &ScanCleanReport) -> String {
 impl PdfCraftApp {
     /// Clean up the scans on the pages chosen in the dialog, in the background.
     pub fn start_scan_clean(&mut self) {
-        let Some((vi, id)) = self.active_ids() else { return };
+        let Some((_, id)) = self.active_ids() else { return };
         if self.scan_clean_run.is_some() {
             self.notify_tr("Scanned pages are already being enhanced");
             return;
@@ -145,10 +145,12 @@ impl PdfCraftApp {
             self.notify_tr("Optimization is already running");
             return;
         }
-        // What's typed in a form field is part of the document (#166).
-        if !self.commit_form_typing() {
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
             return;
         }
+        // Read again: the scripts that ran may have changed the tabs.
+        let Some((vi, id)) = self.active_ids() else { return };
         let d = &self.scan_clean_draft;
         let pages: Vec<usize> = match d.pages {
             OcrPages::All => Vec::new(),

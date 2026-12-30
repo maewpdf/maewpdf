@@ -306,10 +306,10 @@ impl PdfCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             // What can't run says so now, not after asking where to save.
-            if !self.commit_form_typing() {
+            let Some((_, id)) = self.active_ids() else { return };
+            if !self.commit_typing_in(id) {
                 return;
             }
-            let Some((_, id)) = self.active_ids() else { return };
             if self.optimize_run.is_some() {
                 self.notify_tr("Optimization is already running");
                 return;
