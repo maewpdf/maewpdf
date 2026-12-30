@@ -130,7 +130,8 @@ const FILE: &[&str] = &[
     "print.dialog",
 ];
 const CREATE: &[&str] = &["create.file", "create.multiple", "create.multiple_separate", "create.images", "create.clipboard"];
-const EXPORT: &[&str] = &["export.docx", "export.pptx", "export.rtf", "export.html", "export.text", SEP, "export.image", "export.all_images"];
+const EXPORT: &[&str] =
+    &["export.docx", "export.pptx", "export.pptx_pictures", "export.rtf", "export.html", "export.text", SEP, "export.image", "export.all_images"];
 const PROTECT: &[&str] = &["protect.password", "protect.remove", "protect.unlock", SEP, "protect.properties"];
 const EDIT: &[&str] = &[
     "edit.undo",
@@ -497,7 +498,7 @@ impl PdfCraftApp {
     fn menu_documents(&self) -> Vec<Document> {
         (0..self.views.len())
             .filter_map(|index| {
-                let name = crate::canvas::tab_label(self, index)?;
+                let name = crate::canvas::tab_file_name(self, index)?;
                 Some(Document::new(CommandRef::with_params(DOCUMENT, serde_json::json!({ "index": index })), name).active(self.active == Some(index)))
             })
             .collect()

@@ -612,6 +612,7 @@ impl PdfCraftApp {
             "edit.remove_links" => self.remove_all_links(),
             "comment.import" => self.import_comments_dialog(),
             "form.import_data" => self.import_data_dialog(),
+            "comment.certified_copy" => self.open_certified_copy(),
             "comment.stamp" => {
                 self.left = crate::LeftPanel::Tool("stamp");
                 self.reveal_tools();
@@ -648,6 +649,7 @@ impl PdfCraftApp {
             }
             "export.docx" => self.export_office_dialog(pdfcraft_engine::compare::OfficeFormat::Docx),
             "export.pptx" => self.export_office_dialog(pdfcraft_engine::compare::OfficeFormat::Pptx),
+            "export.pptx_pictures" => self.export_slides_dialog(),
             "export.html" => self.export_office_dialog(pdfcraft_engine::compare::OfficeFormat::Html),
             "export.rtf" => self.export_office_dialog(pdfcraft_engine::compare::OfficeFormat::Rtf),
             "ocr.enhance_camera" => {

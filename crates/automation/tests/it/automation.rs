@@ -10563,6 +10563,26 @@ fn print_readiness_through_tools() {
     assert!(pdfcraft_automation::tools().iter().any(|t| t.name == "print_readiness" && t.read_only));
 }
 
+/// MaewPDF: the certified copy stamp is one stamp on the page, undone in one step, and drawn.
+#[test]
+fn a_certified_copy_stamp_goes_on_the_page() {
+    if !pdfcraft_engine::FontFamily::bundled().contains(&pdfcraft_engine::FontFamily::Sarabun) {
+        return;
+    }
+    let dir = workdir("certified");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let args = json!({ "doc": doc, "page": 1, "at": [150, 200], "name": "สมหญิง ใจดี", "position": "ครู", "purpose": "สมัครงาน",
+        "signature_text": "Somying", "thai_digits": true, "frame": true });
+    ok(&mut a, "stamp_certified_copy", args);
+    let list = ok(&mut a, "comment_list", json!({ "doc": doc }));
+    assert!(list.to_string().contains("สำเนาถูกต้อง"), "{list}");
+    ok(&mut a, "edit_undo", json!({ "doc": doc }));
+    assert!(!ok(&mut a, "comment_list", json!({ "doc": doc })).to_string().contains("สำเนาถูกต้อง"));
+    let both = json!({ "doc": doc, "page": 1, "at": [9, 9], "signature_text": "x", "signature_path": "a.pdf" });
+    assert!(a.call("stamp_certified_copy", &both).is_err());
+}
+
 #[test]
 fn exporting_to_word_html_and_rtf() {
     let dir = workdir("office");
@@ -10585,6 +10605,13 @@ fn exporting_to_word_html_and_rtf() {
     );
     assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "bad.html", "html_mode": "compact" })).is_err());
     assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "bad.docx", "html_mode": "simple" })).is_err());
+    // MaewPDF: every page a picture on a slide of its own.
+    let r = ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": "pictures.pptx", "pptx_mode": "pictures", "dpi": 72 }));
+    assert_eq!((&r["slides"], &r["format"]), (&json!(3), &json!("pptx")));
+    let deck = std::fs::read(dir.join("pictures.pptx")).unwrap();
+    assert!(deck.starts_with(b"PK") && deck.windows(20).any(|w| w == b"ppt/media/image3.png"));
+    assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "bad.docx", "pptx_mode": "pictures" })).is_err());
+    assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "bad.pptx", "pptx_mode": "pictures", "dpi": 5000 })).is_err());
     assert!(std::fs::read(dir.join("a.docx")).unwrap().starts_with(b"PK"));
     assert!(std::fs::read(dir.join("a.pptx")).unwrap().starts_with(b"PK"));
     assert!(std::fs::read_to_string(dir.join("a.rtf")).unwrap().contains("Page 2"));

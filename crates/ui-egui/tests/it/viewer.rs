@@ -1211,7 +1211,7 @@ fn fit_visible_zooms_to_the_content_width() {
 }
 
 #[test]
-fn tab_and_window_show_the_document_title_when_asked() {
+fn the_window_shows_the_document_title_when_asked_and_the_tab_the_file_name() {
     use pdfcraft_engine::Edit;
     let mut h = harness();
     h.run_steps(2);
@@ -1227,6 +1227,11 @@ fn tab_and_window_show_the_document_title_when_asked() {
     h.run_steps(2);
     // The edits are unsaved, so the title says so (#3640).
     assert_eq!(h.state().window_title, "Quarterly report • — MaewPDF");
+    // MaewPDF: the tab keeps the file's name, and says the title when pointed at.
+    assert!(h.query_by_label_contains("Quarterly report").is_none());
+    let tab = h.get_all_by_label_contains("b.pdf").next().expect("the tab").rect().center();
+    h.hover_at(tab);
+    h.run_steps(60);
     h.get_by_label_contains("Quarterly report");
 }
 

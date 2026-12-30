@@ -20,6 +20,17 @@ const MAX_IMAGE_WORKERS: usize = 8;
 /// on fewer workers; a page over the cap still exports, on one worker, as it did before.
 const IMAGE_MEMORY: f64 = 1024.0 * 1024.0 * 1024.0;
 
+/// A slide's PNG past this size is written as a JPEG instead ([`Exporter::pptx_pictures`]): a page
+/// of text stays well below it, a scan or a photograph goes far past it.
+const LARGE_SLIDE_PNG: usize = 1536 * 1024;
+
+/// The most picture bytes one presentation holds, as it is put together in memory.
+const MAX_PRESENTATION_BYTES: usize = 1024 * 1024 * 1024;
+
+/// The resolution slides are drawn at when nobody asks for another: sharp on a 4K projector
+/// for an A4 page, and a few hundred kilobytes a page.
+pub const SLIDE_DPI: f64 = 200.0;
+
 /// Page `page` drawn at `dpi` and encoded as `format`, saying it was drawn at `used` dpi.
 fn draw_image(renderer: &mut PageRenderer, page: usize, dpi: f64, format: ImageFormat, used: f64) -> Result<Vec<u8>, String> {
     let r = renderer.render(RenderRequest { page, scale: (dpi.clamp(18.0, 1200.0) / 72.0) as f32, ..Default::default() });
@@ -259,6 +270,57 @@ impl Exporter {
             }
             result
         })
+    }
+
+    /// Pages `pages` as a PowerPoint presentation whose slides are pictures of the pages, drawn at
+    /// `dpi` (MaewPDF): what the PDF shows is what the slide shows, fonts, drawings and all, and
+    /// nothing on it can be edited. A page is a PNG, sharp at the edges of its letters, unless that
+    /// is large, as a scan's or a photograph's is: then a JPEG. `progress` is told how many pages
+    /// are drawn.
+    pub fn pptx_pictures(&mut self, pages: &[usize], dpi: f64, title: &str, mut progress: impl FnMut(usize)) -> Result<Vec<u8>, String> {
+        let sizes: Vec<(f64, f64)> = pages.iter().map(|p| self.sizes.get(*p).map_or((0.0, 0.0), |(w, h)| (f64::from(*w), f64::from(*h)))).collect();
+        let mut total = 0usize;
+        let mut room = move |bytes: usize| {
+            total = total.saturating_add(bytes);
+            if total > MAX_PRESENTATION_BYTES {
+                Err("the pictures are too large for one presentation: export fewer pages".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+        // Large PNGs are dropped as they come, so a long scan never holds them all at once.
+        let mut drawn: Vec<Option<(&'static str, Vec<u8>)>> = Vec::with_capacity(pages.len());
+        let mut done = 0;
+        self.images(pages, dpi, ImageFormat::Png, |_, bytes| {
+            if bytes.len() > LARGE_SLIDE_PNG {
+                drawn.push(None);
+            } else {
+                room(bytes.len())?;
+                drawn.push(Some(("png", bytes)));
+                done += 1;
+                progress(done);
+            }
+            Ok(())
+        })?;
+        let large: Vec<usize> = pages.iter().zip(&drawn).filter(|(_, d)| d.is_none()).map(|(p, _)| *p).collect();
+        let mut photos = Vec::with_capacity(large.len());
+        self.images(&large, dpi, ImageFormat::Jpeg { quality: 90 }, |_, bytes| {
+            room(bytes.len())?;
+            photos.push(bytes);
+            done += 1;
+            progress(done);
+            Ok(())
+        })?;
+        let mut photos = photos.into_iter();
+        let slides: Vec<pdfcraft_export::PageImage> = drawn
+            .into_iter()
+            .zip(sizes)
+            .filter_map(|(d, (width, height))| {
+                let (ext, bytes) = d.or_else(|| photos.next().map(|b| ("jpg", b)))?;
+                Some(pdfcraft_export::PageImage { width, height, ext, bytes })
+            })
+            .collect();
+        Ok(pdfcraft_export::pptx_pictures(&slides, title))
     }
 
     /// How many pages [`Exporter::images`] draws at once: one per core but one, up to

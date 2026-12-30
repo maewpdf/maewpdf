@@ -13,6 +13,24 @@ impl Automation {
             (_, "rich") => format,
             (_, _) => return Err(ToolError::InvalidArgs("html_mode is only available for HTML exports (rich or simple)".into())),
         };
+        // MaewPDF: slides that are pictures of the pages.
+        match (format, a.opt_str("pptx_mode")?.unwrap_or("text")) {
+            (_, "text") => {}
+            (pdfcraft_engine::compare::OfficeFormat::Pptx, "pictures") => {
+                let doc = self.doc_to_copy(a)?;
+                let dpi = a.opt_num("dpi")?.unwrap_or(pdfcraft_engine::export::SLIDE_DPI);
+                if !(36.0..=600.0).contains(&dpi) {
+                    return Err(ToolError::InvalidArgs("dpi must be 36 to 600".into()));
+                }
+                let title = doc.info.title.clone().unwrap_or_else(|| doc.name.trim_end_matches(".pdf").to_string());
+                let mut exporter = pdfcraft_engine::export::Exporter::new(doc);
+                let pages: Vec<usize> = (0..doc.info.pages.len()).collect();
+                let bytes = exporter.pptx_pictures(&pages, dpi, &title, |_| {}).map_err(failed)?;
+                write_atomic(&path, &bytes)?;
+                return Ok(json!({ "path": path.to_string_lossy(), "bytes": bytes.len(), "format": "pptx", "slides": pages.len() }));
+            }
+            _ => return Err(ToolError::InvalidArgs("pptx_mode is text or pictures, and pictures is only available for .pptx".into())),
+        }
         let export = self.doc_to_copy(a)?.export_office_checked(format);
         write_atomic(&path, &export.bytes)?;
         // Text left out to keep a hostile page bounded is said, not silent (#3120).

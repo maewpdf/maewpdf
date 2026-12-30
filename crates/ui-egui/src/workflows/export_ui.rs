@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 use egui::{Align, Layout};
 use pdfcraft_engine::export::{ExportSource, Exporter, ImageFormat};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::file_filter::AddFilterAnyCase as _;
+
 use crate::marks_ui::PageRange;
 use crate::theme::{self, Tokens};
 use crate::{PdfCraftApp, widgets};
@@ -283,6 +286,81 @@ impl PdfCraftApp {
             if let Ok(mut s) = status.lock() {
                 *s = Some((0, 0, Some(msg)));
             }
+            self.export_status = Some(status);
+        }
+    }
+
+    /// Export a PDF ▸ PowerPoint, pages as pictures (MaewPDF): ask where (`save_override` in tests),
+    /// then draw every page and write the presentation. One step for the user: no image files are
+    /// left behind.
+    pub(crate) fn export_slides_dialog(&mut self) {
+        let Some((_, id)) = self.active_ids() else { return };
+        // What's typed in a form field or an open text box is part of the document (#166).
+        if !self.commit_typing_in(id) {
+            return;
+        }
+        let Some((_, id)) = self.active_ids() else { return };
+        if !self.may_copy(id) {
+            return;
+        }
+        let Some(doc) = self.session.get(id) else { return };
+        let src = doc.export_source();
+        let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
+        let title = doc.info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| stem.clone());
+        let pages: Vec<usize> = (0..src.pages).collect();
+        let total = pages.len();
+        let status: ExportStatus = Arc::new(Mutex::new(Some((0, total, None))));
+        let lang = crate::i18n::current();
+        let st = status.clone();
+        // Runs on a worker thread on the desktop: messages are drawn in the UI's language.
+        let work = move |write: &dyn Fn(&[u8]) -> Result<String, String>| {
+            crate::i18n::set_current(lang);
+            let set = |done: usize, msg: Option<String>| {
+                if let Ok(mut s) = st.lock() {
+                    *s = Some((done, total, msg));
+                }
+            };
+            let made = Exporter::from_source(src).pptx_pictures(&pages, pdfcraft_engine::export::SLIDE_DPI, &title, |done| set(done, None));
+            let msg = match made.and_then(|bytes| write(&bytes)) {
+                Ok(path) => crate::i18n::fmt(tl!("Exported to {path}"), &[("path", &path)]),
+                Err(e) => crate::i18n::fmt(tl!("Export stopped: {e}"), &[("e", &e)]),
+            };
+            set(total, Some(msg));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let folder = self.session.get(id).and_then(|d| d.path.clone());
+            let start = move |app: &mut Self, path: std::path::PathBuf, inline: bool| {
+                let run = move || {
+                    work(&|bytes| {
+                        let shown = path.display().to_string();
+                        crate::editing::write_atomically(&path.to_string_lossy(), bytes).map(|()| shown.clone()).map_err(|e| format!("{shown}: {e}"))
+                    });
+                };
+                if inline {
+                    run(); // tests and automation: synchronous
+                } else if let Err(e) = std::thread::Builder::new().name("pdfcraft-export".into()).spawn(run) {
+                    app.notify_fmt("Export stopped: {e}", &[("e", &e.to_string())]);
+                    return;
+                }
+                app.export_status = Some(status);
+            };
+            match self.save_override.clone() {
+                Some(p) => start(self, p.into(), true),
+                None => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title(tl!("Export").to_string())
+                        .add_filter_any_case("PPTX", &["pptx"])
+                        .set_file_name(format!("{stem}.pptx"));
+                    let dialog = crate::editing::in_document_folder(dialog, folder.as_deref());
+                    self.ask_one(crate::pickers::Ask::Save(dialog), None, move |app, path| start(app, path, false));
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let name = format!("{stem}.pptx");
+            work(&|bytes| crate::editing::download(&name, bytes).map(|()| name.clone()));
             self.export_status = Some(status);
         }
     }

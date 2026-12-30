@@ -231,31 +231,87 @@ pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
             }
         }
 
-        let slide_xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+        let slide_xml = slide(&shapes);
+        let pictures: Vec<(&str, &str)> =
+            slide_media_rels.iter().filter_map(|(r_id, index)| Some((r_id.as_str(), global_media.get(index.checked_sub(1)?)?.0.as_str()))).collect();
+        let slide_rels = slide_relationships(&pictures);
+
+        slides.push((slide_xml, slide_rels));
+    }
+    let media: Vec<(String, &[u8])> = global_media.iter().map(|(name, im)| (name.clone(), &im.bytes[..])).collect();
+    package(&slides, &media, (sw, sh), title)
+}
+
+/// A page as a picture, for [`pptx_pictures`]: its size in points and the encoded image.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageImage {
+    pub width: f64,
+    pub height: f64,
+    /// `png` or `jpg`.
+    pub ext: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// A PowerPoint presentation whose slides are pictures of the pages, one page filling one slide
+/// (MaewPDF): it looks exactly like the PDF, and its text can't be edited. A presentation has one
+/// slide size, the first page's; a page of another shape is fitted into it whole, centred.
+///
+/// Without pages it holds one blank slide, as [`pptx`] does.
+pub fn pptx_pictures(pages: &[PageImage], title: &str) -> Vec<u8> {
+    let (sw, sh) = pages.first().map_or((9144000, 6858000), |p| (emu(p.width, 720.0), emu(p.height, 540.0)));
+    let mut slides = Vec::with_capacity(pages.len().max(1));
+    let mut media: Vec<(String, &[u8])> = Vec::with_capacity(pages.len());
+    for (i, p) in pages.iter().enumerate() {
+        let number = i + 1;
+        let name = format!("image{number}.{}", p.ext);
+        let (w, h) = (if p.width > 0.0 { p.width } else { 1.0 }, if p.height > 0.0 { p.height } else { 1.0 });
+        let k = (sw as f64 / w).min(sh as f64 / h);
+        // Within the slide, so the casts can't overflow (and a NaN is 0).
+        let (cx, cy) = (((w * k).round() as i64).clamp(1, sw), ((h * k).round() as i64).clamp(1, sh));
+        let (x, y) = ((sw - cx) / 2, (sh - cy) / 2);
+        let picture = format!(
+            "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Page {number}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+<p:blipFill><a:blip r:embed=\"rIdImg1\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+<p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
+        );
+        slides.push((slide(&picture), slide_relationships(&[("rIdImg1", &name)])));
+        media.push((name, &p.bytes));
+    }
+    if slides.is_empty() {
+        slides.push((slide(""), slide_relationships(&[])));
+    }
+    package(&slides, &media, (sw, sh), title)
+}
+
+/// A slide's XML around its `shapes`.
+fn slide(shapes: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
 <p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
 xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree>\
 <p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
 <p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>\
 {shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
-        );
+    )
+}
 
-        let mut slide_rels = String::from(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+/// A slide's relationships: its layout, and its pictures (relationship id, file in `ppt/media`).
+fn slide_relationships(pictures: &[(&str, &str)]) -> String {
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rIdLayout\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>",
-        );
-        for (r_id, global_idx) in &slide_media_rels {
-            if let Some((name, _)) = global_media.get(*global_idx - 1) {
-                slide_rels.push_str(&format!(
-                    "<Relationship Id=\"{r_id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{name}\"/>"
-                ));
-            }
-        }
-        slide_rels.push_str("</Relationships>");
-
-        slides.push((slide_xml, slide_rels));
+    );
+    for (id, name) in pictures {
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{name}\"/>"
+        ));
     }
+    rels.push_str("</Relationships>");
+    rels
+}
 
+/// The `.pptx` file: `slides` (XML and relationships), the pictures they use and the slide size.
+fn package(slides: &[(String, String)], media: &[(String, &[u8])], (sw, sh): (i64, i64), title: &str) -> Vec<u8> {
     let mut types = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>\
@@ -353,8 +409,8 @@ xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" type=\"blank\"
         z.add(&format!("ppt/slides/slide{num}.xml"), s_xml.as_bytes(), true);
         z.add(&format!("ppt/slides/_rels/slide{num}.xml.rels"), s_rels.as_bytes(), true);
     }
-    for (name, im) in &global_media {
-        z.add(&format!("ppt/media/{name}"), &im.bytes, false);
+    for (name, bytes) in media {
+        z.add(&format!("ppt/media/{name}"), bytes, false);
     }
     z.finish()
 }

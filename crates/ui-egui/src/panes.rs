@@ -606,7 +606,7 @@ fn pane(app: &mut PdfCraftApp, ui: &mut egui::Ui, rect: Rect, place: Place, fron
         let band = Rect::from_min_size(rect.min, vec2(rect.width(), PANE_STRIP));
         child.painter().rect_filled(band, 0.0, t.titlebar);
         child.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, t.divider));
-        if let Some(name) = front.filter(|&i| i < app.views.len()).and_then(|i| crate::canvas::tab_label(app, i)) {
+        if let Some(name) = front.filter(|&i| i < app.views.len()).and_then(|i| crate::canvas::tab_file_name(app, i)) {
             child.painter().text(
                 band.left_center() + vec2(12.0, 0.0),
                 egui::Align2::LEFT_CENTER,

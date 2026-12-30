@@ -418,3 +418,35 @@ fn pptx_opens_in_libreoffice() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn picture_slides_hold_one_page_each_whole_and_centred() {
+    let page = |width, height, ext, bytes: &[u8]| PageImage { width, height, ext, bytes: bytes.to_vec() };
+    let file = pptx_pictures(&[page(720.0, 540.0, "png", b"first"), page(270.0, 540.0, "jpg", b"second")], "A & B");
+    let pres = part(&file, "ppt/presentation.xml");
+    assert!(pres.contains("<p:sldSz cx=\"9144000\" cy=\"6858000\"/>"), "{pres}");
+    let first = part(&file, "ppt/slides/slide1.xml");
+    assert!(
+        first.contains("<a:off x=\"0\" y=\"0\"/><a:ext cx=\"9144000\" cy=\"6858000\"/></a:xfrm><a:prstGeom"),
+        "the first page fills its slide: {first}"
+    );
+    assert!(!first.contains("<a:t>"), "nothing but the picture");
+    // A narrow page keeps its shape, in the middle.
+    let second = part(&file, "ppt/slides/slide2.xml");
+    assert!(second.contains("<a:off x=\"2857500\" y=\"0\"/><a:ext cx=\"3429000\" cy=\"6858000\"/>"), "{second}");
+    assert!(part(&file, "ppt/slides/_rels/slide2.xml.rels").contains("Target=\"../media/image2.jpg\""));
+    // Pictures are compressed already, so they are stored as they are.
+    assert!(file.windows(5).any(|w| w == b"first"));
+    assert!(part(&file, "docProps/core.xml").contains("A &amp; B"));
+}
+
+#[test]
+fn picture_slides_survive_no_pages_and_hostile_sizes() {
+    let none = pptx_pictures(&[], "");
+    assert!(part(&none, "ppt/slides/slide1.xml").contains("</p:spTree>"));
+    for (width, height) in [(f64::NAN, f64::INFINITY), (0.0, -5.0), (1e300, 1e-300)] {
+        let page = PageImage { width, height, ext: "png", bytes: Vec::new() };
+        let slide = part(&pptx_pictures(&[page.clone(), page], ""), "ppt/slides/slide2.xml");
+        assert!(slide.contains("<p:pic>") && !slide.contains("cx=\"0\" cy=\"0\"/></a:xfrm><a:prstGeom"), "{slide}");
+    }
+}

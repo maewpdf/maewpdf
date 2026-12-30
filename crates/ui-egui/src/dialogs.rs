@@ -428,6 +428,12 @@ fn dialog_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, dialog: Dialog, req: &m
             req.close = save || cancel;
             return false;
         }
+        Dialog::CertifiedCopy => {
+            let (place, cancel) = crate::certified_copy_ui::body(ui, app, &t);
+            // Placing keeps the window open when the stamp can't be made: it says why.
+            req.close = (place && app.start_certified_copy()) || cancel;
+            return false;
+        }
         Dialog::PdfA => {
             req.close = crate::standards_ui::body(ui, app, &t);
             return false;

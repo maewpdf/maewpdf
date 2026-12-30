@@ -86,6 +86,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
                 item("Microsoft Word (.docx)", "file-text", "export.docx", Ready),
                 item("Spreadsheet (.xlsx)", "grid-3x3", "export.xlsx", Planned("M10")),
                 item("Presentation (.pptx)", "presentation", "export.pptx", Ready),
+                item("Presentation, pages as pictures (.pptx)", "presentation", "export.pptx_pictures", Ready),
                 item("Image (PNG)", "image", "export.image", Ready),
                 item("Export all images", "image", "export.all_images", Ready),
                 item("HTML web page", "file-symlink", "export.html", Ready),
@@ -379,7 +380,10 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         hue: PURPLE,
         badge: None,
         availability: Ready,
-        sections: &[ToolSection { title: "Stamps", items: &[item("Stamp palette", "stamp", "comment.stamp", Ready)] }],
+        sections: &[ToolSection {
+            title: "Stamps",
+            items: &[item("Stamp palette", "stamp", "comment.stamp", Ready), item("Certified true copy", "stamp", "comment.certified_copy", Ready)],
+        }],
     },
     ToolGroup {
         id: "certificate",

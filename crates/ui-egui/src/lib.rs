@@ -306,6 +306,7 @@ pub(crate) use state::{ImageClip, PASTE_STEP, TextClip};
 pub use tools::bulk_fields;
 use tools::calc_order_ui;
 use tools::camera_ui;
+use tools::certified_copy_ui;
 pub use tools::comments;
 use tools::content_ui;
 use tools::edit_text_ui;
@@ -873,6 +874,8 @@ pub struct PdfCraftApp {
     pub image_import: Option<create_ui::ImageImport>,
     /// The custom stamp library, and the stamp being created.
     pub custom_stamps: Vec<stamps_ui::CustomStamp>,
+    /// The certified copy stamp: its window, and the stamp being placed (MaewPDF).
+    pub certified_copy: certified_copy_ui::CertifiedCopyDraft,
     pub stamp_draft: stamps_ui::StampDraft,
     /// PDF Optimizer choices.
     pub optimize_draft: OptimizeDraft,

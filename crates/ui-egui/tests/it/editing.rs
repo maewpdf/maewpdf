@@ -559,6 +559,21 @@ fn save_as_to_a_new_file_drops_earlier_revisions() {
     let _ = std::fs::remove_file(out);
 }
 
+/// Export ▸ PowerPoint as pictures (MaewPDF): one command writes the presentation, and only it.
+#[test]
+fn exporting_pictures_to_powerpoint_is_one_step() {
+    let out = temp_path("pictures.pptx");
+    let mut h = organize(2);
+    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    h.state_mut().run_command("export.pptx_pictures");
+    h.run_steps(3);
+    let file = std::fs::read(&out).expect("the presentation");
+    let has = |name: &str| file.windows(name.len()).any(|w| w == name.as_bytes());
+    assert!(has("ppt/slides/slide2.xml") && !has("ppt/slides/slide3.xml") && has("ppt/media/image2.png"));
+    h.get_by_label_contains("Exported to ");
+    let _ = std::fs::remove_file(out);
+}
+
 #[test]
 fn closing_a_dirty_tab_asks_and_cancel_keeps_it() {
     let mut h = organize(2);
@@ -3174,7 +3189,17 @@ fn copying_out_of_a_document_honours_its_security() {
     let mut h = open("pw");
     assert!(!copy(&mut h), "⌘C copies nothing");
     assert_eq!(h.state().toast.as_ref().map(|t| t.0.as_str()), refused);
-    for command in ["edit.snapshot", "export.image", "export.text", "export.docx", "export.pptx", "export.html", "export.rtf", "export.all_images"] {
+    for command in [
+        "edit.snapshot",
+        "export.image",
+        "export.text",
+        "export.docx",
+        "export.pptx",
+        "export.pptx_pictures",
+        "export.html",
+        "export.rtf",
+        "export.all_images",
+    ] {
         h.state_mut().toast = None;
         assert!(!h.state_mut().execute(command), "{command} is refused");
         assert_eq!(h.state().toast.as_ref().map(|t| t.0.as_str()), refused, "{command} says why");

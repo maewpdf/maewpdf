@@ -241,9 +241,11 @@ impl Default for MarksDraft {
     }
 }
 
-const PAGE_FORMATS: [&str; 5] = ["<<1>>", "<<1 of n>>", "<<1/n>>", "<<Page 1>>", "<<Page 1 of n>>"];
+// The last ones are Thai (MaewPDF).
+const PAGE_FORMATS: [&str; 10] =
+    ["<<1>>", "<<1 of n>>", "<<1/n>>", "<<Page 1>>", "<<Page 1 of n>>", "<<๑>>", "<<- ๑ ->>", "<<๑/n>>", "<<หน้า ๑>>", "<<หน้า ๑ จาก n>>"];
 // New formats go last: `date_format` is an index into this list.
-const DATE_FORMATS: [&str; 11] = [
+const DATE_FORMATS: [&str; 17] = [
     "<<m/d/yyyy>>",
     "<<mm/dd/yyyy>>",
     "<<d/m/yyyy>>",
@@ -255,7 +257,19 @@ const DATE_FORMATS: [&str; 11] = [
     "<<dd.mm.yyyy>>",
     "<<d.m.yyyy>>",
     "<<dd.mm.yy>>",
+    "<<dd/mm/bbbb>>",
+    "<<d mmm bbbb>>",
+    "<<d mmmm bbbb>>",
+    "<<๐dd/mm/bbbb>>",
+    "<<๐d mmm bbbb>>",
+    "<<๐d mmmm bbbb>>",
 ];
+
+/// A format as its list names it: its token, or today's date for a Thai one, whose token says
+/// little to a reader.
+fn format_name(token: &str, today: (i64, u32, u32)) -> String {
+    if token.contains("bbbb") { pdfcraft_engine::expand_mark_text(token, 1, 1, today) } else { token.trim_matches(['<', '>']).to_owned() }
+}
 const BOX_NAMES: [&str; 6] =
     ["Left Header Text", "Center Header Text", "Right Header Text", "Left Footer Text", "Center Footer Text", "Right Footer Text"];
 
@@ -461,6 +475,7 @@ fn step_preview(range: &PageRange, shown: usize, count: usize, forward: bool) ->
 
 /// The dialog for `kind`; returns (apply, cancel).
 pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: MarkKind) -> (bool, bool) {
+    let today = app.session.today();
     let Some((i, id)) = app.active_ids() else { return (false, true) };
     let current = app.views[i].current;
     let Some(doc) = app.session.get(id) else { return (false, true) };
@@ -524,26 +539,20 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: M
                 }
             });
             ui.horizontal(|ui| {
-                craft_ui::ComboBox::from_id_salt("hf-page-format").selected_text(PAGE_FORMATS[d.page_format].trim_matches(['<', '>'])).show_ui(
-                    ui,
-                    |ui| {
-                        for (k, f) in PAGE_FORMATS.iter().enumerate() {
-                            ui.selectable_value(&mut d.page_format, k, f.trim_matches(['<', '>']));
-                        }
-                    },
-                );
+                craft_ui::ComboBox::from_id_salt("hf-page-format").selected_text(format_name(PAGE_FORMATS[d.page_format], today)).show_ui(ui, |ui| {
+                    for (k, f) in PAGE_FORMATS.iter().enumerate() {
+                        ui.selectable_value(&mut d.page_format, k, format_name(f, today));
+                    }
+                });
                 if ui.button(tl!("Insert Page Number")).clicked() {
                     d.hf.text[d.focused_box].push_str(PAGE_FORMATS[d.page_format]);
                 }
                 ui.add_space(12.0);
-                craft_ui::ComboBox::from_id_salt("hf-date-format").selected_text(DATE_FORMATS[d.date_format].trim_matches(['<', '>'])).show_ui(
-                    ui,
-                    |ui| {
-                        for (k, f) in DATE_FORMATS.iter().enumerate() {
-                            ui.selectable_value(&mut d.date_format, k, f.trim_matches(['<', '>']));
-                        }
-                    },
-                );
+                craft_ui::ComboBox::from_id_salt("hf-date-format").selected_text(format_name(DATE_FORMATS[d.date_format], today)).show_ui(ui, |ui| {
+                    for (k, f) in DATE_FORMATS.iter().enumerate() {
+                        ui.selectable_value(&mut d.date_format, k, format_name(f, today));
+                    }
+                });
                 if ui.button(tl!("Insert Date")).clicked() {
                     d.hf.text[d.focused_box].push_str(DATE_FORMATS[d.date_format]);
                 }
@@ -678,7 +687,12 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: M
                     if text.trim().is_empty() {
                         continue;
                     }
-                    let shown = text.replace("<<", "").replace(">>", "");
+                    // As the page will have it, except a Bates number, which counts across files.
+                    let shown = if text.contains("<<Bates") {
+                        text.replace("<<", "").replace(">>", "")
+                    } else {
+                        pdfcraft_engine::expand_mark_text(text, hf.start_number, count, today)
+                    };
                     let y = if k < 3 { r.top() + hf.margins[0] as f32 * s } else { r.bottom() - hf.margins[1] as f32 * s };
                     let (x, align) = match k % 3 {
                         0 => (r.left() + hf.margins[2] as f32 * s, egui::Align2::LEFT_CENTER),

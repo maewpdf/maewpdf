@@ -1961,7 +1961,17 @@ fn copy_restricted_documents_refuse_extraction_unless_opened_by_the_owner() {
     assert!(d.allows_printing() && d.allows_modification() && d.allows_assembly(), "only copying is withheld");
     assert_eq!(d.check_copying(), Err(EditError::NotPermitted("copying text and images")));
     assert!(d.page_image_file(0, 0).unwrap_err().contains("don't allow copying"));
-    let extracting = ["edit.snapshot", "export.image", "export.text", "export.docx", "export.pptx", "export.html", "export.rtf", "export.all_images"];
+    let extracting = [
+        "edit.snapshot",
+        "export.image",
+        "export.text",
+        "export.docx",
+        "export.pptx",
+        "export.pptx_pictures",
+        "export.html",
+        "export.rtf",
+        "export.all_images",
+    ];
     let enabled = |s: &Session, id, c| commands::is_enabled(commands::command(c).unwrap(), s, Some(id));
     for c in extracting {
         assert!(!enabled(&s, id, c), "{c} is disabled");
@@ -5099,6 +5109,38 @@ fn pages_export_as_png_jpeg_and_tiff() {
     let compression = tags.get_tag_u32(tiff::tags::Tag::Compression).unwrap();
     let predictor = tags.get_tag_u32(tiff::tags::Tag::Predictor).unwrap();
     assert_eq!((compression, predictor), (5, 1), "LZW, without a predictor");
+}
+
+/// Export ▸ PowerPoint as pictures (MaewPDF): a slide per page, in order, a page of text a PNG
+/// and a page whose PNG would be large a JPEG in its own place.
+#[test]
+fn pages_export_as_a_presentation_of_pictures() {
+    use crate::export::Exporter;
+    let names = |file: &[u8]| {
+        let text = String::from_utf8_lossy(file).into_owned();
+        (1..=9)
+            .filter_map(|i| ["png", "jpg"].iter().find(|e| text.contains(&format!("ppt/media/image{i}.{e}"))).map(|e| format!("{i}.{e}")))
+            .collect::<Vec<_>>()
+    };
+    let (mut s, id) = session_with(3);
+    let mut told = Vec::new();
+    let file = Exporter::new(s.get(id).unwrap()).pptx_pictures(&[0, 1, 2], 100.0, "Deck", |n| told.push(n)).unwrap();
+    assert!(file.starts_with(b"PK"));
+    assert_eq!((names(&file), told), (vec!["1.png".to_string(), "2.png".into(), "3.png".into()], vec![1, 2, 3]));
+    // Noise, as a photograph has, doesn't compress as a PNG.
+    let mut seed = 7u32;
+    let noise = image::RgbImage::from_fn(900, 900, |_, _| {
+        image::Rgb([0u8; 3].map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        }))
+    });
+    let mut photo = Vec::new();
+    noise.write_to(&mut std::io::Cursor::new(&mut photo), image::ImageFormat::Png).unwrap();
+    s.apply(id, Edit::AddImage { page: 1, rect: Some([0.0, 0.0, 200.0, 300.0]), name: "noise.png".into(), bytes: Arc::new(photo) }).unwrap();
+    let file = Exporter::new(s.get(id).unwrap()).pptx_pictures(&[0, 1, 2], 400.0, "Deck", |_| {}).unwrap();
+    assert_eq!(names(&file), ["1.png", "2.jpg", "3.png"]);
+    assert!(Exporter::new(s.get(id).unwrap()).pptx_pictures(&[9], 100.0, "", |_| {}).is_err(), "no such page");
 }
 
 /// Export ▸ Image draws several pages at once: each file is the one exporting that page alone

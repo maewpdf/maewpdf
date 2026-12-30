@@ -201,3 +201,49 @@ fn a_dynamic_custom_stamp_keeps_its_line_and_fills_it_in_when_placed() {
     again.restore(&s.persist());
     assert_eq!(again.custom_stamps[0].line, s.custom_stamps[0].line, "kept with the library");
 }
+
+/// MaewPDF: the certified copy stamp is set up in its window, shown there, placed with a click and
+/// its settings kept.
+#[test]
+fn a_certified_copy_stamp_is_set_up_and_placed() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+        app.set_option("zoom", "100").unwrap();
+        app
+    });
+    h.run_steps(6);
+    assert!(h.state_mut().execute("comment.stamp"));
+    h.run_steps(2);
+    h.get_by_label("Certified true copy…").click();
+    h.run_steps(3);
+    h.get_by_label_contains("No signature is saved yet");
+    h.state_mut().certified_copy.settings.name = "สมหญิง ใจดี".into();
+    h.run_steps(2);
+    if !pdfcraft_engine::FontFamily::bundled().contains(&pdfcraft_engine::FontFamily::Sarabun) {
+        return;
+    }
+    if let Ok(dir) = std::env::var("PDFCRAFT_SHOTS") {
+        let _gpu = crate::gpu();
+        h.render().unwrap().save(format!("{dir}/certified.png")).unwrap();
+    }
+    h.get_by_label("Place on the page").click();
+    h.run_steps(3);
+    assert_eq!(h.state().quick_tool, QuickTool::CertifiedCopy);
+    let p = h.state().views[0].page_screen_rect(0).unwrap().center();
+    h.hover_at(p);
+    h.run_steps(1);
+    h.drag_at(p);
+    h.run_steps(1);
+    h.drop_at(p);
+    h.run_steps(4);
+    let s = h.state();
+    let doc = s.session.get(s.views[0].id).unwrap();
+    let stamps: Vec<_> = doc.info.annotations.iter().filter(|a| a.subtype == "Stamp").collect();
+    assert_eq!(stamps.len(), 1);
+    assert_eq!(s.quick_tool, QuickTool::Select);
+    let mut again = PdfCraftApp::new();
+    again.restore(&s.persist());
+    assert_eq!(again.certified_copy.settings.name, "สมหญิง ใจดี");
+}

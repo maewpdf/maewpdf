@@ -971,6 +971,49 @@ impl Automation {
     }
 }
 
+impl Automation {
+    /// The certified true copy stamp of Thai paperwork (MaewPDF), centred at `at`.
+    pub(crate) fn stamp_certified_copy(&mut self, a: &Args) -> Result<Value> {
+        let page = self.page(a)?;
+        let info = self.doc(a)?.info.pages.get(page).cloned().ok_or_else(|| failed(format!("no page {}", page + 1)))?;
+        let [x, y] = a.need::<2>("at", "a stamp (its centre)")?;
+        let [ux, uy] = to_user(&info, x, y);
+        let text = |key: &str| Ok::<_, ToolError>(a.opt_str(key)?.unwrap_or_default().to_owned());
+        let signature = match (a.opt_str("signature_text")?, a.opt_str("signature_path")?) {
+            (Some(_), Some(_)) => return Err(ToolError::InvalidArgs("pass signature_text or signature_path, not both".into())),
+            (Some(t), None) => Some(
+                pdfcraft_engine::typed_signature_graphic(t)
+                    .ok_or_else(|| ToolError::InvalidArgs("signature_text: the script font has none of these letters; pass signature_path".into()))?,
+            ),
+            (None, Some(p)) => {
+                let bytes = crate::read_input(&self.resolve(p, false)?)?;
+                Some(pdfcraft_engine::SignatureImage::from_bytes(&bytes).map_err(|e| ToolError::InvalidArgs(e.to_string()))?.graphic())
+            }
+            (None, None) => None,
+        };
+        let date = match a.opt_str("date")? {
+            Some(d) => d.to_owned(),
+            None => {
+                let format = if a.opt_bool("thai_digits")?.unwrap_or(false) { "๐d mmmm bbbb" } else { "d mmmm bbbb" };
+                self.session().today_text(Some(format), Some("th")).map_err(ToolError::Failed)?
+            }
+        };
+        let copy = pdfcraft_engine::certified_copy::CertifiedCopy {
+            purpose: text("purpose")?,
+            signature,
+            name: text("name")?,
+            position: text("position")?,
+            date,
+            color: a.opt_str("color")?.map(parse_color).transpose()?.unwrap_or([0.07, 0.24, 0.67]),
+            frame: a.opt_bool("frame")?.unwrap_or(false),
+        };
+        let file = copy.file().map_err(ToolError::InvalidArgs)?;
+        let author = a.opt_str("author")?.unwrap_or(DEFAULT_AUTHOR).to_string();
+        let name = pdfcraft_engine::certified_copy::HEADING.to_owned();
+        self.apply(a, Edit::AddCustomStamp { page, rect: [ux, uy, ux, uy], name, file, author, line: None })
+    }
+}
+
 /// `border_shape`: `rectangle`, `oval` or `circle`.
 fn border_shape(a: &Args) -> Result<Option<BorderShape>> {
     a.opt_str("border_shape")?

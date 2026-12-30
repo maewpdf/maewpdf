@@ -20,6 +20,7 @@ pub mod camera;
 pub mod camera_clean;
 pub mod camera_edges;
 pub mod catalog;
+pub mod certified_copy;
 pub mod commands;
 mod comments;
 pub mod compare;
@@ -120,6 +121,10 @@ pub use pdfcraft_edit::{
     Backdrop, BlockKey, BlockStyle, PageImage, RangeStyle, TextBlock, TextLine, block_overlapping, first_undrawable, fitted_text, hugs_text,
     remap_runs, restyle_part, split_text, text_is_wrapped,
 };
+/// `text` of a header or footer with its tokens filled in, for a dialog to show (MaewPDF).
+pub fn expand_mark_text(text: &str, page_number: u32, count: usize, today: (i64, u32, u32)) -> String {
+    pdfcraft_edit::expand(text, page_number, count, 1, &pdfcraft_edit::Context { date: today })
+}
 pub use pdfcraft_measure as measure;
 pub use pdfcraft_xfa::Report as XfaLayout;
 

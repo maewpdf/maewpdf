@@ -102,7 +102,10 @@ pub struct HeaderFooter {
     /// `<<yyyy/mm/dd>>`, `<<yyyy/m/d>>`, `<<m/d/yy>>`, `<<mmmm d, yyyy>>`, the dotted day-first
     /// dates of German-speaking and much of Central and Eastern Europe `<<dd.mm.yyyy>>`,
     /// `<<d.m.yyyy>>`, `<<dd.mm.yy>>`, `<<d.m.yy>>`, and Bates numbers `<<Bates Number#6#1#PRE#SUF>>`
-    /// (digits, start, prefix, suffix).
+    /// (digits, start, prefix, suffix). Thai (MaewPDF): dates in the Buddhist era
+    /// `<<dd/mm/bbbb>>`, `<<d mmm bbbb>>`, `<<d mmmm bbbb>>`, in Thai digits when led by `๐`
+    /// (`<<๐d mmmm bbbb>>`), and page numbers `<<๑>>`, `<<- ๑ ->>`, `<<๑/n>>`, `<<หน้า ๑>>`,
+    /// `<<หน้า ๑ จาก n>>`.
     pub text: [String; 6],
     pub font_size: f64,
     pub color: Rgb,
@@ -175,16 +178,18 @@ impl HeaderFooter {
 impl HeaderFooter {
     /// The first character [`add_header_footer`] would refuse, because neither the standard
     /// fonts nor (for Thai) the Thai face can draw it (#125). Tokens only add ASCII (Bates
-    /// prefixes and suffixes are part of the template), so checking the templates, split as
-    /// `expand`'s output is, covers every page (and a `\r` that would be drawn is refused too).
+    /// prefixes and suffixes are part of the template) and, in a Thai date, Thai, so checking one
+    /// page's text, split as `expand`'s output is, covers every page (and a `\r` that would be
+    /// drawn is refused too).
     /// The dialog asks this too, so its preview never offers text that applying refuses (#2013).
     pub fn first_undrawable(&self) -> Option<char> {
         // Plain Helvetica draws its Thai from the Thai face (upstream); a chosen font draws what
         // its face has, the rest as its standard family, like Add text (Thai edition).
+        let shown = |t: &String| expand(t, 1, 1, 1, &Context::default());
         if self.plain() {
-            self.text.iter().flat_map(|t| t.lines()).find_map(first_undrawable_in_line)
+            self.text.iter().find_map(|t| shown(t).lines().find_map(first_undrawable_in_line))
         } else {
-            self.text.iter().enumerate().find_map(|(slot, t)| added::first_undrawable(&self.item(t, slot, 1000.0, 1000.0)))
+            self.text.iter().enumerate().find_map(|(slot, t)| added::first_undrawable(&self.item(&shown(t), slot, 1000.0, 1000.0)))
         }
     }
 
@@ -402,6 +407,41 @@ pub(crate) fn rgb(c: Rgb) -> String {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+/// The months in Thai, and their short forms (MaewPDF).
+pub const THAI_MONTHS: [&str; 12] =
+    ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+pub const THAI_MONTHS_SHORT: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+/// Years of the Buddhist era are this many ahead of the common era's.
+pub const BUDDHIST_ERA: i64 = 543;
+
+/// `text` with its digits written as Thai ones (๐–๙).
+pub fn thai_digits(text: &str) -> String {
+    text.chars().map(|c| c.to_digit(10).and_then(|d| char::from_u32(0x0E50 + d)).unwrap_or(c)).collect()
+}
+
+/// What a Thai header or footer token shows (MaewPDF): dates in the Buddhist era (`bbbb`), and
+/// page numbers and dates in Thai digits (`๑`, or a date led by `๐`). `None` for any other token.
+fn expand_thai(token: &str, page: u32, count: usize, (y, m, d): (i64, u32, u32)) -> Option<String> {
+    if let Some(date) = token.strip_prefix('๐') {
+        // Only the dates below: a page number has a form of its own.
+        return date.contains("bbbb").then(|| expand_thai(date, page, count, (y, m, d))).flatten().map(|t| thai_digits(&t));
+    }
+    let year = y.saturating_add(BUDDHIST_ERA);
+    let month = |names: [&'static str; 12]| names[(m.clamp(1, 12) - 1) as usize];
+    Some(match token {
+        "๑" => thai_digits(&page.to_string()),
+        "- ๑ -" => thai_digits(&format!("- {page} -")),
+        "๑/n" => thai_digits(&format!("{page}/{count}")),
+        "หน้า ๑" => thai_digits(&format!("หน้า {page}")),
+        "หน้า ๑ จาก n" => thai_digits(&format!("หน้า {page} จาก {count}")),
+        "dd/mm/bbbb" => format!("{d:02}/{m:02}/{year}"),
+        "d mmm bbbb" => format!("{d} {} {year}", month(THAI_MONTHS_SHORT)),
+        "d mmmm bbbb" => format!("{d} {} {year}", month(THAI_MONTHS)),
+        _ => return None,
+    })
+}
+
 /// Expand `<<…>>` tokens for page `index` (0-based within the range) of `count`.
 pub fn expand(template: &str, page_number: u32, count: usize, bates: u64, cx: &Context) -> String {
     let (y, m, d) = cx.date;
@@ -445,6 +485,7 @@ pub fn expand(template: &str, page_number: u32, count: usize, bates: u64, cx: &C
                 let digits = parts.get(1).and_then(|d| d.parse::<usize>().ok()).unwrap_or(6).clamp(1, 15);
                 format!("{}{:0digits$}{}", parts.get(3).unwrap_or(&""), bates, parts.get(4).unwrap_or(&""))
             }
+            t if let Some(thai) = expand_thai(t, p, count, cx.date) => thai,
             _ => {
                 // Not a token: emit one `<` and retry, so a later token is still found.
                 out.push('<');
@@ -477,5 +518,29 @@ mod expand_tests {
         assert_eq!(expand("<<<1>>>", 3, 9, 1, &cx), "<3>");
         assert_eq!(expand("<< <<1>>", 3, 9, 1, &cx), "<< 3");
         assert_eq!(expand("<<x>> <<1>>", 3, 9, 1, &cx), "<<x>> 3");
+    }
+
+    #[test]
+    fn thai_dates_and_page_numbers() {
+        let cx = Context { date: (2026, 12, 30) };
+        let show = |t: &str| expand(t, 12, 305, 1, &cx);
+        assert_eq!(show("<<dd/mm/bbbb>> <<d mmm bbbb>> <<d mmmm bbbb>>"), "30/12/2569 30 ธ.ค. 2569 30 ธันวาคม 2569");
+        assert_eq!(show("<<๐dd/mm/bbbb>> <<๐d mmm bbbb>> <<๐d mmmm bbbb>>"), "๓๐/๑๒/๒๕๖๙ ๓๐ ธ.ค. ๒๕๖๙ ๓๐ ธันวาคม ๒๕๖๙");
+        assert_eq!(show("<<๑>> <<- ๑ ->> <<๑/n>> <<หน้า ๑>> <<หน้า ๑ จาก n>>"), "๑๒ - ๑๒ - ๑๒/๓๐๕ หน้า ๑๒ หน้า ๑๒ จาก ๓๐๕");
+        assert_eq!(show("<<1/n>> <<๐๑>> <<๐>>"), "12/305 <<๐๑>> <<๐>>", "ordinary numbers stay Arabic; no such token is text");
+        // A date outside the calendar, or a year at the end of its range, is no panic.
+        let odd = Context { date: (i64::MAX, 0, 99) };
+        assert!(expand("<<d mmmm bbbb>>", 1, 1, 1, &odd).contains("มกราคม"));
+    }
+
+    #[test]
+    fn a_thai_date_is_checked_for_a_face_that_draws_it() {
+        let hf = |text: &str| HeaderFooter {
+            text: [text.to_owned(), String::new(), String::new(), String::new(), String::new(), String::new()],
+            ..Default::default()
+        };
+        assert_eq!(hf("<<d mmmm yyyy>>").first_undrawable(), None);
+        let refused = hf("<<d mmmm bbbb>>").first_undrawable().is_some();
+        assert_eq!(refused, !pdfcraft_fonts::thai_text::available(), "its month is Thai, which only the Thai face draws");
     }
 }

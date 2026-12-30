@@ -5,7 +5,8 @@
 //! any of [`DATE_LANGUAGES`].
 //!
 //! Patterns use `util.printd`'s date letters: `yyyy` `yy`, `mmmm` `mmm` `mm` `m`, `dddd` `ddd`
-//! `dd` `d`. `\` shows the next character as is (`d \de mmmm` → `8 de October`).
+//! `dd` `d`, and `bbbb` `bb` for the year of the Buddhist era (2569 for 2026; MaewPDF). A pattern
+//! led by `๐` writes its digits in Thai. `\` shows the next character as is (`d \de mmmm` → `8 de October`).
 
 use crate::Session;
 
@@ -13,7 +14,7 @@ use crate::Session;
 pub const DEFAULT_DATE_FORMAT: &str = "m/d/yyyy";
 
 /// Ready-made formats for Preferences ▸ Date format. Any other valid pattern works too.
-pub const DATE_FORMATS: [&str; 14] = [
+pub const DATE_FORMATS: [&str; 18] = [
     "m/d/yyyy",
     "mm/dd/yyyy",
     "d/m/yyyy",
@@ -29,6 +30,11 @@ pub const DATE_FORMATS: [&str; 14] = [
     "mmm d, yyyy",
     "mmmm d, yyyy",
     "dddd, mmmm d, yyyy",
+    // Thai dates: the Buddhist era, the last in Thai digits (MaewPDF).
+    "dd/mm/bbbb",
+    "d mmm bbbb",
+    "d mmmm bbbb",
+    "๐d mmmm bbbb",
 ];
 
 /// The longest pattern kept (settings and tool arguments are untrusted).
@@ -485,9 +491,9 @@ pub static DATE_LANGUAGES: [DateLanguage; 35] = [
     DateLanguage {
         code: "th",
         name: "ไทย",
-        months: ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"],
+        months: pdfcraft_edit::THAI_MONTHS,
         months_with_day: None,
-        months_short: ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."],
+        months_short: pdfcraft_edit::THAI_MONTHS_SHORT,
         days: ["วันอาทิตย์", "วันจันทร์", "วันอังคาร", "วันพุธ", "วันพฤหัสบดี", "วันศุกร์", "วันเสาร์"],
         days_short: ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."],
     },
@@ -667,6 +673,10 @@ fn runs(fmt: &str) -> Vec<(char, usize, bool)> {
 /// The day `(year, month, day)` written in `fmt` with `lang`'s names. Anything but the date
 /// letters is copied as is; a month or day out of range shows as its number.
 pub fn format_day(fmt: &str, (y, m, d): (i64, u32, u32), lang: &DateLanguage) -> String {
+    // MaewPDF: a leading ๐ asks for Thai digits.
+    if let Some(rest) = fmt.strip_prefix('๐') {
+        return pdfcraft_edit::thai_digits(&format_day(rest.trim_start_matches('๐'), (y, m, d), lang));
+    }
     let runs = runs(fmt);
     let with_day = runs.iter().any(|&(c, n, escaped)| !escaped && c == 'd' && n <= 2);
     let month = (m as usize).checked_sub(1);
@@ -677,6 +687,8 @@ pub fn format_day(fmt: &str, (y, m, d): (i64, u32, u32), lang: &DateLanguage) ->
             _ if escaped => out.push(c),
             ('y', 4..) => out.push_str(&format!("{:04}", y.clamp(0, 9999))),
             ('y', _) => out.push_str(&format!("{:02}", y.rem_euclid(100))),
+            ('b', 4) => out.push_str(&format!("{:04}", y.saturating_add(pdfcraft_edit::BUDDHIST_ERA).clamp(0, 9999))),
+            ('b', 2) => out.push_str(&format!("{:02}", y.saturating_add(pdfcraft_edit::BUDDHIST_ERA).rem_euclid(100))),
             ('m', 3..) => {
                 let names = if n >= 4 { lang.months_with_day.filter(|_| with_day).unwrap_or(lang.months) } else { lang.months_short };
                 match month.and_then(|i| names.get(i)) {
@@ -806,10 +818,25 @@ mod tests {
                 "Mar 7, 2026",
                 "March 7, 2026",
                 "Saturday, March 7, 2026",
+                "07/03/2569",
+                "7 Mar 2569",
+                "7 March 2569",
+                "๗ March ๒๕๖๙",
             ]
         );
         assert!(DATE_FORMATS.iter().all(|f| check_date_format(f).is_ok()));
         assert_eq!(DATE_FORMATS[0], DEFAULT_DATE_FORMAT);
+    }
+
+    #[test]
+    fn thai_dates_use_the_buddhist_era_and_thai_digits() {
+        assert_eq!(in_lang("d mmm bbbb", "th"), "7 มี.ค. 2569");
+        assert_eq!(in_lang("๐d mmmm bbbb", "th"), "๗ มีนาคม ๒๕๖๙");
+        assert_eq!(in_lang("๐dd/mm/bb", "th"), "๐๗/๐๓/๖๙");
+        assert_eq!(in_lang("๐d/m/yyyy", "th"), "๗/๓/๒๐๒๖", "Thai digits with the common era");
+        assert_eq!(in_lang("d b mmm \\bbbb yyyy", "th"), "7 b มี.ค. bbbb 2026", "a lone b, and an escaped one, stay letters");
+        assert_eq!(in_lang("๐๐๐d", "th"), "๗", "any number of them asks once");
+        assert!(check_date_format("๐d mmmm bbbb").is_ok());
     }
 
     #[test]

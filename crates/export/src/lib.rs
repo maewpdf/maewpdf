@@ -13,7 +13,7 @@
 mod pptx;
 mod zip;
 
-pub use pptx::pptx;
+pub use pptx::{PageImage, pptx, pptx_pictures};
 pub use zip::Zip;
 
 mod as_docx;

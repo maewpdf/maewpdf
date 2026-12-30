@@ -98,6 +98,17 @@ impl Graphic {
     /// Check the graphic and draw it into `area` (`[x, y, w, h]` in the appearance's space):
     /// content operators, and the image XObject added to `doc` that they name `/Im1`.
     pub(crate) fn draw(&self, doc: &mut Document, area: [f64; 4]) -> Result<(String, Option<ObjRef>), SignError> {
+        self.draw_with(doc, area, "0 G", "0 g")
+    }
+
+    /// [`Graphic::draw`] in the colour `ink` (MaewPDF: the certified copy stamp). A picture keeps
+    /// its own colours.
+    pub fn draw_in(&self, doc: &mut Document, area: [f64; 4], ink: [f64; 3]) -> Result<(String, Option<ObjRef>), SignError> {
+        let [r, g, b] = ink.map(|c| crate::pdf::fmt(if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 }));
+        self.draw_with(doc, area, &format!("{r} {g} {b} RG"), &format!("{r} {g} {b} rg"))
+    }
+
+    fn draw_with(&self, doc: &mut Document, area: [f64; 4], stroke: &str, fill: &str) -> Result<(String, Option<ObjRef>), SignError> {
         self.check()?;
         let n = crate::pdf::fmt;
         match self {
@@ -113,7 +124,7 @@ impl Graphic {
                 let inset = [area[0] + width / 2.0, area[1] + width / 2.0, (area[2] - width).max(0.0), (area[3] - width).max(0.0)];
                 let (k, x, y) = fit(b, inset);
                 let at = |p: (f64, f64)| format!("{} {}", n(x + (p.0 - b[0]) * k), n(y + (p.1 - b[1]) * k));
-                let mut c = format!("q 0 G {} w 1 J 1 j\n", n(width));
+                let mut c = format!("q {stroke} {} w 1 J 1 j\n", n(width));
                 for (s, segments) in strokes.iter().zip(&curves) {
                     let Some(first) = s.first() else { continue };
                     let start = at((first[0], first[1]));
@@ -134,7 +145,7 @@ impl Graphic {
                 let closed: Vec<&Vec<[f64; 2]>> = contours.iter().filter(|c| c.len() > 2).collect();
                 let b = bounds(closed.iter().copied().flatten())?;
                 let (k, x, y) = fit(b, area);
-                let mut c = String::from("q 0 g\n");
+                let mut c = format!("q {fill}\n");
                 for contour in closed {
                     for (i, p) in contour.iter().enumerate() {
                         c.push_str(&format!("{} {} {}\n", n(x + (p[0] - b[0]) * k), n(y + (p[1] - b[1]) * k), if i == 0 { "m" } else { "l" }));

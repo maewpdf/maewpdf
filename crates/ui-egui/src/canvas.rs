@@ -467,7 +467,15 @@ fn verdict_mark_rect(widget: Rect, page: Rect, anchor: Pos2) -> Option<Rect> {
     Some(Rect::from_min_size(pos2(x, y), vec2(side, side)))
 }
 
-/// The name shown for a document tab, the window title and the Combine picker.
+/// The name a document's tab shows: its file's (MaewPDF). A title the file carries is often left
+/// from the program that made it ("demo.html" for `demo.pdf`), so the tab never matched what the
+/// user opened. A snapshot's file name already says which one it is. The title is in the tab's
+/// tooltip and, when the document asks for it, in the window's title ([`tab_label`]).
+pub(crate) fn tab_file_name(app: &PdfCraftApp, index: usize) -> Option<String> {
+    Some(app.session.get(app.views.get(index)?.id)?.name.clone())
+}
+
+/// The name shown for the window title.
 /// A snapshot reads like its source document, plus the snapshot suffix that tells
 /// the tabs apart. Without a title the file name (which already carries the suffix)
 /// is enough.
@@ -3462,6 +3470,7 @@ fn tool_selects_text(tool: QuickTool, preparing: bool) -> bool {
         | QuickTool::EditText
         | QuickTool::Stamp(_)
         | QuickTool::CustomStamp(_)
+        | QuickTool::CertifiedCopy
         | QuickTool::Link
         | QuickTool::SignArea { .. }
         | QuickTool::MarqueeZoom
@@ -3727,6 +3736,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let by_line = app.session.stamp_by_line(&author);
     let custom_stamp = match tool {
         QuickTool::CustomStamp(i) => app.custom_stamps.get(i).cloned(),
+        QuickTool::CertifiedCopy => app.certified_copy.stamp.clone(),
         _ => None,
     };
     let custom_line = custom_stamp.as_ref().and_then(|cs| cs.line.as_deref()).map(|t| app.session.stamp_line(t, &author));

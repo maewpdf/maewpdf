@@ -357,6 +357,12 @@ impl PdfCraftApp {
                     "snapshot" => QuickTool::Snapshot,
                     "column-select" => QuickTool::ColumnSelect,
                     "certify" => QuickTool::SignArea { certify: true },
+                    "certified-copy" => {
+                        if !self.start_certified_copy() {
+                            return Err("the certified copy stamp can't be made in this build".into());
+                        }
+                        QuickTool::CertifiedCopy
+                    }
                     custom if custom.starts_with("custom-stamp-") => {
                         let i: usize = custom[13..].parse().map_err(|_| format!("bad stamp {custom}"))?;
                         if i >= self.custom_stamps.len() {

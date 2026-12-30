@@ -80,6 +80,8 @@ pub enum QuickTool {
     Stamp(pdfcraft_engine::StampKind),
     /// A custom stamp from the library (its index).
     CustomStamp(usize),
+    /// The certified copy stamp set up in its window (MaewPDF).
+    CertifiedCopy,
     /// Edit a PDF ▸ Link: draw link areas, select and edit links.
     Link,
     /// Use a certificate ▸ Digitally sign / Certify (visible): drag the signature's rectangle.
@@ -199,6 +201,8 @@ pub enum Dialog {
     PdfA,
     /// Custom stamps ▸ Create.
     CreateStamp,
+    /// MaewPDF: the certified copy stamp.
+    CertifiedCopy,
     /// Prepare for accessibility ▸ Add alternate text.
     AltText,
     /// PDF Optimizer ▸ Audit space usage (then back to the optimizer).

@@ -83,7 +83,7 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 let mut natural: Vec<f32> = Vec::with_capacity(app.views.len() + 1);
                 // (The main pane's tabs: split view's second pane has a strip of its own.)
                 for i in app.tabs_in(Place::Main) {
-                    if let Some(name) = crate::canvas::tab_label(app, i) {
+                    if let Some(name) = crate::canvas::tab_file_name(app, i) {
                         natural.push(tab_natural_width(ui, &t, &name));
                     }
                 }
@@ -130,10 +130,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                             let mut dragged = None;
                             for i in app.tabs_in(Place::Main) {
                                 let Some(doc) = app.session.get(app.views[i].id) else { continue };
-                                let Some(name) = crate::canvas::tab_label(app, i) else { continue };
+                                let Some(name) = crate::canvas::tab_file_name(app, i) else { continue };
                                 let dirty = doc.dirty;
-                                // A tab showing the document's title names its file on hover.
-                                let file = (name != doc.name).then_some(doc.name.as_str());
+                                // The tab names the file; its own title shows on hover.
+                                let title = Some(doc.display_name()).filter(|t| *t != name);
                                 let response = tab(
                                     ui,
                                     TabSpec {
@@ -141,7 +141,7 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                                         theme: &t,
                                         icon: "file-text",
                                         name: &name,
-                                        file,
+                                        title: title.as_deref(),
                                         dirty,
                                         active: app.pane_front(Place::Main) == Some(i),
                                         index: i,
@@ -191,7 +191,7 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                                         theme: &t,
                                         icon: "files",
                                         name: tl!("Combine files"),
-                                        file: None,
+                                        title: None,
                                         dirty: false,
                                         active: app.combine_showing(),
                                         index: usize::MAX,
@@ -395,7 +395,8 @@ pub(crate) fn pane_tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, strip: Re
     let inner = Rect::from_min_max(strip.min + vec2(6.0, 2.0), strip.max - vec2(6.0, 0.0));
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Max)).id_salt(("tab-row", place)));
     row.spacing_mut().item_spacing.x = 4.0;
-    let natural: Vec<f32> = tabs.iter().filter_map(|&i| crate::canvas::tab_label(app, i)).map(|name| tab_natural_width(&row, &t, &name)).collect();
+    let natural: Vec<f32> =
+        tabs.iter().filter_map(|&i| crate::canvas::tab_file_name(app, i)).map(|name| tab_natural_width(&row, &t, &name)).collect();
     let cap = tab_cap(&natural, row.available_width(), 4.0, TAB_MIN_WIDTH);
     let mut close = None;
     let mut action = None;
@@ -404,16 +405,16 @@ pub(crate) fn pane_tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, strip: Re
     for &i in &tabs {
         let Some(view) = app.views.get(i) else { continue };
         let Some(doc) = app.session.get(view.id) else { continue };
-        let Some(name) = crate::canvas::tab_label(app, i) else { continue };
+        let Some(name) = crate::canvas::tab_file_name(app, i) else { continue };
         let dirty = doc.dirty;
-        let file = (name != doc.name).then(|| doc.name.clone());
+        let title = Some(doc.display_name()).filter(|t| *t != name);
         let id = row.scope_id().with(("pane-tab", view.view_key()));
         let spec = TabSpec {
             id,
             theme: &t,
             icon: "file-text",
             name: &name,
-            file: file.as_deref(),
+            title: title.as_deref(),
             dirty,
             active: front == Some(i),
             index: i,
@@ -530,7 +531,8 @@ struct TabSpec<'a> {
     theme: &'a Tokens,
     icon: &'a str,
     name: &'a str,
-    file: Option<&'a str>,
+    /// The document's own title, when it differs from the name.
+    title: Option<&'a str>,
     dirty: bool,
     active: bool,
     index: usize,
@@ -540,7 +542,7 @@ struct TabSpec<'a> {
 }
 
 fn tab(ui: &mut egui::Ui, spec: TabSpec<'_>, close: &mut Option<usize>) -> egui::Response {
-    let TabSpec { id, theme: t, icon, name, file, dirty, active, index, cap, height, draggable } = spec;
+    let TabSpec { id, theme: t, icon, name, title, dirty, active, index, cap, height, draggable } = spec;
     let font = theme::regular(13.0);
     let mut label = tab_name(name);
     // A shrunk tab shows as much of its name as fits (the tooltip has all of it).
@@ -591,8 +593,8 @@ fn tab(ui: &mut egui::Ui, spec: TabSpec<'_>, close: &mut Option<usize>) -> egui:
     if theme::hand(x).clicked() {
         *close = Some(index);
     }
-    let shown = match file {
-        Some(file) => format!("{name}\n{file}"),
+    let shown = match title {
+        Some(title) => format!("{name}\n{title}"),
         None => name.to_string(),
     };
     theme::hand(resp).tip(if dirty { crate::i18n::fmt(tl!("{name} — unsaved changes"), &[("name", &shown)]) } else { shown })

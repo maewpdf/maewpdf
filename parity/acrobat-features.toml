@@ -2553,8 +2553,8 @@ milestone = "M7"
 status = "shipped"
 commands = ["edit.header_footer"]
 tools = ["doc_header_footer"]
-evidence = ["crates/edit/src/tests.rs::tokens_expand", "crates/engine/src/tests.rs::headers_footers_watermarks_and_backgrounds_show_update_and_remove"]
-notes = "<<1>>, <<n>>, <<1 of n>>, <<Page 1 of n>>, dates (US, ISO, day-first with slashes and the dotted <<dd.mm.yyyy>>, <<d.m.yyyy>>, <<dd.mm.yy>>, <<d.m.yy>>), Bates. Month names are English only"
+evidence = ["crates/edit/src/tests.rs::tokens_expand", "crates/engine/src/tests.rs::headers_footers_watermarks_and_backgrounds_show_update_and_remove", "crates/edit/src/marks.rs::thai_dates_and_page_numbers", "crates/engine/src/dates.rs::thai_dates_use_the_buddhist_era_and_thai_digits"]
+notes = "<<1>>, <<n>>, <<1 of n>>, <<Page 1 of n>>, dates (US, ISO, day-first with slashes and the dotted <<dd.mm.yyyy>>, <<d.m.yyyy>>, <<dd.mm.yy>>, <<d.m.yy>>), Bates. Month names in English or Thai. MaewPDF: Thai dates with month names and the Buddhist era, and page numbers and dates in Thai digits"
 
 [[feature]]
 id = "edit.header-footer-ranges"
@@ -4408,10 +4408,10 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "shipped"
-commands = ["comment.stamp"]
-tools = ["stamp_custom"]
-evidence = ["crates/ui-egui/tests/it/stamps.rs::creating_placing_and_keeping_custom_stamps", "crates/automation/tests/it/automation.rs::stamps_through_tools", "crates/engine/src/tests.rs::explicit_image_stamps_keep_displayed_orientation_on_rotated_pages", "crates/engine/src/tests.rs::pdf_page_stamps_keep_displayed_orientation_on_rotated_pages", "crates/engine/src/tests.rs::pdf_page_stamps_fit_inside_an_explicit_box", "crates/automation/tests/it/automation.rs::custom_stamps_fit_a_pdf_page_inside_a_rect"]
-notes = "Create custom stamp from a PDF page or an image (category and name), kept in the app's settings; placed at natural size (at most 200 pt) keeping its shape; stamp_custom also takes rect, fitting the picture inside the box keeping its shape and centred, so a PDF page (a form XObject, still vector) can be placed at any size such as a full text column (#4077; the UI places by click only, at natural size, then resizes); resizable (appearance redrawn from /PCPicture); delete from the palette. Natural-size and explicit-rectangle images, and PDF-page stamps, read upright on a rotated page (#1398)"
+commands = ["comment.stamp", "comment.certified_copy"]
+tools = ["stamp_custom", "stamp_certified_copy"]
+evidence = ["crates/ui-egui/tests/it/stamps.rs::creating_placing_and_keeping_custom_stamps", "crates/automation/tests/it/automation.rs::stamps_through_tools", "crates/engine/src/tests.rs::explicit_image_stamps_keep_displayed_orientation_on_rotated_pages", "crates/engine/src/tests.rs::pdf_page_stamps_keep_displayed_orientation_on_rotated_pages", "crates/engine/src/tests.rs::pdf_page_stamps_fit_inside_an_explicit_box", "crates/automation/tests/it/automation.rs::custom_stamps_fit_a_pdf_page_inside_a_rect", "crates/engine/src/certified_copy.rs::the_stamp_draws_its_lines_and_grows_with_them", "crates/engine/src/certified_copy.rs::a_signature_replaces_the_dotted_line_and_a_frame_goes_round", "crates/automation/tests/it/automation.rs::a_certified_copy_stamp_goes_on_the_page", "crates/ui-egui/tests/it/stamps.rs::a_certified_copy_stamp_is_set_up_and_placed"]
+notes = "Create custom stamp from a PDF page or an image (category and name), kept in the app's settings; placed at natural size (at most 200 pt) keeping its shape; stamp_custom also takes rect, fitting the picture inside the box keeping its shape and centred, so a PDF page (a form XObject, still vector) can be placed at any size such as a full text column (#4077; the UI places by click only, at natural size, then resizes); resizable (appearance redrawn from /PCPicture); delete from the palette. Natural-size and explicit-rectangle images, and PDF-page stamps, read upright on a rotated page (#1398). MaewPDF: a certified true copy stamp for Thai paperwork (heading, what the copy is for, saved signature or a line to sign on, name, position, Buddhist-era date, ink, frame), set up in its window and placed with a click"
 
 [[feature]]
 id = "comment.stamps-manage"
@@ -7450,7 +7450,7 @@ area = "J"
 tier = "P1"
 milestone = "M10"
 status = "partial"
-commands = ["export.pptx"]
+commands = ["export.pptx", "export.pptx_pictures"]
 tools = ["doc_export_office"]
 evidence = ["crates/export/src/tests.rs::table_spans_do_not_consume_text_they_do_not_emit",
     "crates/export/src/pptx/tests.rs::pptx_is_a_presentationml_package",
@@ -7469,9 +7469,8 @@ evidence = ["crates/export/src/tests.rs::table_spans_do_not_consume_text_they_do
     "crates/automation/tests/it/automation.rs::exporting_to_word_html_and_rtf",
     "crates/ui-egui/tests/it/compare.rs::export_to_word_html_and_rtf",
     "crates/export/src/tests.rs::a_sentence_that_wraps_after_a_style_change_is_one_paragraph",
-    "crates/export/src/tests.rs::a_bulleted_list_is_paragraphs_not_a_table",
-]
-notes = "Text in slots covered by a preceding table-cell span remains in paragraph flow instead of being discarded. PowerPoint presentation: each page becomes a slide, with the largest non-table text as slide title, remaining paragraphs as body text (a paragraph that wraps onto the next line after a style change stays one paragraph, with the same rules and limits as Word export, #4158; a list whose bullets are blocks of their own is a paragraph per item, not a table), images and detected tables in reading order; DrawingML formatting (font size, bold, italic, text fill colour, cell borders); wired into engine command export.pptx, automation tool doc_export_office, and Export dialog. Missing: content past the slide bottom is not paginated or shrunk across multiple slides (no normAutofit), all slides use the first page's dimensions, title is determined by largest font size rather than semantic structure, and there is no layout-preserving mode (Acrobat keeps positions). Not yet verified in PowerPoint or Keynote: pptx_opens_in_libreoffice only converts the file when LibreOffice is installed and passes silently otherwise (CI has none), so the package structure is checked by pptx_package_parts_are_complete_and_consistent instead."
+    "crates/export/src/tests.rs::a_bulleted_list_is_paragraphs_not_a_table", "crates/export/src/pptx/tests.rs::picture_slides_hold_one_page_each_whole_and_centred", "crates/export/src/pptx/tests.rs::picture_slides_survive_no_pages_and_hostile_sizes", "crates/engine/src/tests.rs::pages_export_as_a_presentation_of_pictures", "crates/ui-egui/tests/it/editing.rs::exporting_pictures_to_powerpoint_is_one_step"]
+notes = "Text in slots covered by a preceding table-cell span remains in paragraph flow instead of being discarded. PowerPoint presentation: each page becomes a slide, with the largest non-table text as slide title, remaining paragraphs as body text (a paragraph that wraps onto the next line after a style change stays one paragraph, with the same rules and limits as Word export, #4158; a list whose bullets are blocks of their own is a paragraph per item, not a table), images and detected tables in reading order; DrawingML formatting (font size, bold, italic, text fill colour, cell borders); wired into engine command export.pptx, automation tool doc_export_office, and Export dialog. Missing: content past the slide bottom is not paginated or shrunk across multiple slides (no normAutofit), all slides use the first page's dimensions, title is determined by largest font size rather than semantic structure, and there is no layout-preserving mode (Acrobat keeps positions). Not yet verified in PowerPoint or Keynote: pptx_opens_in_libreoffice only converts the file when LibreOffice is installed and passes silently otherwise (CI has none), so the package structure is checked by pptx_package_parts_are_complete_and_consistent instead. MaewPDF: Export to PowerPoint as pictures (doc_export_office with pptx_mode pictures) makes each page one picture on its slide, so the slides look exactly like the pages; nothing in them can be edited"
 
 [[feature]]
 id = "create.export-png"
@@ -9513,7 +9512,7 @@ milestone = "M12"
 status = "shipped"
 commands = ["file.properties"]
 tools = ["doc_initial_view"]
-evidence = ["crates/automation/tests/it/automation.rs::initial_view_through_tools", "crates/ui-egui/tests/it/viewer.rs::tab_and_window_show_the_document_title_when_asked"]
+evidence = ["crates/automation/tests/it/automation.rs::initial_view_through_tools", "crates/ui-egui/tests/it/viewer.rs::the_window_shows_the_document_title_when_asked_and_the_tab_the_file_name"]
 notes = "Initial View ▸ Show: Document Title (/DisplayDocTitle); the tab and window then show the title"
 
 [[feature]]

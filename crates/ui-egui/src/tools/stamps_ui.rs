@@ -174,6 +174,20 @@ pub(crate) fn create_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) 
     (save, cancel)
 }
 
+/// MaewPDF: the stamp Thai paperwork asks for on every copy, first in the stamps palette.
+pub(crate) fn thai_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    widgets::section_title(ui, tl!("Thai documents"));
+    let placing = app.quick_tool == QuickTool::CertifiedCopy;
+    if ui
+        .add(egui::Button::selectable(placing, tl!("Certified true copy…")).min_size(egui::vec2(ui.available_width(), 28.0)))
+        .tip(tl!("Certified true copy, with your signature, name and the date"))
+        .clicked()
+    {
+        app.open_certified_copy();
+    }
+    ui.add_space(6.0);
+}
+
 /// The Custom stamps section of the stamps palette.
 pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     widgets::section_title(ui, tl!("Custom"));

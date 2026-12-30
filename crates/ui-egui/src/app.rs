@@ -301,6 +301,7 @@ impl PdfCraftApp {
             combine_thumbs: Default::default(),
             image_import: None,
             custom_stamps: Vec::new(),
+            certified_copy: Default::default(),
             stamp_draft: Default::default(),
             optimize_draft: OptimizeDraft::default(),
             optimize_run: None,
