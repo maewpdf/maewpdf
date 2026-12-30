@@ -182,6 +182,53 @@ impl Automation {
         Ok(pages.iter().map(|p| (*p, results.get(p).cloned().unwrap_or_else(|| Err("text extraction returned no result".into())))).collect())
     }
 
+    /// Pages read by an installed voice into a WAV file (MaewPDF; View ▸ Read out loud).
+    pub(crate) fn text_to_speech(&mut self, a: &Args) -> Result<Value> {
+        use pdfcraft_engine::read_aloud::Reader;
+        use pdfcraft_platform::speech;
+        /// More than an hour of speech; a longer text is read in parts.
+        const MAX_CHARS: usize = 60_000;
+        let doc = self.doc_to_copy(a)?;
+        let pages = match a.opt_ints("pages")? {
+            Some(_) => self.pages(a, "pages")?,
+            None => (0..doc.info.pages.len()).collect(),
+        };
+        let mut reader = Reader::new(self.doc_to_copy(a)?.export_source());
+        let mut passages = Vec::new();
+        for page in pages {
+            passages.extend(reader.page(page).map_err(failed)?);
+        }
+        let characters: usize = passages.iter().map(|p| p.text.chars().count()).sum();
+        if passages.is_empty() {
+            return Err(failed("these pages have no text to read; run ocr_recognize on scanned pages first"));
+        }
+        if characters > MAX_CHARS {
+            return Err(ToolError::InvalidArgs(format!("the pages hold {characters} characters; pass fewer pages (at most {MAX_CHARS} characters)")));
+        }
+        let voices = speech::voices().map_err(failed)?;
+        let rate = a.opt_num("rate")?.unwrap_or(1.0);
+        if !speech::RATES.contains(&rate) {
+            return Err(ToolError::InvalidArgs("rate must be from 0.5 to 2".into()));
+        }
+        let chosen = a.opt_str("voice")?.unwrap_or_default();
+        if !chosen.is_empty() && !voices.iter().any(|v| v.name == chosen) {
+            let names: Vec<_> = voices.iter().map(|v| format!("{} ({})", v.name, v.language)).collect();
+            return Err(ToolError::InvalidArgs(format!("voice: installed are {}", names.join(", "))));
+        }
+        let mut used = std::collections::BTreeSet::new();
+        let mut sounds = Vec::new();
+        for p in &passages {
+            let voice = speech::voice_for(&voices, p.language(), chosen)
+                .or_else(|| voices.first().filter(|_| !p.thai))
+                .ok_or_else(|| failed(format!("no installed voice speaks \"{}\"", p.language())))?;
+            used.insert(voice.name.clone());
+            sounds.push(speech::wav(&p.text, voice, rate).map_err(failed)?);
+        }
+        let file = speech::join_wavs(&sounds).map_err(failed)?;
+        let path = self.write_output(a.str("path")?, &file)?;
+        Ok(json!({ "path": path, "bytes": file.len(), "characters": characters, "voices": used }))
+    }
+
     pub(crate) fn text_word_count(&self, a: &Args) -> Result<Value> {
         use pdfcraft_engine::word_count::{self, Counts, Options};
         let doc = self.doc_to_copy(a)?;

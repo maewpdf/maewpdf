@@ -64,6 +64,10 @@ impl PdfCraftApp {
             if page_chords && chords {
                 self.select_all_keys(i, ctx);
             }
+            // MaewPDF: Esc puts the magnifying glass away.
+            if self.quick_tool == QuickTool::Loupe && self.page_keys.take(ctx, Key::Escape) {
+                self.quick_tool = QuickTool::Select;
+            }
             self.tool_keys(i, ctx);
             let keys = self.page_keys;
             if self.quick_tool == QuickTool::EditText

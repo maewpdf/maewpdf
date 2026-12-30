@@ -11,6 +11,10 @@ workspace = true
 [dependencies]
 log = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# `speech`: the voices Windows has (WinRT, safe calls). Already in the graph through accesskit.
+windows = { version = "0.62.2", default-features = false, features = ["std", "Foundation", "Foundation_Collections", "Media_Core", "Media_Playback", "Media_SpeechSynthesis", "Storage_Streams"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # `write_atomically`: a volume that refuses F_FULLFSYNC gets a plain fsync.
 rustix = { version = "1", features = ["fs"] }

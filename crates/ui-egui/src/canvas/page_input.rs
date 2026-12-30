@@ -444,6 +444,11 @@ fn tool_input(
     if matches!(tool, QuickTool::MarqueeZoom | QuickTool::Snapshot) {
         crate::zoom_snap::page_input(ui, resp, &xf, ptr, i, free, view);
     }
+    if tool == QuickTool::Loupe {
+        let max_side = ui.ctx().input(|inp| inp.max_texture_side);
+        let sharp = super::loupe::page_input(resp, &xf, ptr, i, free, view, (frame.env.scale, frame.env.ppp), max_side);
+        frame.wanted.extend(sharp);
+    }
     if tool == QuickTool::EnhanceCamera {
         crate::camera_ui::page_input(resp, &xf, ptr, i, view, can_modify, press);
     }

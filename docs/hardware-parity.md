@@ -23,7 +23,7 @@ printing are counted in their feature areas). **Platforms ≈ 70% ready, 15–30
 | Pen and touch | Touch mode, pen ink, Windows Ink | trackpad pinch zoom; ink from pointer, no pressure | ink from pointer, no pressure or touch mode | as macOS | pointer | touchpad scrolling 1:1 (#759, PR #868) |
 | Keyboard input methods (IME) | yes | yes; Japanese and Korean IME fixes patched into winit | yes (Microsoft Korean cursor fix) | X11 and Wayland IME fixes | browser | `vendor/README.md` winit patches 2–10 |
 | Screen readers | VoiceOver, NVDA, JAWS | AccessKit labels (partial) | AccessKit (partial) | AccessKit (partial) | partial | `a11y.app-screen-reader` partial |
-| Text to speech (Read Out Loud) | yes | none | none | none | none | `a11y.read-aloud` planned |
+| Text to speech (Read Out Loud) | yes | none | installed voices (MaewPDF) | none | none | `a11y.read-aloud` partial |
 | Apple Silicon / ARM64 | native | native | ARM64 build (#61) | ARM64 builds | n/a | `release.yml` |
 
 ## Platforms

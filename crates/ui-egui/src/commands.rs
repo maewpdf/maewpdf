@@ -388,6 +388,16 @@ impl PdfCraftApp {
                     self.notify_fmt("Couldn't fit the visible content: {e}", &[("e", &e.to_string())]);
                 }
             }
+            "view.read_aloud" => self.toggle_read_aloud(),
+            "view.loupe" => {
+                // The command puts it away again, as Escape does.
+                if self.quick_tool == crate::QuickTool::Loupe {
+                    self.quick_tool = crate::QuickTool::Select;
+                } else {
+                    self.quick_tool = crate::QuickTool::Loupe;
+                    self.notify_tr("Point at the page to enlarge it. Click for 2×, 3× or 4×; Esc puts the glass away.");
+                }
+            }
             "view.marquee_zoom" => self.quick_tool = crate::QuickTool::MarqueeZoom,
             _ => return None,
         }

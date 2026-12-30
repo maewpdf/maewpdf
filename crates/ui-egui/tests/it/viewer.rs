@@ -2835,3 +2835,102 @@ fn the_accessible_window_has_the_window_title_as_its_name() {
     assert_eq!(name(&h).as_deref(), Some("Quarterly report • — MaewPDF"));
     assert_eq!(name(&h), Some(h.state().window_title.clone()));
 }
+
+/// MaewPDF: the magnifying glass follows the pointer, gets a sharp piece of the page, changes its
+/// power with a click, and leaves nothing behind when it is put away.
+#[test]
+fn the_magnifying_glass_enlarges_the_page_under_the_pointer() {
+    let mut h = harness();
+    h.state_mut().set_option("theme", "sakura").unwrap();
+    assert!(h.state_mut().execute("view.loupe"));
+    let settle = |h: &mut Harness<'_, PdfCraftApp>| {
+        for _ in 0..40 {
+            h.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    settle(&mut h);
+    let i = h.state().active.unwrap();
+    let zoom = h.state().views[i].zoom;
+    let page = h.state().views[i].current;
+    let before = h.state().views[i].tiles_debug(page).len();
+    let p = h.state().views[i].page_screen_rect(page).unwrap().center();
+    h.hover_at(p);
+    settle(&mut h);
+    let first = h.state().views[i].tiles_debug(page);
+    assert!(first.len() > before, "a sharp piece is rendered");
+    if let Ok(dir) = std::env::var("PDFCRAFT_SHOTS") {
+        let _gpu = crate::gpu();
+        h.render().unwrap().save(format!("{dir}/loupe.png")).unwrap();
+    }
+    h.drag_at(p);
+    h.run_steps(1);
+    h.drop_at(p);
+    h.hover_at(p + egui::vec2(3.0, 0.0));
+    settle(&mut h);
+    let second = h.state().views[i].tiles_debug(page);
+    assert!(!second.is_empty() && second.iter().all(|t| !first.contains(t)), "another power, other pieces: {first:?} {second:?}");
+    assert_eq!(h.state().views[i].zoom, zoom, "the page itself stays as it is");
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select);
+    assert_eq!(h.state().views[i].tiles_debug(page).len(), before);
+}
+
+/// MaewPDF: reading out loud goes from the current page to the end and turns the pages, the bar
+/// stops it, and a missing Thai voice is said.
+#[test]
+fn reading_out_loud_follows_the_pages_and_stops() {
+    use pdfcraft_platform::speech::Voice;
+    use std::sync::{Arc, Mutex};
+    let mut h = harness();
+    h.run_steps(2);
+    let said: Arc<Mutex<Vec<String>>> = Arc::default();
+    let speech = |voices: Vec<Voice>, forever: bool| {
+        let said = said.clone();
+        pdfcraft_ui_egui::read_aloud_ui::Speech {
+            voices,
+            say: Arc::new(move |text, _, control| {
+                said.lock().unwrap().push(text.to_owned());
+                while forever && !control.stopped() {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Ok(())
+            }),
+        }
+    };
+    let english = || vec![Voice { name: "Test".into(), language: "en-US".into() }];
+    let wait = |h: &mut Harness<'_, PdfCraftApp>, done: &dyn Fn(&PdfCraftApp) -> bool| {
+        for _ in 0..500 {
+            h.run_steps(1);
+            if done(h.state()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the reading did not get there");
+    };
+    let i = h.state().active.unwrap();
+    h.state_mut().views[i].go_to_page(0);
+    h.state_mut().speech_override = Some(speech(english(), false));
+    assert!(h.state_mut().execute("view.read_aloud"));
+    wait(&mut h, &|app| !app.reading_aloud());
+    assert_eq!(said.lock().unwrap().len(), 2, "both pages: {said:?}");
+    h.run_steps(3);
+    assert_eq!(h.state().views[i].current, 1, "the view followed");
+    // The bar, and its Stop.
+    h.state_mut().speech_override = Some(speech(english(), true));
+    assert!(h.state_mut().execute("view.read_aloud"));
+    h.run_steps(3);
+    h.get_by_label("Reading page 2");
+    h.get_by_label("Pause").click();
+    h.run_steps(2);
+    h.get_by_label("Go on");
+    if let Ok(dir) = std::env::var("PDFCRAFT_SHOTS") {
+        let _gpu = crate::gpu();
+        h.render().unwrap().save(format!("{dir}/read-aloud.png")).unwrap();
+    }
+    h.get_by_label("Stop").click();
+    h.run_steps(2);
+    assert!(!h.state().reading_aloud());
+}

@@ -10563,6 +10563,24 @@ fn print_readiness_through_tools() {
     assert!(pdfcraft_automation::tools().iter().any(|t| t.name == "print_readiness" && t.read_only));
 }
 
+/// MaewPDF: pages become a WAV file where a voice is installed, and a clear error elsewhere.
+#[test]
+fn pages_are_read_into_a_sound_file() {
+    let dir = workdir("speech");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    assert!(a.call("text_to_speech", &json!({ "doc": doc, "path": "a.wav", "rate": 9 })).is_err());
+    let voices = pdfcraft_platform::speech::voices().unwrap_or_default();
+    let said = a.call("text_to_speech", &json!({ "doc": doc, "path": "a.wav", "pages": [1] }));
+    if voices.is_empty() {
+        assert!(said.is_err() && !dir.join("a.wav").exists());
+        return;
+    }
+    said.unwrap();
+    let wav = std::fs::read(dir.join("a.wav")).unwrap();
+    assert!(wav.starts_with(b"RIFF") && wav.len() > 8000, "{} bytes", wav.len());
+}
+
 /// MaewPDF: the certified copy stamp is one stamp on the page, undone in one step, and drawn.
 #[test]
 fn a_certified_copy_stamp_goes_on_the_page() {

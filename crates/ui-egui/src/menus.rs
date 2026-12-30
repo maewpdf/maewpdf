@@ -159,7 +159,8 @@ const EDIT: &[&str] = &[
     SEP,
     "app.preferences",
 ];
-const ZOOM: &[&str] = &[ACTUAL_SIZE, PAGE_LEVEL, FIT_WIDTH, FIT_HEIGHT, "view.fit_visible", SEP, ZOOM_IN, ZOOM_OUT, SEP, "view.marquee_zoom"];
+const ZOOM: &[&str] =
+    &[ACTUAL_SIZE, PAGE_LEVEL, FIT_WIDTH, FIT_HEIGHT, "view.fit_visible", SEP, ZOOM_IN, ZOOM_OUT, SEP, "view.marquee_zoom", "view.loupe"];
 const NAVIGATION: &[&str] = &["view.focus_page_input", SEP, "view.previous_view", "view.next_view"];
 const DISPLAY: &[&str] = &[
     "view.layout.single",
@@ -387,6 +388,9 @@ impl PdfCraftApp {
             Node::submenu(tl!("Page display"), list(DISPLAY, &mut used)),
             Node::Separator,
         ];
+        // MaewPDF.
+        view.extend(list(&["view.read_aloud"], &mut used));
+        view.push(Node::Separator);
         // Thai edition: rulers and a grid.
         view.extend(list(&["view.rulers", "view.grid", "view.smart_guides", "view.snap", "view.clear_guides"], &mut used));
         view.push(Node::Separator);

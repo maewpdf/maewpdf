@@ -1,8 +1,6 @@
 //! Add a stamp ▸ Certified true copy (MaewPDF): the window that sets the stamp up, with the stamp
 //! shown as it will be, and the tool that places it with a click.
 
-use std::sync::Arc;
-
 use egui::{Align, Layout};
 use pdfcraft_engine::certified_copy::{CertifiedCopy, MAX_LINE};
 use serde::{Deserialize, Serialize};
@@ -51,7 +49,7 @@ pub struct CertifiedCopyDraft {
     /// The stamp the tool places.
     pub(crate) stamp: Option<CustomStamp>,
     /// The stamp shown in the window, and what it was drawn from.
-    preview: Option<(CertifiedCopy, Result<(Arc<Vec<u8>>, egui::TextureHandle), String>)>,
+    preview: Option<(CertifiedCopy, Result<egui::TextureHandle, String>)>,
 }
 
 impl PdfCraftApp {
@@ -101,15 +99,14 @@ impl PdfCraftApp {
 }
 
 /// The stamp drawn at twice its size, for the window.
-fn draw(ctx: &egui::Context, copy: &CertifiedCopy) -> Result<(Arc<Vec<u8>>, egui::TextureHandle), String> {
-    let bytes = copy.pdf()?;
-    let mut renderer = pdfcraft_render::PageRenderer::new(bytes.clone(), Default::default());
+fn draw(ctx: &egui::Context, copy: &CertifiedCopy) -> Result<egui::TextureHandle, String> {
+    let mut renderer = pdfcraft_render::PageRenderer::new(copy.pdf()?, Default::default());
     let out = renderer.render(pdfcraft_render::RenderRequest { page: 0, scale: 2.0 * ctx.pixels_per_point().clamp(1.0, 3.0), ..Default::default() });
     if let Some(e) = out.error {
         return Err(e);
     }
     let image = crate::canvas::texture_image([out.width as usize, out.height as usize], out.rgba);
-    Ok((bytes, ctx.load_texture("certified-copy", image, egui::TextureOptions::LINEAR)))
+    Ok(ctx.load_texture("certified-copy", image, egui::TextureOptions::LINEAR))
 }
 
 /// The window. Returns (place it, cancel).
@@ -127,7 +124,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
     ui.painter().rect(sheet, 6.0, egui::Color32::WHITE, egui::Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
     let mut ready = false;
     match app.certified_copy.preview.as_ref().map(|(_, drawn)| drawn) {
-        Some(Ok((_, texture))) => {
+        Some(Ok(texture)) => {
             ready = true;
             let size = texture.size_vec2();
             let k = ((sheet.width() - 16.0) / size.x).min((sheet.height() - 16.0) / size.y);
@@ -156,7 +153,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
         ui.label(tl!("Ink:"));
         ui.horizontal(|ui| {
             for (i, (name, _)) in INKS.iter().enumerate() {
-                ui.radio_value(&mut s.ink, i, tl!(name));
+                widgets::radio_value(ui, &mut s.ink, i, tl!(name));
             }
         });
         ui.end_row();

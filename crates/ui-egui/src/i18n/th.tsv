@@ -3400,3 +3400,18 @@ error	the file could not be renamed: {0}	เปลี่ยนชื่อไฟ
 	Date in Thai digits	วันที่เป็นเลขไทย
 	Frame round the stamp	มีกรอบรอบตรา
 	Place on the page	วางบนหน้า
+	Magnifying glass	แว่นขยาย
+	Point at the page to enlarge it. Click for 2×, 3× or 4×; Esc puts the glass away.	ชี้บนหน้าเพื่อขยายดู คลิกเพื่อเปลี่ยนเป็น 2×, 3× หรือ 4× กด Esc เพื่อเก็บแว่น
+	Read out loud (again to stop)	อ่านออกเสียง (กดอีกครั้งเพื่อหยุด)
+	Reading page {n}	กำลังอ่านหน้า {n}
+	Reading the selected text	กำลังอ่านข้อความที่เลือก
+	Go on	อ่านต่อ
+	Pause	พัก
+	Stop	หยุด
+	Speed	ความเร็ว
+	Voice	เสียง
+	There is no text to read from here on. A scanned page needs Scan & OCR first.	ตั้งแต่หน้านี้ไปไม่มีข้อความให้อ่าน ถ้าเป็นหน้าสแกน ให้ทำ OCR ก่อน
+error	no Thai voice is installed on this computer	เครื่องนี้ยังไม่มีเสียงภาษาไทย เพิ่มได้ในการตั้งค่า Windows ที่ เวลาและภาษา > เสียงพูด
+error	no voice is installed on this computer	เครื่องนี้ยังไม่มีเสียงสำหรับอ่าน
+error	reading out loud works on Windows only for now	อ่านออกเสียงได้เฉพาะบน Windows ในตอนนี้
+error	the speech could not be played; check the sound output	เล่นเสียงไม่ได้ ลองตรวจลำโพงหรือหูฟัง

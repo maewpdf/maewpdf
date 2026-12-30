@@ -342,6 +342,7 @@ use workflows::ocr_web;
 use workflows::optimize_ui;
 use workflows::print_paper;
 use workflows::print_ui;
+pub use workflows::read_aloud_ui;
 use workflows::scan_clean_ui;
 use workflows::web_print;
 
@@ -1009,6 +1010,11 @@ pub struct PdfCraftApp {
     pub export_draft: export_ui::ExportDraft,
     /// A running export's progress.
     export_status: Option<export_ui::ExportStatus>,
+    /// View ▸ Read out loud (MaewPDF): its settings, and the reading under way.
+    pub read_aloud: read_aloud_ui::Settings,
+    reading: Option<read_aloud_ui::Reading>,
+    /// Tests: these voices instead of the computer's.
+    pub speech_override: Option<read_aloud_ui::Speech>,
     /// The saved Fill & Sign signature and initials (drawn or typed).
     pub signature: Option<fill_sign::SavedSig>,
     pub initials: Option<fill_sign::SavedSig>,

@@ -166,6 +166,7 @@ mod tests {
             QuickTool::Link,
             QuickTool::SignArea { certify: false },
             QuickTool::MarqueeZoom,
+            QuickTool::Loupe,
             QuickTool::Snapshot,
             QuickTool::ColumnSelect,
         ];
@@ -188,6 +189,7 @@ mod tests {
                 | QuickTool::Link
                 | QuickTool::SignArea { .. }
                 | QuickTool::MarqueeZoom
+                | QuickTool::Loupe
                 | QuickTool::Snapshot
                 | QuickTool::ColumnSelect => {}
             }

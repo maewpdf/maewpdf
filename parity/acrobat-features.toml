@@ -1066,11 +1066,11 @@ title = "Loupe magnifier tool"
 area = "B"
 tier = "P2"
 milestone = "M3"
-status = "planned"
-commands = []
+status = "shipped"
+commands = ["view.loupe"]
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/viewer.rs::the_magnifying_glass_enlarges_the_page_under_the_pointer", "crates/ui-egui/src/canvas/loupe.rs::the_lens_asks_only_for_the_pieces_it_shows", "crates/ui-egui/src/canvas/loupe.rs::the_lens_is_cut_at_the_edges_of_a_piece"]
+notes = "MaewPDF: a round lens at the pointer, 2, 3 or 4 times (a click takes the next), drawn from sharp pieces of the page; with the cat pattern on it is a paw print. What page_render at a higher dpi gives an agent"
 
 [[feature]]
 id = "view.pan-and-zoom"
@@ -9545,11 +9545,11 @@ title = "Read out loud (platform TTS)"
 area = "M"
 tier = "P2"
 milestone = "M12"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["view.read_aloud"]
+tools = ["text_to_speech"]
+evidence = ["crates/platform/src/speech.rs::recordings_of_one_format_are_joined_and_damaged_ones_refused", "crates/platform/src/speech.rs::a_voice_is_picked_by_language_and_choice", "crates/platform/src/speech.rs::an_installed_voice_records_speech", "crates/engine/src/read_aloud.rs::lines_are_joined_and_languages_kept_apart", "crates/engine/src/read_aloud.rs::long_text_is_cut_without_losing_any", "crates/automation/tests/it/automation.rs::pages_are_read_into_a_sound_file", "crates/ui-egui/tests/it/viewer.rs::reading_out_loud_follows_the_pages_and_stops"]
+notes = "MaewPDF: Windows only, with the installed voices, offline. Reads the selected text, or from the current page to the end while the view follows; Thai lines by a Thai voice, the rest by another; pause and stop. Not yet: macOS, Linux and web, reading form fields and marking the words being read"
 
 [[feature]]
 id = "a11y.read-aloud-options"
@@ -9557,11 +9557,11 @@ title = "Read-aloud voice, pitch and speed"
 area = "M"
 tier = "P2"
 milestone = "M12"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["view.read_aloud"]
+tools = ["text_to_speech"]
+evidence = ["crates/platform/src/speech.rs::a_voice_is_picked_by_language_and_choice", "crates/ui-egui/tests/it/viewer.rs::reading_out_loud_follows_the_pages_and_stops"]
+notes = "MaewPDF: speed 0.5 to 2 and the voice for each language, kept with the settings. Not yet: pitch and volume"
 
 [[feature]]
 id = "a11y.replace-page-colors"

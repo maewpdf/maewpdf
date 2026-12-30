@@ -40,6 +40,9 @@ pub struct CertifiedCopy {
     pub frame: bool,
 }
 
+/// A line of the stamp: its text, size and whether it is bold.
+type Line = (String, f64, bool);
+
 /// `text` on one line, at most [`MAX_LINE`] characters.
 fn line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_LINE).collect()
@@ -47,7 +50,7 @@ fn line(text: &str) -> String {
 
 impl CertifiedCopy {
     /// The stamp's lines above and below the signature: text, size and whether it is bold.
-    fn lines(&self) -> (Vec<(String, f64, bool)>, Vec<(String, f64, bool)>) {
+    fn lines(&self) -> (Vec<Line>, Vec<Line>) {
         let some = |t: &str, wrap: &dyn Fn(&str) -> String| Some(line(t)).filter(|t| !t.is_empty()).map(|t| wrap(&t));
         let mut above = vec![(HEADING.to_owned(), 20.0, true)];
         above.extend(some(&self.purpose, &|t| format!("ใช้สำหรับ {t} เท่านั้น")).map(|t| (t, 14.0, false)));
@@ -76,14 +79,14 @@ impl CertifiedCopy {
             width = width.max(text_width(&t) + 2.0 * PAD + 2.0);
         }
         let leading = |size: f64| size * 1.05;
-        let tall = |lines: &[(String, f64, bool)]| lines.iter().map(|(_, size, _)| leading(*size)).sum::<f64>();
+        let tall = |lines: &[Line]| lines.iter().map(|(_, size, _)| leading(*size)).sum::<f64>();
         let height = 2.0 * PAD + tall(&above) + SIGNATURE[1] + tall(&below);
         let err = |e: &dyn std::fmt::Display| e.to_string();
         let mut doc = pdfcraft_create::blank(width, height, 1).map_err(|e| err(&e))?;
 
         let mut top = height - PAD;
         let mut texts = Vec::new();
-        let mut lay = |lines: &[(String, f64, bool)], top: &mut f64| {
+        let mut lay = |lines: &[Line], top: &mut f64| {
             for (text, size, bold) in lines {
                 texts.push(AddedText { rect: [1.0, *top - size, width - 1.0, *top], ..self.text(text, *size, *bold) });
                 *top -= leading(*size);

@@ -172,6 +172,7 @@ impl PdfCraftApp {
             "trusted": trusted,
             "custom_stamps": stamps_ui::encode(&self.custom_stamps),
             "certified_copy": self.certified_copy.settings,
+            "read_aloud": self.read_aloud,
             "javascript": self.session.javascript(),
             "actions": actions_ui::encode(&self.custom_actions),
             "combine_columns": self.combine_columns.to_json(),
@@ -635,6 +636,7 @@ impl PdfCraftApp {
         }
         self.custom_stamps = stamps_ui::decode(&v["custom_stamps"]);
         self.certified_copy.settings = serde_json::from_value(v["certified_copy"].clone()).unwrap_or_default();
+        self.read_aloud = serde_json::from_value(v["read_aloud"].clone()).unwrap_or_default();
         self.custom_actions = actions_ui::decode(&v["actions"]);
         if let Some(on) = v["javascript"].as_bool() {
             self.session.set_javascript(on);

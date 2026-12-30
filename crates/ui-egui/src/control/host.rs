@@ -132,6 +132,7 @@ impl Host for crate::PdfCraftApp {
                 crate::QuickTool::Link => "link".to_string(),
                 crate::QuickTool::SignArea { certify: false } => "sign".to_string(),
                 crate::QuickTool::SignArea { certify: true } => "certify".to_string(),
+                crate::QuickTool::Loupe => "loupe".to_string(),
                 crate::QuickTool::MarqueeZoom => "marquee-zoom".to_string(),
                 crate::QuickTool::Snapshot => "snapshot".to_string(),
                 crate::QuickTool::ColumnSelect => "column-select".to_string(),

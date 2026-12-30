@@ -44,6 +44,8 @@ pub(super) mod wheel_reset;
 mod xform;
 mod zoom;
 pub(super) mod zoom_snap;
+// MaewPDF: the magnifying glass.
+pub(super) mod loupe;
 
 pub(crate) use area::SignTab;
 pub(crate) use area::signature_badges;
@@ -785,6 +787,8 @@ pub struct DocView {
     pub(crate) pages_focus_id: Option<egui::Id>,
     /// Marquee Zoom / Snapshot: the rectangle being dragged (page, start), and a finished one.
     pub marquee: Option<(usize, Pos2)>,
+    /// The magnifying glass over the pages (MaewPDF).
+    pub(crate) loupe: loupe::Loupe,
     pub marquee_done: Option<crate::zoom_snap::Marquee>,
     /// Snapshot: the area just copied (page, view-space rect), kept with a small menu under it
     /// (Print area…, Save as image…), and what was chosen there.
@@ -1235,6 +1239,7 @@ impl DocView {
             panel_drag: None,
             pages_focus_id: None,
             marquee: None,
+            loupe: Default::default(),
             marquee_done: None,
             area_pick: None,
             area_choice: None,
@@ -1731,8 +1736,12 @@ fn paint_page_tiles(
     let (vx1, vy1) = (((u1.min(1.0) * dw as f32).ceil() as u32).min(dw), ((v1.min(1.0) * dh as f32).ceil() as u32).min(dh));
     // Tiles of earlier zooms first, stretched, the nearest scale last (on top):
     // until the current tiles arrive, a zoom shows them rather than the backdrop.
-    let mut older: Vec<(f32, u32, u32, &TextureHandle)> =
-        view.tiles.iter().filter(|((p, t, _, _), _)| *p == i && *t != tag).map(|((_, t, ox, oy), tex)| (tag_scale(*t), *ox, *oy, tex)).collect();
+    let mut older: Vec<(f32, u32, u32, &TextureHandle)> = view
+        .tiles
+        .iter()
+        .filter(|((p, t, _, _), _)| *p == i && *t != tag && Some(*t) != view.loupe.tag())
+        .map(|((_, t, ox, oy), tex)| (tag_scale(*t), *ox, *oy, tex))
+        .collect();
     older.sort_by(|a, b| (b.0 / scale).ln().abs().total_cmp(&(a.0 / scale).ln().abs()));
     for (s, ox, oy, tex) in older {
         let (ow, oh) = (device_pixels(pw_pt, s) as f32, device_pixels(ph_pt, s) as f32);
@@ -3474,6 +3483,7 @@ fn tool_selects_text(tool: QuickTool, preparing: bool) -> bool {
         | QuickTool::Link
         | QuickTool::SignArea { .. }
         | QuickTool::MarqueeZoom
+        | QuickTool::Loupe
         | QuickTool::Snapshot => false,
     }
 }
@@ -3734,6 +3744,8 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     // In Preferences ▸ Date format, or why it can't be stamped into the PDF.
     let date_text = crate::date_text_for_pdf(&app.session);
     let by_line = app.session.stamp_by_line(&author);
+    loupe::begin_frame(view, tool == QuickTool::Loupe);
+    let paw_loupe = app.cat_pattern && t.kind.coloured();
     let custom_stamp = match tool {
         QuickTool::CustomStamp(i) => app.custom_stamps.get(i).cloned(),
         QuickTool::CertifiedCopy => app.certified_copy.stamp.clone(),
@@ -3909,6 +3921,9 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let pan_held = track_scroll(ui, view, &out, glide);
     plan_renders(ui, view, info, out.inner, &RenderPlan { visible_pages: &visible_pages, tag, scale, sharp_held, pan_held, hand });
 
+    if tool == QuickTool::Loupe {
+        loupe::paint(ui.painter(), view, avail, paper, &t, paw_loupe);
+    }
     let text_done = frame_overlays(ui, view, &env, primary_down, hover_text);
     if let Some(why) = view.objects.notice.take() {
         refused = Some(why);
@@ -4246,6 +4261,11 @@ fn apply_frame_requests(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui, 
     }
     if let Some(why) = refused {
         app.notify_error(why);
+    }
+    if app.active == Some(index)
+        && let Some(area) = app.views.get(index).map(DocView::viewport_rect)
+    {
+        app.read_aloud_bar(ui.ctx(), area, &Tokens::get(ui.ctx()));
     }
     if open_signature || open_initials {
         app.signature_draft = crate::fill_sign::SigDraft::new(open_initials, &app.comment_prefs.author);

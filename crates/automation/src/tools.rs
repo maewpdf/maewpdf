@@ -272,6 +272,11 @@ pub fn tools() -> Vec<ToolDef> {
             .with(schema(json!({ "doc": doc(), "pages": pages("to count (default: all)"),
                 "exclude_tables": { "type": "boolean" }, "exclude_code": { "type": "boolean" }, "exclude_images": { "type": "boolean" }
             }), &["doc"])),
+        t("text_to_speech", "Read pages into a sound file", "Read the text of pages (default all) out loud with the voices installed on this computer, into a WAV file at path: Thai passages by a Thai voice, the rest by an English one. voice picks an installed voice by name for the language it speaks; rate is 0.5 to 2 (default 1). At most 60000 characters a call. Windows only for now; nothing is sent anywhere. Copy permission is required.")
+            .cmd("view.read_aloud")
+            .with(schema(json!({ "doc": doc(), "path": { "type": "string" }, "pages": pages("to read (default: all)"),
+                "voice": { "type": "string" }, "rate": { "type": "number", "minimum": 0.5, "maximum": 2 }
+            }), &["doc", "path"])),
         t("text_extract", "Extract text", "Extract the text of some or all pages, in reading order. With rect, only the text inside that rectangle on each page, as Column select takes it: one row per visual line, side-by-side pieces (table cells) separated by a tab. With format \"html\", each page also carries html, the same text as Copy with formatting puts on the clipboard (paragraphs, bold, italic, size, colour and font family), and styles_incomplete when some styles had to be left out. With rect, the html is that text in line order, not split into the column's rows and cells. A page whose content was cut at the renderer's limits carries truncated: true; its text is incomplete. The HTML of one call is capped at 32 MiB in total; pages past the cap carry empty html with styles_incomplete. html_truncated is set when that cap is reached or when a page's own copy was cut at its span or size cap.")
             .ro()
             .cmd("edit.column_select")

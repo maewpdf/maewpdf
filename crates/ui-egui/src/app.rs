@@ -370,6 +370,9 @@ impl PdfCraftApp {
             unmarked_page: Default::default(),
             export_draft: Default::default(),
             export_status: None,
+            read_aloud: Default::default(),
+            reading: None,
+            speech_override: None,
             signature: None,
             initials: None,
             signature_draft: Default::default(),
@@ -832,6 +835,7 @@ impl PdfCraftApp {
             }
         }
         self.poll_export();
+        self.poll_read_aloud();
         self.auto_ocr_scanned_page();
         self.poll_ocr();
         self.poll_optimize();
