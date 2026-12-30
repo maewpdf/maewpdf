@@ -149,7 +149,12 @@ pub fn preference_card<R>(
     ctx: &mut PrefSearchContext,
     content: impl FnOnce(&mut egui::Ui, &mut PrefSearchContext) -> R,
 ) -> R {
-    let card_fill = if t.kind == ThemeKind::Light { Color32::from_rgb(0xF7, 0xF8, 0xFA) } else { Color32::from_rgb(0x24, 0x24, 0x28) };
+    let card_fill = match t.kind {
+        ThemeKind::Light => Color32::from_rgb(0xF7, 0xF8, 0xFA),
+        ThemeKind::Dark => Color32::from_rgb(0x24, 0x24, 0x28),
+        // The coloured themes: between the panel and the area behind pages, in their own hue.
+        _ => t.panel.lerp_to_gamma(t.pasteboard, 0.5),
+    };
     egui::Frame::new()
         .fill(card_fill)
         .stroke(Stroke::new(1.0, t.border))

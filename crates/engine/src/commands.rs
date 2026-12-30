@@ -306,6 +306,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("view.theme.system", "Use system setting", None, None, Nothing, "settings"),
     c("view.theme.light", "Light gray", None, None, Nothing, "sun"),
     c("view.theme.dark", "Dark gray", None, None, Nothing, "moon"),
+    c("view.theme.cream", "Amber cream", None, None, Nothing, "sun"),
+    c("view.theme.sakura", "Sakura", None, None, Nothing, "sun"),
+    c("view.theme.mint", "Mint", None, None, Nothing, "sun"),
+    c("view.theme.coffee", "Amber coffee", None, None, Nothing, "moon"),
+    c("view.theme.midnight", "Midnight blue", None, None, Nothing, "moon"),
+    c("view.theme.grape", "Grape", None, None, Nothing, "moon"),
     // Command+M belongs to Minimize on macOS; Ctrl+M opens Comments elsewhere (#3741).
     CommandSpec { shortcut_on_mac: false, ..c("comment.list", "Comments panel", VIEW, Some(Shortcut::cmd("M")), Document, "message-square-text") },
     c("comment.note", "Add a sticky note", None, None, Annotate, "sticky-note"),

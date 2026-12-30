@@ -7,10 +7,7 @@
 use pdfcraft_engine::Edit;
 use pdfcraft_engine::commands::{self, COMMANDS, CommandSpec, Shortcut};
 
-use crate::{
-    Dialog, Mode, PdfCraftApp, PropsTab, RightPanel, SaveTarget,
-    theme::{ThemeKind, ThemePreference},
-};
+use crate::{Dialog, Mode, PdfCraftApp, PropsTab, RightPanel, SaveTarget, theme::ThemePreference};
 
 /// Keys the document view handles itself (`canvas::shortcuts`), for the View menu, tooltips and
 /// Help ▸ Keyboard shortcuts. Keep them in step with the bindings there.
@@ -374,13 +371,15 @@ impl PdfCraftApp {
             "view.next_tab" => self.step_tab(true),
             "view.previous_tab" => self.step_tab(false),
             "view.theme" => {
-                let next = if self.theme == ThemeKind::Light { ThemePreference::Dark } else { ThemePreference::Light };
+                let next = if self.theme.dark() { ThemePreference::Light } else { ThemePreference::Dark };
                 self.set_theme_preference(next);
             }
             command if command.starts_with("measure.") => crate::measure_ui::command(self, command),
-            "view.theme.system" => self.set_theme_preference(ThemePreference::System),
-            "view.theme.light" => self.set_theme_preference(ThemePreference::Light),
-            "view.theme.dark" => self.set_theme_preference(ThemePreference::Dark),
+            command if command.starts_with("view.theme.") => {
+                if let Some(choice) = crate::theme::THEME_CHOICES.iter().find(|c| c.command == command) {
+                    self.set_theme_preference(choice.preference);
+                }
+            }
             "view.fit_visible" => {
                 if let Some(i) = self.active
                     && let Err(e) = self.fit_visible(i)

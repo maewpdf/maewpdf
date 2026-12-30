@@ -11,6 +11,26 @@ pub enum ThemeKind {
     #[default]
     Light,
     Dark,
+    // Thai edition: the coloured themes, light ones first.
+    Cream,
+    Sakura,
+    Mint,
+    Coffee,
+    Midnight,
+    Grape,
+}
+
+impl ThemeKind {
+    /// Every theme, in the order they are offered.
+    pub const ALL: [Self; 8] = [Self::Light, Self::Dark, Self::Cream, Self::Sakura, Self::Mint, Self::Coffee, Self::Midnight, Self::Grape];
+
+    /// Whether its surfaces are dark, so shadows, egui's base style and fixed colours follow.
+    pub fn dark(self) -> bool {
+        match self {
+            Self::Light | Self::Cream | Self::Sakura | Self::Mint => false,
+            Self::Dark | Self::Coffee | Self::Midnight | Self::Grape => true,
+        }
+    }
 }
 
 /// The saved user choice, independent of the light/dark colours currently displayed. A fresh
@@ -21,7 +41,41 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+    Cream,
+    Sakura,
+    Mint,
+    Coffee,
+    Midnight,
+    Grape,
 }
+
+/// One theme choice as the menus, Preferences, the commands and `--theme` offer it.
+pub struct ThemeChoice {
+    pub preference: ThemePreference,
+    /// The value of `--theme` and the `theme` option.
+    pub option: &'static str,
+    pub command: &'static str,
+    /// English; translate it where it is shown.
+    pub label: &'static str,
+    pub icon: &'static str,
+}
+
+const fn choice(preference: ThemePreference, option: &'static str, command: &'static str, label: &'static str, icon: &'static str) -> ThemeChoice {
+    ThemeChoice { preference, option, command, label, icon }
+}
+
+/// Every theme choice, in the order they are offered.
+pub const THEME_CHOICES: [ThemeChoice; 9] = [
+    choice(ThemePreference::System, "system", "view.theme.system", "Use system setting", "monitor"),
+    choice(ThemePreference::Light, "light", "view.theme.light", "Light gray", "sun"),
+    choice(ThemePreference::Dark, "dark", "view.theme.dark", "Dark gray", "moon"),
+    choice(ThemePreference::Cream, "cream", "view.theme.cream", "Amber cream", "sun"),
+    choice(ThemePreference::Sakura, "sakura", "view.theme.sakura", "Sakura", "sun"),
+    choice(ThemePreference::Mint, "mint", "view.theme.mint", "Mint", "sun"),
+    choice(ThemePreference::Coffee, "coffee", "view.theme.coffee", "Amber coffee", "moon"),
+    choice(ThemePreference::Midnight, "midnight", "view.theme.midnight", "Midnight blue", "moon"),
+    choice(ThemePreference::Grape, "grape", "view.theme.grape", "Grape", "moon"),
+];
 
 impl ThemePreference {
     /// The colours to draw. `system` is what the operating system says, `None` when it says
@@ -30,6 +84,12 @@ impl ThemePreference {
         match self {
             Self::Light => ThemeKind::Light,
             Self::Dark => ThemeKind::Dark,
+            Self::Cream => ThemeKind::Cream,
+            Self::Sakura => ThemeKind::Sakura,
+            Self::Mint => ThemeKind::Mint,
+            Self::Coffee => ThemeKind::Coffee,
+            Self::Midnight => ThemeKind::Midnight,
+            Self::Grape => ThemeKind::Grape,
             Self::System => match system {
                 Some(true) => ThemeKind::Dark,
                 Some(false) => ThemeKind::Light,
@@ -124,6 +184,156 @@ impl Tokens {
                 page_shadow: Color32::from_black_alpha(120),
                 radius: 6,
             },
+            ThemeKind::Cream => Self {
+                kind,
+                titlebar: Color32::from_rgb(0xF3, 0xE9, 0xD8),
+                chrome: Color32::from_rgb(0xFF, 0xFB, 0xF3),
+                panel: Color32::from_rgb(0xFF, 0xFB, 0xF3),
+                pasteboard: Color32::from_rgb(0xF5, 0xED, 0xDF),
+                card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                border: Color32::from_rgb(0xE3, 0xD5, 0xBC),
+                divider: Color32::from_rgb(0xED, 0xE2, 0xCF),
+                text: Color32::from_rgb(0x2E, 0x24, 0x18),
+                text_muted: Color32::from_rgb(0x6A, 0x5A, 0x45),
+                text_faint: Color32::from_rgb(0x75, 0x65, 0x50),
+                icon: Color32::from_rgb(0x54, 0x45, 0x2F),
+                quick_action: Color32::from_rgb(0xB4, 0x53, 0x09),
+                hover: Color32::from_rgb(0xF7, 0xEE, 0xDD),
+                pressed: Color32::from_rgb(0xEE, 0xE0, 0xC8),
+                selected: Color32::from_rgb(0xFC, 0xE5, 0xC0),
+                accent: Color32::from_rgb(0xB4, 0x53, 0x09),
+                accent_text: Color32::from_rgb(0x96, 0x43, 0x0A),
+                accent_soft: Color32::from_rgb(0xFD, 0xEB, 0xCD),
+                field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                badge_new: Color32::from_rgb(0xB4, 0x53, 0x09),
+                page_shadow: Color32::from_black_alpha(34),
+                radius: 6,
+            },
+            ThemeKind::Sakura => Self {
+                kind,
+                titlebar: Color32::from_rgb(0xF6, 0xDF, 0xE6),
+                chrome: Color32::from_rgb(0xFF, 0xF8, 0xFA),
+                panel: Color32::from_rgb(0xFF, 0xF8, 0xFA),
+                pasteboard: Color32::from_rgb(0xFB, 0xEC, 0xF0),
+                card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                border: Color32::from_rgb(0xEB, 0xCB, 0xD5),
+                divider: Color32::from_rgb(0xF3, 0xDD, 0xE4),
+                text: Color32::from_rgb(0x33, 0x20, 0x2A),
+                text_muted: Color32::from_rgb(0x70, 0x50, 0x5E),
+                text_faint: Color32::from_rgb(0x7A, 0x5A, 0x68),
+                icon: Color32::from_rgb(0x5E, 0x3E, 0x4C),
+                quick_action: Color32::from_rgb(0xC2, 0x18, 0x5B),
+                hover: Color32::from_rgb(0xFC, 0xEC, 0xF1),
+                pressed: Color32::from_rgb(0xF6, 0xDC, 0xE4),
+                selected: Color32::from_rgb(0xFB, 0xD9, 0xE4),
+                accent: Color32::from_rgb(0xC2, 0x18, 0x5B),
+                accent_text: Color32::from_rgb(0xA3, 0x13, 0x4C),
+                accent_soft: Color32::from_rgb(0xFC, 0xE1, 0xEA),
+                field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                badge_new: Color32::from_rgb(0xC2, 0x18, 0x5B),
+                page_shadow: Color32::from_black_alpha(34),
+                radius: 6,
+            },
+            ThemeKind::Mint => Self {
+                kind,
+                titlebar: Color32::from_rgb(0xD9, 0xEB, 0xE2),
+                chrome: Color32::from_rgb(0xF7, 0xFC, 0xF9),
+                panel: Color32::from_rgb(0xF7, 0xFC, 0xF9),
+                pasteboard: Color32::from_rgb(0xE9, 0xF4, 0xEE),
+                card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                border: Color32::from_rgb(0xC5, 0xDD, 0xD1),
+                divider: Color32::from_rgb(0xDB, 0xEB, 0xE3),
+                text: Color32::from_rgb(0x1B, 0x2B, 0x24),
+                text_muted: Color32::from_rgb(0x48, 0x61, 0x56),
+                text_faint: Color32::from_rgb(0x52, 0x6A, 0x5F),
+                icon: Color32::from_rgb(0x34, 0x50, 0x4A),
+                quick_action: Color32::from_rgb(0xB4, 0x53, 0x09),
+                hover: Color32::from_rgb(0xE8, 0xF4, 0xEE),
+                pressed: Color32::from_rgb(0xD6, 0xEA, 0xDF),
+                selected: Color32::from_rgb(0xCF, 0xEB, 0xDD),
+                accent: Color32::from_rgb(0x0F, 0x7A, 0x55),
+                accent_text: Color32::from_rgb(0x0B, 0x64, 0x46),
+                accent_soft: Color32::from_rgb(0xD8, 0xF0, 0xE4),
+                field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                badge_new: Color32::from_rgb(0x0F, 0x7A, 0x55),
+                page_shadow: Color32::from_black_alpha(34),
+                radius: 6,
+            },
+            ThemeKind::Coffee => Self {
+                kind,
+                titlebar: Color32::from_rgb(0x1C, 0x15, 0x12),
+                chrome: Color32::from_rgb(0x2A, 0x21, 0x1C),
+                panel: Color32::from_rgb(0x2A, 0x21, 0x1C),
+                pasteboard: Color32::from_rgb(0x17, 0x11, 0x0E),
+                card: Color32::from_rgb(0x34, 0x2A, 0x24),
+                border: Color32::from_rgb(0x4A, 0x3C, 0x33),
+                divider: Color32::from_rgb(0x3D, 0x31, 0x2A),
+                text: Color32::from_rgb(0xF4, 0xEA, 0xE0),
+                text_muted: Color32::from_rgb(0xC0, 0xAE, 0x9F),
+                text_faint: Color32::from_rgb(0xAC, 0x9A, 0x8B),
+                icon: Color32::from_rgb(0xE2, 0xD2, 0xC4),
+                quick_action: Color32::from_rgb(0xFF, 0xB8, 0x4D),
+                hover: Color32::from_rgb(0x3A, 0x2E, 0x27),
+                pressed: Color32::from_rgb(0x48, 0x3A, 0x31),
+                selected: Color32::from_rgb(0x5A, 0x3D, 0x1C),
+                accent: Color32::from_rgb(0xC9, 0x74, 0x1A),
+                accent_text: Color32::from_rgb(0xFF, 0xC2, 0x7A),
+                accent_soft: Color32::from_rgb(0x4C, 0x35, 0x20),
+                field: Color32::from_rgb(0x1F, 0x18, 0x14),
+                badge_new: Color32::from_rgb(0xA8, 0x5A, 0x0C),
+                page_shadow: Color32::from_black_alpha(120),
+                radius: 6,
+            },
+            ThemeKind::Midnight => Self {
+                kind,
+                titlebar: Color32::from_rgb(0x0E, 0x15, 0x24),
+                chrome: Color32::from_rgb(0x17, 0x20, 0x36),
+                panel: Color32::from_rgb(0x17, 0x20, 0x36),
+                pasteboard: Color32::from_rgb(0x0B, 0x11, 0x1E),
+                card: Color32::from_rgb(0x1F, 0x2A, 0x45),
+                border: Color32::from_rgb(0x32, 0x40, 0x62),
+                divider: Color32::from_rgb(0x28, 0x34, 0x52),
+                text: Color32::from_rgb(0xE8, 0xEE, 0xFA),
+                text_muted: Color32::from_rgb(0xA5, 0xB3, 0xCF),
+                text_faint: Color32::from_rgb(0x93, 0xA2, 0xC0),
+                icon: Color32::from_rgb(0xCB, 0xD6, 0xEC),
+                quick_action: Color32::from_rgb(0xFF, 0xB8, 0x4D),
+                hover: Color32::from_rgb(0x24, 0x31, 0x52),
+                pressed: Color32::from_rgb(0x2F, 0x3E, 0x64),
+                selected: Color32::from_rgb(0x25, 0x45, 0x7F),
+                accent: Color32::from_rgb(0x4C, 0x8D, 0xFF),
+                accent_text: Color32::from_rgb(0x93, 0xBB, 0xFF),
+                accent_soft: Color32::from_rgb(0x22, 0x3A, 0x69),
+                field: Color32::from_rgb(0x10, 0x18, 0x29),
+                badge_new: Color32::from_rgb(0x2F, 0x6F, 0xE0),
+                page_shadow: Color32::from_black_alpha(120),
+                radius: 6,
+            },
+            ThemeKind::Grape => Self {
+                kind,
+                titlebar: Color32::from_rgb(0x18, 0x12, 0x25),
+                chrome: Color32::from_rgb(0x24, 0x1B, 0x36),
+                panel: Color32::from_rgb(0x24, 0x1B, 0x36),
+                pasteboard: Color32::from_rgb(0x13, 0x0E, 0x1E),
+                card: Color32::from_rgb(0x2E, 0x23, 0x44),
+                border: Color32::from_rgb(0x46, 0x37, 0x64),
+                divider: Color32::from_rgb(0x39, 0x2C, 0x54),
+                text: Color32::from_rgb(0xF0, 0xEA, 0xFB),
+                text_muted: Color32::from_rgb(0xB9, 0xAB, 0xD4),
+                text_faint: Color32::from_rgb(0xA5, 0x96, 0xC2),
+                icon: Color32::from_rgb(0xDA, 0xCE, 0xF0),
+                quick_action: Color32::from_rgb(0xFF, 0xB8, 0x4D),
+                hover: Color32::from_rgb(0x34, 0x28, 0x4F),
+                pressed: Color32::from_rgb(0x42, 0x33, 0x63),
+                selected: Color32::from_rgb(0x4B, 0x34, 0x7F),
+                accent: Color32::from_rgb(0x9B, 0x6B, 0xFF),
+                accent_text: Color32::from_rgb(0xC6, 0xAE, 0xFF),
+                accent_soft: Color32::from_rgb(0x3D, 0x2B, 0x69),
+                field: Color32::from_rgb(0x1B, 0x14, 0x2B),
+                badge_new: Color32::from_rgb(0x7C, 0x4D, 0xE0),
+                page_shadow: Color32::from_black_alpha(120),
+                radius: 6,
+            },
         }
     }
 
@@ -133,7 +343,7 @@ impl Tokens {
     }
 
     pub fn dark(&self) -> bool {
-        self.kind == ThemeKind::Dark
+        self.kind.dark()
     }
 }
 

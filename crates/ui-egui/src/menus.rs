@@ -15,7 +15,6 @@ use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
 use pdfcraft_engine::commands::{self, Shortcut};
 
 use crate::canvas::{Fit, PageLayout};
-use crate::theme::ThemePreference;
 use crate::{PdfCraftApp, RightPanel};
 
 pub(super) mod tab_context;
@@ -172,7 +171,18 @@ const DISPLAY: &[&str] = &[
     "view.fit_width_scrolling",
     "view.fit_one_page",
 ];
-const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
+const THEMES: &[&str] = &[
+    "view.theme.system",
+    "view.theme.light",
+    "view.theme.dark",
+    SEP,
+    "view.theme.cream",
+    "view.theme.sakura",
+    "view.theme.mint",
+    "view.theme.coffee",
+    "view.theme.midnight",
+    "view.theme.grape",
+];
 const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
 const MODES: &[&str] = &["view.full_screen", "view.full_screen_with_menu_bar", "view.read_mode", crate::viewer_prefs::TOGGLE];
@@ -555,9 +565,9 @@ impl PdfCraftApp {
             "view.side_panel" => Some(self.right.is_some()),
             "view.tools_pane" => Some(self.left_open),
             "view.split" => Some(self.panes.split.is_some()),
-            "view.theme.system" => Some(self.theme_preference == ThemePreference::System),
-            "view.theme.light" => Some(self.theme_preference == ThemePreference::Light),
-            "view.theme.dark" => Some(self.theme_preference == ThemePreference::Dark),
+            command if command.starts_with("view.theme.") => {
+                crate::theme::THEME_CHOICES.iter().find(|c| c.command == command).map(|c| self.theme_preference == c.preference)
+            }
             PANEL => Some(panel(command).is_some_and(|p| self.right == Some(p))),
             _ => None,
         };

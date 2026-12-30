@@ -1,28 +1,26 @@
-//! Preferences › Appearance: the appearance mode (follow the system, light or dark) above a light
-//! and a dark theme card, each with a small picture of PdfCraft in that theme.
+//! Preferences › Appearance: the appearance mode (follow the system, or one theme) above a card for
+//! every theme, each with a small picture of PdfCraft in that theme.
 
 use egui::{CornerRadius, Rect, RichText, Stroke, pos2, vec2};
 
 use crate::PdfCraftApp;
-use crate::theme::{self, ThemeKind, ThemePreference, Tokens};
+use crate::theme::{self, THEME_CHOICES, ThemeChoice, ThemeKind, ThemePreference, Tokens};
 
-/// The themes each card offers. One of each today; a new theme is one more row here.
-pub const LIGHT_THEMES: &[(ThemeKind, &str)] = &[(ThemeKind::Light, "Light gray")];
-pub const DARK_THEMES: &[(ThemeKind, &str)] = &[(ThemeKind::Dark, "Dark gray")];
-
-fn mode_label(preference: ThemePreference) -> &'static str {
-    match preference {
-        ThemePreference::System => "Use system setting",
+/// The choice's name here, where Light and Dark have no other light or dark theme beside them.
+fn mode_label(choice: &ThemeChoice) -> &'static str {
+    match choice.preference {
         ThemePreference::Light => "Light",
         ThemePreference::Dark => "Dark",
+        _ => choice.label,
     }
 }
 
-fn mode_command(preference: ThemePreference) -> &'static str {
-    match preference {
-        ThemePreference::System => "view.theme.system",
-        ThemePreference::Light => "view.theme.light",
-        ThemePreference::Dark => "view.theme.dark",
+/// The title of `choice`'s card.
+fn card_title(choice: &ThemeChoice) -> &'static str {
+    match choice.preference {
+        ThemePreference::Light => tl!("Light theme"),
+        ThemePreference::Dark => tl!("Dark theme"),
+        _ => tl!(choice.label),
     }
 }
 
@@ -30,7 +28,7 @@ fn mode_command(preference: ThemePreference) -> &'static str {
 /// thumbnails, a page on the pasteboard and the right-hand panel.
 fn preview(ui: &mut egui::Ui, kind: ThemeKind, width: f32) {
     let p = Tokens::for_kind(kind);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 118.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 84.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, p.chrome);
     let title = Rect::from_min_size(rect.min, vec2(rect.width(), 12.0));
@@ -51,7 +49,7 @@ fn preview(ui: &mut egui::Ui, kind: ThemeKind, width: f32) {
     let rail = Rect::from_min_size(body.min, vec2((body.width() * 0.16).round(), body.height()));
     painter.rect_filled(rail, 0.0, p.panel);
     for i in 0..3 {
-        let thumb = Rect::from_min_size(rail.min + vec2(rail.width() * 0.25, 6.0 + i as f32 * 26.0), vec2(rail.width() * 0.5, 20.0));
+        let thumb = Rect::from_min_size(rail.min + vec2(rail.width() * 0.25, 5.0 + i as f32 * 18.0), vec2(rail.width() * 0.5, 13.0));
         if i == 1 {
             painter.rect_filled(thumb.expand(2.0), 2.0, p.accent_soft);
         }
@@ -66,7 +64,7 @@ fn preview(ui: &mut egui::Ui, kind: ThemeKind, width: f32) {
         let y = side.top() + 14.0 + i as f32 * 8.0;
         painter.rect_filled(Rect::from_min_size(pos2(side.left() + 5.0, y), vec2(side.width() * 0.7, 2.0)), 1.0, p.text_muted);
     }
-    // The page, white in both themes, with a heading and lines of text.
+    // The page, white in every theme, with a heading and lines of text.
     let paste = Rect::from_min_max(pos2(rail.right(), body.top()), pos2(side.left(), body.bottom()));
     painter.rect_filled(paste, 0.0, p.pasteboard);
     let page_h = paste.height() - 10.0;
@@ -75,15 +73,15 @@ fn preview(ui: &mut egui::Ui, kind: ThemeKind, width: f32) {
     painter.rect_filled(page, 1.0, egui::Color32::WHITE);
     let ink = egui::Color32::from_gray(0x60);
     painter.rect_filled(Rect::from_min_size(page.min + vec2(6.0, 7.0), vec2(page.width() * 0.5, 3.0)), 1.0, egui::Color32::from_gray(0x30));
-    for i in 0..8 {
+    for i in 0..5 {
         let w = if i % 4 == 3 { 0.45 } else { 0.8 };
         painter.rect_filled(Rect::from_min_size(page.min + vec2(6.0, 15.0 + i as f32 * 6.0), vec2(page.width() * w - 6.0, 1.5)), 0.5, ink);
     }
 }
 
-/// One theme card: its title, Active when it is what shows now, and a preview of the chosen theme.
+/// One theme card: its title, Active when it is what shows now, and a preview of the theme.
 /// Returns whether the card was clicked and the control's Response.
-fn card(ui: &mut egui::Ui, t: &Tokens, title: &str, active: bool, themes: &[(ThemeKind, &str)], query: &str) -> (bool, egui::Response) {
+fn card(ui: &mut egui::Ui, t: &Tokens, title: &str, active: bool, kind: ThemeKind, query: &str) -> (bool, egui::Response) {
     let mut card_clicked = false;
     let frame_stroke = if active { Stroke::new(1.5, t.accent) } else { Stroke::new(1.0, t.border) };
     let scope_res = ui.scope_builder(egui::UiBuilder::new().id_salt(title).sense(egui::Sense::click()), |ui| {
@@ -102,13 +100,12 @@ fn card(ui: &mut egui::Ui, t: &Tokens, title: &str, active: bool, themes: &[(The
                     };
                     let (title_rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
                     ui.painter().galley(title_rect.min, galley, t.text);
-                    if active {
-                        ui.label(RichText::new(tl!("Active")).color(t.accent_text).small());
-                    }
                 });
+                // On a line of its own, kept on every card: a long name beside it would widen the card.
+                let state = if active { tl!("Active") } else { " " };
+                ui.label(RichText::new(state).color(t.accent_text).small());
                 ui.add_space(4.0);
-                let shown = themes.first().map_or(ThemeKind::Light, |(kind, _)| *kind);
-                preview(ui, shown, ui.available_width());
+                preview(ui, kind, ui.available_width());
             },
         );
     });
@@ -145,10 +142,11 @@ pub(crate) fn preferences_section_with_context(
     ctx.label(ui, tl_ctx!("theme", "Appearance"), theme::semibold(13.0), t.text);
     ui.horizontal(|ui| {
         let label = ctx.label(ui, tl!("Appearance mode"), theme::regular(13.0), t.text);
-        let combo = craft_ui::ComboBox::from_id_salt("appearance-mode").selected_text(tl!(mode_label(app.theme_preference))).show_ui(ui, |ui| {
-            for preference in [ThemePreference::System, ThemePreference::Light, ThemePreference::Dark] {
-                if ui.selectable_label(app.theme_preference == preference, tl!(mode_label(preference))).clicked() {
-                    app.execute(mode_command(preference));
+        let shown = THEME_CHOICES.iter().find(|c| c.preference == app.theme_preference).map_or("", |c| tl!(mode_label(c)));
+        let combo = craft_ui::ComboBox::from_id_salt("appearance-mode").selected_text(shown).show_ui(ui, |ui| {
+            for choice in &THEME_CHOICES {
+                if ui.selectable_label(app.theme_preference == choice.preference, tl!(mode_label(choice))).clicked() {
+                    app.execute(choice.command);
                     ui.close();
                 }
             }
@@ -157,27 +155,23 @@ pub(crate) fn preferences_section_with_context(
         combo.response.labelled_by(label.id);
     });
     ui.add_space(4.0);
-    let light_active = app.theme == ThemeKind::Light;
-    let light_title = tl!("Light theme");
-    let dark_title = tl!("Dark theme");
-    let light_matches = crate::dialogs::preferences::find_match_ranges(light_title, ctx.query).len();
-    let dark_matches = crate::dialogs::preferences::find_match_ranges(dark_title, ctx.query).len();
-    ctx.total_matches += light_matches + dark_matches;
-
-    ui.columns(2, |cols| {
-        let [light, dark] = cols else { return };
-        let (light_clicked, light_resp) = card(light, t, light_title, light_active, LIGHT_THEMES, ctx.query);
-        if light_clicked {
-            app.execute(mode_command(ThemePreference::Light));
-        }
-        ctx.scroll_if_first_match(&light_resp, light_matches);
-
-        let (dark_clicked, dark_resp) = card(dark, t, dark_title, !light_active, DARK_THEMES, ctx.query);
-        if dark_clicked {
-            app.execute(mode_command(ThemePreference::Dark));
-        }
-        ctx.scroll_if_first_match(&dark_resp, dark_matches);
-    });
+    let cards: Vec<(&ThemeChoice, ThemeKind)> =
+        THEME_CHOICES.iter().filter(|c| c.preference != ThemePreference::System).map(|c| (c, c.preference.resolve(None, ThemeKind::Light))).collect();
+    // Four to a row, so eight cards take no more room than the settings below them.
+    for row in cards.chunks(4) {
+        ui.columns(4, |cols| {
+            for (col, (choice, kind)) in cols.iter_mut().zip(row) {
+                let title = card_title(choice);
+                let matches = crate::dialogs::preferences::find_match_ranges(title, ctx.query).len();
+                ctx.total_matches += matches;
+                let (clicked, resp) = card(col, t, title, app.theme == *kind, *kind, ctx.query);
+                if clicked {
+                    app.execute(choice.command);
+                }
+                ctx.scroll_if_first_match(&resp, matches);
+            }
+        });
+    }
     ui.add_space(4.0);
     // Acrobat's "Highlight existing fields": shared with the toggle in the form bar.
     ctx.checkbox(ui, &mut app.view_defaults.highlight_fields, tl!("Highlight fields"), t);

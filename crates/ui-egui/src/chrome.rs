@@ -7,7 +7,7 @@ use egui::{Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, vec2};
 use crate::canvas::{DocView, Fit, PageLayout};
 use crate::panes::{Place, TabDrop};
 use crate::tab_context::Action;
-use crate::theme::{self, ThemePreference, Tokens};
+use crate::theme::{self, Tokens};
 use crate::{Dialog, Mode, PdfCraftApp, PropsTab, RightPanel, icons, widgets, window_controls};
 
 /// Height of the tab strip when it doubles as the macOS title bar (#789). AppKit draws the traffic
@@ -258,21 +258,12 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     if icons::button(ui, "settings", button, false, tl!("Preferences")).clicked() {
                         app.execute("app.preferences");
                     }
-                    let (icon, label) = match app.theme_preference {
-                        ThemePreference::System => ("monitor", tl!("Use system setting")),
-                        ThemePreference::Light => ("sun", tl!("Light gray")),
-                        ThemePreference::Dark => ("moon", tl!("Dark gray")),
-                    };
+                    let choice = theme::THEME_CHOICES.iter().find(|c| c.preference == app.theme_preference);
+                    let (icon, label) = choice.map_or(("monitor", ""), |c| (c.icon, tl!(c.label)));
                     let tip = format!("{}: {label}", tl!("Display theme"));
                     let response = icons::button(ui, icon, button, false, &tip);
-                    // A click cycles System, Light, Dark; a right-click opens the menu.
-                    if response.clicked() {
-                        app.execute(match app.theme_preference {
-                            ThemePreference::System => "view.theme.light",
-                            ThemePreference::Light => "view.theme.dark",
-                            ThemePreference::Dark => "view.theme.system",
-                        });
-                    }
+                    // Thai edition: a click opens the list of themes; there are too many to cycle.
+                    egui::Popup::menu(&response).id(response.id.with("theme_list")).show(|ui| appearance_menu(app, ui));
                     egui::Popup::context_menu(&response).id(response.id.with("theme_menu")).show(|ui| appearance_menu(app, ui));
                     if icons::button(ui, "circle-help", button, false, tl!("Keyboard shortcuts")).clicked() {
                         app.dialog = Some(Dialog::Shortcuts);
@@ -286,8 +277,15 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         });
 }
 
-/// The right-click menu on the title bar's theme button.
+/// The title bar's theme button's menu: every theme, then its settings.
 fn appearance_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    for choice in &theme::THEME_CHOICES {
+        if ui.add(widgets::radio(app.theme_preference == choice.preference, tl!(choice.label))).clicked() {
+            app.execute(choice.command);
+            ui.close();
+        }
+    }
+    ui.separator();
     if ui.button(tl!("Appearance settings…")).clicked() {
         app.dialog = Some(Dialog::Preferences);
         ui.close();

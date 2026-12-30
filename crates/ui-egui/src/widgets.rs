@@ -975,7 +975,7 @@ mod tests {
     /// unselected radio button was white on white with no outline, so it couldn't be seen.
     #[test]
     fn checkboxes_and_radio_buttons_are_outlined_filled_and_distinct() {
-        for kind in [theme::ThemeKind::Light, theme::ThemeKind::Dark] {
+        for kind in theme::ThemeKind::ALL {
             let ctx = egui::Context::default();
             theme::apply(&ctx, kind);
             let t = Tokens::for_kind(kind);

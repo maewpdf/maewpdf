@@ -303,7 +303,7 @@ fn press_darkens_then_sinks() {
 #[test]
 fn text_is_readable_on_every_surface() {
     // #76: the faintest text (hints, zoom level, captions) was 3.3:1 in the light theme.
-    for kind in [ThemeKind::Light, ThemeKind::Dark] {
+    for kind in ThemeKind::ALL {
         let t = Tokens::for_kind(kind);
         for (name, fg) in [("text", t.text), ("text_muted", t.text_muted), ("text_faint", t.text_faint)] {
             for bg in [t.chrome, t.panel, t.card, t.pasteboard] {
@@ -311,5 +311,13 @@ fn text_is_readable_on_every_surface() {
                 assert!(r >= 4.5, "{kind:?} {name} on {bg:?}: {r:.2}:1, WCAG AA needs 4.5:1");
             }
         }
+        for bg in [t.titlebar, t.chrome, t.card, t.hover, t.selected, t.accent_soft] {
+            assert!(contrast(t.text, bg) >= 4.5, "{kind:?} text on {bg:?}");
+        }
+        assert!(contrast(t.accent_text, t.card) >= 4.5, "{kind:?} links");
+        for (name, fg) in [("icon", t.icon), ("quick_action", t.quick_action)] {
+            assert!(contrast(fg, t.chrome) >= 3.0, "{kind:?} {name}");
+        }
+        assert_eq!(kind.dark(), contrast(t.panel, Color32::BLACK) < contrast(t.panel, Color32::WHITE), "{kind:?}");
     }
 }

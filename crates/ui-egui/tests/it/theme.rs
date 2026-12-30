@@ -20,18 +20,20 @@ fn assert_theme(h: &Harness<'static, PdfCraftApp>, preference: ThemePreference, 
     assert_eq!(h.state().theme_preference, preference);
     assert_eq!(h.state().theme, kind);
     assert_eq!(Tokens::get(&h.ctx).kind, kind);
-    assert_eq!(h.ctx.global_style().visuals.dark_mode, kind == ThemeKind::Dark);
+    assert_eq!(h.ctx.global_style().visuals.dark_mode, kind.dark());
     assert_eq!(h.ctx.options(|o| o.theme_preference), egui::ThemePreference::System);
     for branch in [egui::Theme::Light, egui::Theme::Dark] {
         let style = h.ctx.style_of(branch);
-        assert_eq!(style.visuals.dark_mode, kind == ThemeKind::Dark);
+        assert_eq!(style.visuals.dark_mode, kind.dark());
         assert_eq!(style.visuals.panel_fill, Tokens::for_kind(kind).panel);
     }
 }
 
-/// A click on the title bar's theme button cycles Light, Dark, System.
-fn click_toolbar(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
-    h.get_by_label(&format!("Display theme: {label}")).click();
+/// The title bar's theme button names the theme and opens the list of them.
+fn pick_from_toolbar(h: &mut Harness<'static, PdfCraftApp>, shown: &str, pick: &str) {
+    h.get_by_label(&format!("Display theme: {shown}")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, pick).click();
     h.run_steps(3);
 }
 
@@ -66,21 +68,21 @@ fn a_fresh_install_follows_the_system_theme() {
 #[test]
 fn toolbar_and_view_menu_share_three_state_preferences() {
     let mut h = harness();
-    // Fresh, on a dark desktop: System, shown dark. One click on, explicit light wins even on a
-    // dark desktop, including egui's popup style.
+    // Fresh, on a dark desktop: System, shown dark. An explicit light wins even on a dark desktop,
+    // including egui's popup style.
     assert_theme(&h, ThemePreference::System, ThemeKind::Dark);
-    click_toolbar(&mut h, "Use system setting");
+    pick_from_toolbar(&mut h, "Use system setting", "Light gray");
     assert_theme(&h, ThemePreference::Light, ThemeKind::Light);
-    click_toolbar(&mut h, "Light gray");
+    pick_from_toolbar(&mut h, "Light gray", "Dark gray");
     assert_theme(&h, ThemePreference::Dark, ThemeKind::Dark);
-    click_toolbar(&mut h, "Dark gray");
+    pick_from_toolbar(&mut h, "Dark gray", "Use system setting");
     assert_theme(&h, ThemePreference::System, ThemeKind::Dark);
 
     open_view_menu(&mut h);
     h.get_by_label("Light gray").click();
     h.run_steps(3);
     assert_theme(&h, ThemePreference::Light, ThemeKind::Light);
-    click_toolbar(&mut h, "Light gray");
+    pick_from_toolbar(&mut h, "Light gray", "Dark gray");
     assert_theme(&h, ThemePreference::Dark, ThemeKind::Dark);
 
     open_view_menu(&mut h);
@@ -90,8 +92,7 @@ fn toolbar_and_view_menu_share_three_state_preferences() {
     h.input_mut().system_theme = Some(egui::Theme::Light);
     h.run_steps(3);
     assert_theme(&h, ThemePreference::System, ThemeKind::Light);
-    click_toolbar(&mut h, "Use system setting");
-    click_toolbar(&mut h, "Light gray");
+    pick_from_toolbar(&mut h, "Use system setting", "Dark gray");
     // A manual choice exits system mode and survives subsequent OS changes.
     h.input_mut().system_theme = Some(egui::Theme::Dark);
     h.run_steps(2);
@@ -111,6 +112,16 @@ fn saved_preferences_restore_with_legacy_light_dark_settings() {
         restored.set_option("language", "en").unwrap();
         restored.restore(&saved);
         assert_eq!(restored.theme_preference, preference);
+    }
+    for choice in &pdfcraft_ui_egui::theme::THEME_CHOICES {
+        let mut app = PdfCraftApp::new();
+        assert!(app.execute(choice.command), "{}", choice.command);
+        assert_eq!(app.theme_preference, choice.preference);
+        app.set_option("theme", "system").unwrap();
+        app.set_option("theme", choice.option).unwrap();
+        let mut restored = PdfCraftApp::new();
+        restored.restore(&app.persist());
+        assert_eq!(restored.theme_preference, choice.preference);
     }
     let mut app = PdfCraftApp::new();
     app.set_option("language", "en").unwrap();
@@ -283,4 +294,25 @@ fn preferences_theme_cards_and_use_system_setting_stay_in_sync() {
     h.run_steps(3);
     assert_theme(&h, ThemePreference::Dark, ThemeKind::Dark);
     assert_eq!(mode_shown(&h), "Dark");
+}
+
+/// Every coloured theme reaches the whole interface from its card, its base style light or dark
+/// as its surfaces are, and the light/dark switch leaves it for the other side.
+#[test]
+fn a_coloured_theme_is_picked_from_its_card() {
+    for (title, preference, kind) in
+        [("Amber cream", ThemePreference::Cream, ThemeKind::Cream), ("Midnight blue", ThemePreference::Midnight, ThemeKind::Midnight)]
+    {
+        let mut h = harness();
+        h.state_mut().run_command("app.preferences");
+        h.run_steps(10);
+        h.get_by_label(title).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(title).click();
+        h.run_steps(3);
+        assert_theme(&h, preference, kind);
+        assert_eq!(h.query_all_by_label("Active").count(), 1);
+        h.state_mut().run_command("view.theme");
+        assert_eq!(h.state().theme, if kind.dark() { ThemeKind::Light } else { ThemeKind::Dark });
+    }
 }

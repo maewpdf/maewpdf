@@ -1783,7 +1783,7 @@ fn tips(ctx: &egui::Context, tab: usize) -> Vec<Tip> {
 /// was dismissed.
 fn editing_tips_body(ui: &mut egui::Ui) -> bool {
     let t = Tokens::get(ui.ctx());
-    let dark = t.kind == theme::ThemeKind::Dark;
+    let dark = t.dark();
     // Orange text and icons readable on the card: the bright orange on dark, a deeper one on light.
     let ink = if dark { TIPS_AMBER } else { egui::Color32::from_rgb(0xC2, 0x41, 0x0C) };
     let soft = if dark { egui::Color32::from_rgba_unmultiplied(0xFF, 0x9F, 0x1C, 38) } else { egui::Color32::from_rgb(0xFF, 0xF0, 0xD9) };
