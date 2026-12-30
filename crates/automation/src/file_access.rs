@@ -519,6 +519,7 @@ mod tests {
             "linked",
             "walk",
             "publish",
+            "unused_or_fail",
             "check_unique_outputs",
             "probe_files_for_resolved_outputs",
         ];

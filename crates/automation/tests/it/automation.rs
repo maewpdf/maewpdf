@@ -7862,6 +7862,36 @@ fn organizing_with_filters_bookmark_splits_and_extract_options() {
     assert!(matches!(a.call("page_extract", &json!({ "doc": doc, "pages": [1], "separate": true })), Err(ToolError::InvalidArgs(_))));
 }
 
+/// Once page 1 is extracted and deleted, the next page is page 1: its file must not replace the
+/// first one, the only copy left. If a page can't be written, no page is deleted and no file is left.
+#[test]
+fn separate_extraction_with_delete_never_replaces_an_earlier_file() {
+    let dir = workdir("extract-separate-again");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let args = json!({ "doc": doc, "pages": [1], "separate": true, "delete": true, "out_dir": "parts" });
+    for text in ["Page 1", "Page 2"] {
+        let written = ok(&mut a, "page_extract", args.clone())["files"][0].as_str().unwrap().to_string();
+        let part = ok(&mut a, "doc_open", json!({ "path": written }))["doc"].as_u64().unwrap();
+        assert_eq!(page_text(&mut a, part), [text], "the result names the file that was written");
+    }
+    assert_eq!(std::fs::read_dir(dir.join("parts")).unwrap().count(), 2, "both files are kept");
+
+    // The second page has no free name left.
+    let doc = ok(&mut a, "doc_open", json!({ "path": "b.pdf" }))["doc"].as_u64().unwrap();
+    let full = dir.join("full");
+    std::fs::create_dir(&full).unwrap();
+    std::fs::write(full.join("b-page2.pdf"), "keep").unwrap();
+    for n in 2..10_000 {
+        std::fs::write(full.join(format!("b-page2 ({n}).pdf")), "").unwrap();
+    }
+    let args = json!({ "doc": doc, "pages": [1, 2], "separate": true, "delete": true, "out_dir": "full" });
+    assert!(matches!(a.call("page_extract", &args), Err(ToolError::Failed(ref message)) if message.contains("no unused output name")));
+    assert!(!full.join("b-page1.pdf").exists(), "the file of the first page is removed");
+    assert_eq!(std::fs::read_to_string(full.join("b-page2.pdf")).unwrap(), "keep");
+    assert!(!a.session().get(pdfcraft_engine::DocId(doc)).unwrap().dirty, "no page is deleted");
+}
+
 #[test]
 fn links_through_tools() {
     let dir = workdir("links");

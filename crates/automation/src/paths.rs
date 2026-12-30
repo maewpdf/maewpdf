@@ -129,6 +129,16 @@ pub(crate) fn unused(dir: &Path, stem: &str) -> PathBuf {
     (2..10_000u32).map(|n| child(dir, &format!("{stem} ({n}).pdf"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
+/// [`unused`] for a file that must not replace another: an error when every name is taken.
+pub(crate) fn unused_or_fail(dir: &Path, stem: &str) -> Result<PathBuf> {
+    let path = unused(dir, stem);
+    // A link whose target is gone is a taken name too.
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(failed(format!("{}: no unused output name for {stem}.pdf", dir.display())));
+    }
+    Ok(path)
+}
+
 /// Largest input file a tool reads into memory (512 MiB, matching `doc_batch`).
 pub(crate) const MAX_INPUT: u64 = 512 * 1024 * 1024;
 

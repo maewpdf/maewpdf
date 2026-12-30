@@ -740,7 +740,9 @@ impl PdfCraftApp {
             // document must be unedited since (page numbers shift, and edits to those pages
             // aren't in the files) and still the active one (deleting edits the active document).
             let generation = self.session.get(id).map(|d| d.edit_generation());
-            self.write_files_then(named, tl!("Choose a folder for the extracted pages"), move |app| {
+            // Once a page is deleted its file is the only copy, and the next page has its number: with
+            // `delete`, a file already there is never replaced.
+            self.write_files_then(named, tl!("Choose a folder for the extracted pages"), opts.delete, move |app| {
                 if !opts.delete {
                     return;
                 }
@@ -778,13 +780,21 @@ impl PdfCraftApp {
 
     /// Write named files into a chosen folder (desktop) or as downloads (web).
     pub(crate) fn write_files(&mut self, named: &[(String, Arc<Vec<u8>>)], title: &str) {
-        self.write_files_then(named.to_vec(), title, |_| {});
+        self.write_files_then(named.to_vec(), title, false, |_| {});
     }
 
     /// [`Self::write_files`], then `after` once every file is written: now, or on a later frame
     /// when the user chooses the folder. `after` never runs when writing fails or is cancelled.
     /// Every name must be a plain file name ([`is_plain_file_name`]); otherwise nothing is written.
-    pub(crate) fn write_files_then(&mut self, named: Vec<(String, Arc<Vec<u8>>)>, title: &str, after: impl FnOnce(&mut Self) + Send + 'static) {
+    /// With `keep_existing`, a name already taken in the folder gets a number instead of replacing
+    /// that file.
+    pub(crate) fn write_files_then(
+        &mut self,
+        named: Vec<(String, Arc<Vec<u8>>)>,
+        title: &str,
+        keep_existing: bool,
+        after: impl FnOnce(&mut Self) + Send + 'static,
+    ) {
         if let Some((name, _)) = named.iter().find(|(name, _)| !is_plain_file_name(name)) {
             self.notify_fmt("Couldn't write {name}: {e}", &[("name", name), ("e", tl!("the name is not a plain file name"))]);
             return;
@@ -793,7 +803,12 @@ impl PdfCraftApp {
         {
             let write = move |app: &mut Self, dir: std::path::PathBuf| {
                 for (name, bytes) in &named {
-                    if let Err(e) = crate::editing::write_atomically(&dir.join(name).to_string_lossy(), bytes) {
+                    let written = if keep_existing {
+                        crate::actions_ui::write_result(&dir, name, bytes).map(|_| ())
+                    } else {
+                        crate::editing::write_atomically(&dir.join(name).to_string_lossy(), bytes)
+                    };
+                    if let Err(e) = written {
                         app.notify_fmt("Couldn't write {name}: {e}", &[("name", name), ("e", &e.to_string())]);
                         return;
                     }
@@ -814,7 +829,7 @@ impl PdfCraftApp {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = title;
+            let _ = (title, keep_existing);
             for (name, bytes) in &named {
                 if let Err(e) = crate::editing::download(name, bytes) {
                     self.notify_fmt("Couldn't download {name}: {e}", &[("name", name), ("e", &e.to_string())]);

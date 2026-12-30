@@ -1,6 +1,6 @@
 use super::error::{Result, ToolError, failed};
 use super::json::{Args, one_based, summary};
-use super::paths::{child, read_input, read_input_bytes, unused, write_atomic};
+use super::paths::{child, read_input, read_input_bytes, unused, unused_or_fail, write_atomic};
 use super::{Arc, Automation, CombineSource, Edit, Path, PathBuf, Value, json};
 
 impl Automation {
@@ -305,15 +305,16 @@ impl Automation {
         let (id, name) = (doc.id, format!("{} (extract)", doc.name));
         let stem = Path::new(&doc.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "page".into());
         let pages = self.pages(a, "pages")?;
+        let delete = a.opt_bool("delete")?.unwrap_or(false);
         let mut out = if a.opt_bool("separate")?.unwrap_or(false) {
             // Each page as its own file.
             let out_dir = a.str("out_dir").map_err(|_| ToolError::InvalidArgs("separate files need out_dir".into()))?;
-            json!({ "files": self.extract_separate(id, &pages, out_dir, &stem)? })
+            json!({ "files": self.extract_separate(id, &pages, out_dir, &stem, delete)? })
         } else {
             let bytes = self.session.extract(id, &pages).map_err(failed)?;
             self.deliver(a, &name, bytes)?
         };
-        if a.opt_bool("delete")?.unwrap_or(false) {
+        if delete {
             let deleted = self.apply(a, Edit::DeletePages { pages })?;
             out["original"] = deleted;
         }
@@ -324,8 +325,9 @@ impl Automation {
     /// time, so only one page's PDF is held at once. The first page is extracted before `out_dir` is
     /// resolved and made, so a refusal (the permissions refuse every page alike, #5081) leaves nothing
     /// behind; if a later page fails, the files this call created, and the directory if it made it,
-    /// are removed.
-    fn extract_separate(&self, id: pdfcraft_engine::DocId, pages: &[usize], out_dir: &str, stem: &str) -> Result<Vec<String>> {
+    /// are removed. With `keep_existing`, a name already taken gets a number instead of replacing that
+    /// file: once pages are deleted, the next ones have their numbers, and the file is their only copy.
+    fn extract_separate(&self, id: pdfcraft_engine::DocId, pages: &[usize], out_dir: &str, stem: &str, keep_existing: bool) -> Result<Vec<String>> {
         let Some(&first) = pages.first() else { return Ok(Vec::new()) };
         let mut first_bytes = Some(self.session.extract(id, &[first]).map_err(failed)?);
         let dir = self.resolve(out_dir, true)?;
@@ -337,7 +339,8 @@ impl Automation {
                 Some(bytes) => bytes,
                 None => self.session.extract(id, &[p]).map_err(failed)?,
             };
-            let path = child(&dir, &format!("{stem}-page{}.pdf", p.saturating_add(1)));
+            let name = format!("{stem}-page{}", p.saturating_add(1));
+            let path = if keep_existing { unused_or_fail(&dir, &name)? } else { child(&dir, &format!("{name}.pdf")) };
             let existed = path.exists();
             write_atomic(&path, &bytes)?;
             if !existed {

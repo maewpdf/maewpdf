@@ -1116,3 +1116,22 @@ fn files_written_from_an_attachment_tab_stay_inside_the_chosen_folder() {
         std::fs::remove_dir_all(dir.0.join("a")).unwrap();
     }
 }
+
+/// Once page 1 is extracted and deleted, the next page is page 1: its file must not replace the
+/// first one, the only copy left.
+#[test]
+fn extracting_and_deleting_again_keeps_the_earlier_file() {
+    let dir = scratch("extract-again");
+    let mut h = harness(&[3]);
+    for _ in 0..2 {
+        h.state_mut().extract_draft.separate = true;
+        h.state_mut().extract_draft.delete = true;
+        h.state_mut().pick_override = Some(vec![dir.to_string_lossy().into_owned()]);
+        h.state_mut().extract_selection();
+        h.run_steps(2);
+    }
+    assert_eq!(pages(h.state(), 0), 1);
+    assert!(dir.join("doc0 (page 1).pdf").exists());
+    assert!(dir.join("doc0 (page 1) (2).pdf").exists(), "the second page has a file of its own");
+    let _ = std::fs::remove_dir_all(&dir);
+}
