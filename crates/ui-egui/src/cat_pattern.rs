@@ -182,17 +182,19 @@ mod tests {
         }
     }
 
-    /// Every tool's page in the left panel ends with the same four prints as All tools.
+    /// Every page of the left panel ends with the same four prints as All tools, in every coloured
+    /// theme and in no other.
     #[test]
     fn every_page_of_the_left_panel_has_the_prints() {
         let tall = vec2(1440.0, 2000.0);
-        for group in pdfcraft_engine::catalog::TOOL_GROUPS {
-            let page = LeftPanel::Tool(group.id);
-            let added = polygons_on(page, "fresh-mint", true, tall) - polygons_on(page, "fresh-mint", false, tall);
-            assert_eq!(added, 8 * PRINT + EARS, "{}", group.id);
+        let tools = pdfcraft_engine::catalog::TOOL_GROUPS.iter().map(|g| LeftPanel::Tool(g.id));
+        for page in tools.chain([LeftPanel::CalculationOrder]) {
+            for choice in &THEME_CHOICES {
+                let coloured = choice.preference.resolve(None, ThemeKind::Light).coloured();
+                let added = polygons_on(page, choice.option, true, tall) - polygons_on(page, choice.option, false, tall);
+                assert_eq!(added, if coloured { 8 * PRINT + EARS } else { 0 }, "{page:?} in {}", choice.option);
+            }
         }
-        let page = LeftPanel::CalculationOrder;
-        assert_eq!(polygons_on(page, "fresh-mint", true, tall) - polygons_on(page, "fresh-mint", false, tall), 8 * PRINT + EARS);
     }
 
     /// No print lies over the tool list, however low the window is.
