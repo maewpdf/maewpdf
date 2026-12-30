@@ -637,6 +637,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     }
     let Some((index, id)) = app.active_ids() else {
         ui.label(egui::RichText::new(tl!("Open a document first")).color(t.text_muted));
+        crate::cat_pattern::sidebar_rest(ui, t, app.cat_pattern);
         return;
     };
     let Some(doc) = app.session.get(id) else { return };
@@ -650,6 +651,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             ))
             .color(t.text_muted),
         );
+        crate::cat_pattern::sidebar_rest(ui, t, app.cat_pattern);
         return;
     }
     let editable = doc.allows_modification();
@@ -693,7 +695,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     view.calc_order.scrolled_to = selected.clone();
     let mut hover_row = None;
     let count = names.len();
-    egui::ScrollArea::vertical().id_salt(("calc-order", id)).auto_shrink([false, false]).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().id_salt(("calc-order", id)).auto_shrink([false, false]).show(ui, |ui| {
         for (k, (f, row)) in order.fields.iter().zip(&listed.rows).enumerate() {
             let sense = if editable { Sense::click_and_drag() } else { Sense::click() };
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
@@ -825,6 +827,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             ui.add(egui::Label::new(egui::RichText::new(hint).font(theme::regular(11.5)).color(t.text_faint)).wrap());
         }
     });
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
     view.calc_order.hover_row = hover_row;
     view.calc_order.hide_links = !links_on;
     match act {

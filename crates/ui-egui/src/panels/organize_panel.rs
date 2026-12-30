@@ -67,7 +67,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     ui.separator();
     ui.add_space(6.0);
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(2.0);
         widgets::section_title(ui, tl!("Pages selected"));
         let current = view.current;
@@ -166,6 +166,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             act = Some(Act::Command("page.properties"));
         }
     });
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
 
     if close {
         view.organize = false;

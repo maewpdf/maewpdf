@@ -1669,6 +1669,17 @@ fn a_1_to_50_scale_in_millimetres_measures_a_10_mm_line_as_500_mm() {
     assert_eq!(measurements[0].reading.unit, "mm");
 }
 
+/// The common scales' longer Thai name stays inside the 270 wide panel.
+#[test]
+fn the_common_scales_fit_the_panel_in_thai() {
+    let (mut h, c) = harness_pages(1);
+    h.state_mut().set_option("language", "th").unwrap();
+    ok(&mut h, &c, "ui.command", json!({"id":"measure.scale"}));
+    h.run_steps(3);
+    let rect = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "มาตราส่วนที่ใช้บ่อย")).rect();
+    assert!(rect.right() <= 258.0, "{rect:?}");
+}
+
 #[test]
 fn a_plan_scale_picked_or_typed_applies_at_once() {
     use pdfcraft_engine::measure::{self, Kind};

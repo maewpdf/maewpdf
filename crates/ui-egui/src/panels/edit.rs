@@ -61,7 +61,7 @@ pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g
     }
     // Format text at the top while text is selected or being added.
     format_section(app, ui, t);
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         super::tools::clear_of_scrollbar(ui);
         widgets::section_title(ui, tl!("Modify page"));
         // Thai edition: Edit text & images as a row too, for whoever doesn't use its shortcut
@@ -141,6 +141,7 @@ pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g
             }
         }
     });
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
     if let Some(id) = tool {
         app.select_tool(id);
     }
@@ -206,7 +207,7 @@ fn edit_row(ui: &mut egui::Ui, t: &Tokens, icon: &str, label: &str, availability
 pub(super) fn stamp_palette(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     use pdfcraft_engine::{StampGroup, StampKind};
     ui.label(egui::RichText::new(tl!("Choose a stamp, then click on the page to place it.")).small().color(t.text_faint));
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         super::tools::clear_of_scrollbar(ui);
         crate::stamps_ui::thai_section(app, ui);
         for (group, title) in [
@@ -271,6 +272,7 @@ pub(super) fn stamp_palette(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens
         }
         crate::stamps_ui::palette_section(app, ui, t);
     });
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
 }
 
 /// Fonts by (resource, name).

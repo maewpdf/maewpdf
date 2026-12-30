@@ -18,7 +18,7 @@ const PADS: [(Vec2, Vec2); 7] = [
     (vec2(0.3125, -0.0375), vec2(0.0875, 0.125)),
 ];
 
-/// The room below the tool list its prints need.
+/// The room below a list in the left panel its prints need.
 const SIDEBAR_ROOM: f32 = 146.0;
 /// The cat in the recommended tools, and the prints that lead to it.
 const CAT_HEIGHT: f32 = 108.0;
@@ -106,9 +106,21 @@ pub(crate) fn cat_with_trail(ui: &Ui, t: &Tokens, last: Rect, right: f32, floor:
     crate::paint_cat(ui, cat, rim);
 }
 
-/// Four prints under the tool list, when the list leaves room for them.
-pub(crate) fn sidebar(ui: &Ui, t: &Tokens, area: Rect, content_height: f32) {
-    if area.height() - content_height < SIDEBAR_ROOM {
+/// Four prints under the list of a page of the left panel, when the pattern is `on`, the theme is
+/// coloured and the list leaves room for them. Every page of the panel ends with this.
+pub(crate) fn sidebar<R>(ui: &Ui, t: &Tokens, on: bool, list: &egui::scroll_area::ScrollAreaOutput<R>) {
+    prints(ui, t, on, list.inner_rect, list.content_size.y);
+}
+
+/// [`sidebar`] for a page with only a message on it: the prints go in the room below that, which
+/// the page then takes up.
+pub(crate) fn sidebar_rest(ui: &mut Ui, t: &Tokens, on: bool) {
+    let (_, rest) = ui.allocate_space(ui.available_size());
+    prints(ui, t, on, rest, 0.0);
+}
+
+fn prints(ui: &Ui, t: &Tokens, on: bool, area: Rect, used: f32) {
+    if !on || !t.kind.coloured() || area.height() - used < SIDEBAR_ROOM {
         return;
     }
     let color = ink(t, t.panel, Strength::Free);
@@ -121,16 +133,22 @@ pub(crate) fn sidebar(ui: &Ui, t: &Tokens, area: Rect, content_height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PdfCraftApp;
     use crate::theme::{THEME_CHOICES, ThemeKind};
+    use crate::{LeftPanel, PdfCraftApp};
 
     /// The filled polygons painted by a whole app in `theme`, `size` large.
     fn polygons(theme: &str, pattern: bool, size: Vec2) -> usize {
+        polygons_on(LeftPanel::AllTools, theme, pattern, size)
+    }
+
+    /// [`polygons`] with `page` in the left panel.
+    fn polygons_on(page: LeftPanel, theme: &str, pattern: bool, size: Vec2) -> usize {
         crate::i18n::set_current(crate::i18n::Lang::EN);
         let mut app = PdfCraftApp::new();
         app.set_option("language", "en").unwrap();
         app.set_option("theme", theme).unwrap();
         app.set_option("cat-pattern", if pattern { "true" } else { "false" }).unwrap();
+        app.left = page;
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::theme::font_definitions());
         crate::theme::apply(&ctx, app.theme);
@@ -162,6 +180,19 @@ mod tests {
             let expected = if coloured { 8 * PRINT + EARS } else { 0 };
             assert_eq!(polygons(choice.option, true, size) - plain, expected, "{}", choice.option);
         }
+    }
+
+    /// Every tool's page in the left panel ends with the same four prints as All tools.
+    #[test]
+    fn every_page_of_the_left_panel_has_the_prints() {
+        let tall = vec2(1440.0, 2000.0);
+        for group in pdfcraft_engine::catalog::TOOL_GROUPS {
+            let page = LeftPanel::Tool(group.id);
+            let added = polygons_on(page, "fresh-mint", true, tall) - polygons_on(page, "fresh-mint", false, tall);
+            assert_eq!(added, 8 * PRINT + EARS, "{}", group.id);
+        }
+        let page = LeftPanel::CalculationOrder;
+        assert_eq!(polygons_on(page, "fresh-mint", true, tall) - polygons_on(page, "fresh-mint", false, tall), 8 * PRINT + EARS);
     }
 
     /// No print lies over the tool list, however low the window is.

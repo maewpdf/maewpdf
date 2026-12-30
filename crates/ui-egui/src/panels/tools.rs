@@ -105,9 +105,7 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             app.all_tools_expanded = !app.all_tools_expanded;
         }
     });
-    if app.cat_pattern && t.kind.coloured() {
-        crate::cat_pattern::sidebar(ui, t, list.inner_rect, list.content_size.y);
-    }
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
 }
 
 /// Draw a one-line row label without painting into the status chip or beyond the sidebar.
@@ -254,7 +252,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g: &'static
     let footer = g.id == "redact";
     let marks = if footer { app.active_ids().and_then(|(_, id)| app.session.get(id)).map_or(0, |d| d.redaction_marks()) } else { 0 };
     let list_h = if footer { (ui.available_height() - 52.0).max(80.0) } else { ui.available_height() };
-    egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(list_h).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(list_h).show(ui, |ui| {
         clear_of_scrollbar(ui);
         ui.add_space(2.0);
         for s in g.sections {
@@ -326,6 +324,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g: &'static
             ui.add(widgets::checkbox(&mut app.flatten_fill_sign_on_save, tl!("Lock into the page when saving")));
         }
     });
+    crate::cat_pattern::sidebar(ui, t, app.cat_pattern, &list);
     if footer {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
