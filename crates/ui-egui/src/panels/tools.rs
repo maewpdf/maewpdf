@@ -79,7 +79,7 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
     if close {
         app.left_open = false;
     }
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         clear_of_scrollbar(ui);
         ui.add_space(2.0);
         let shown = if app.all_tools_expanded { TOOL_GROUPS.len() } else { COLLAPSED_TOOLS.min(TOOL_GROUPS.len()) };
@@ -105,6 +105,9 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens) {
             app.all_tools_expanded = !app.all_tools_expanded;
         }
     });
+    if app.cat_pattern && t.kind.coloured() {
+        crate::cat_pattern::sidebar(ui, t, list.inner_rect, list.content_size.y);
+    }
 }
 
 /// Draw a one-line row label without painting into the status chip or beyond the sidebar.

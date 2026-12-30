@@ -316,3 +316,35 @@ fn a_coloured_theme_is_picked_from_its_card() {
         assert_eq!(h.state().theme, if kind.dark() { ThemeKind::Light } else { ThemeKind::Dark });
     }
 }
+
+/// The cat pattern is one choice for all the coloured themes, in the theme button's list and in
+/// View > Display theme's command, and Light and Dark are there without it.
+#[test]
+fn the_cat_pattern_is_turned_off_from_the_theme_list() {
+    let mut h = harness();
+    pick_from_toolbar(&mut h, "Use system setting", "Ginger cat");
+    assert_theme(&h, ThemePreference::Ginger, ThemeKind::Ginger);
+    assert!(h.state().cat_pattern);
+    h.get_by_label("Display theme: Ginger cat").click();
+    h.run_steps(3);
+    h.get_by_label("Cat pattern in the coloured themes").click();
+    h.run_steps(3);
+    assert!(!h.state().cat_pattern);
+    assert_theme(&h, ThemePreference::Ginger, ThemeKind::Ginger);
+    h.state_mut().run_command("view.cat_pattern");
+    assert!(h.state().cat_pattern);
+}
+
+/// In a low window the list of themes scrolls, and the choices below it stay on screen.
+#[test]
+fn the_theme_list_fits_a_low_window() {
+    let mut h = harness();
+    h.set_size(egui::vec2(1100.0, 460.0));
+    h.run_steps(4);
+    h.get_by_label("Display theme: Use system setting").click();
+    h.run_steps(4);
+    for label in ["Cat pattern in the coloured themes", "Appearance settings…"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.top() >= 0.0 && rect.bottom() <= 460.0, "{label}: {rect:?}");
+    }
+}

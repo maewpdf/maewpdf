@@ -171,17 +171,31 @@ const DISPLAY: &[&str] = &[
     "view.fit_width_scrolling",
     "view.fit_one_page",
 ];
+/// Thai edition: the paw prints and the cat in the coloured themes.
+const CAT_PATTERN: &str = "view.cat_pattern";
 const THEMES: &[&str] = &[
     "view.theme.system",
     "view.theme.light",
     "view.theme.dark",
     SEP,
     "view.theme.cream",
+    "view.theme.amber",
+    "view.theme.ginger",
     "view.theme.sakura",
+    "view.theme.pink",
     "view.theme.mint",
+    "view.theme.fresh_mint",
+    "view.theme.sky",
+    "view.theme.lavender",
+    SEP,
+    "view.theme.black",
     "view.theme.coffee",
     "view.theme.midnight",
     "view.theme.grape",
+    "view.theme.forest",
+    "view.theme.wine",
+    SEP,
+    CAT_PATTERN,
 ];
 const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
@@ -565,6 +579,7 @@ impl PdfCraftApp {
             "view.side_panel" => Some(self.right.is_some()),
             "view.tools_pane" => Some(self.left_open),
             "view.split" => Some(self.panes.split.is_some()),
+            CAT_PATTERN => Some(self.cat_pattern),
             command if command.starts_with("view.theme.") => {
                 crate::theme::THEME_CHOICES.iter().find(|c| c.command == command).map(|c| self.theme_preference == c.preference)
             }

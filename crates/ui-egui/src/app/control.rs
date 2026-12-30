@@ -39,8 +39,12 @@ impl PdfCraftApp {
                 let choice = crate::theme::THEME_CHOICES
                     .iter()
                     .find(|c| c.option == value)
-                    .ok_or("theme must be light, dark, or system, or one of cream, sakura, mint, coffee, midnight and grape")?;
+                    .ok_or("theme must be light, dark, or system, or one of cream, amber, ginger, sakura, pink, mint, fresh-mint, sky, lavender, black, coffee, midnight, grape, forest and wine")?;
                 self.set_theme_preference(choice.preference);
+            }
+            // Thai edition: the paw prints and the cat in the coloured themes.
+            ("cat-pattern", _) => {
+                self.cat_pattern = value.parse::<bool>().map_err(|_| "cat-pattern must be true or false")?;
             }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;

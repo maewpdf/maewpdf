@@ -54,21 +54,52 @@ pub(crate) fn support_link(ui: &mut egui::Ui) -> egui::Response {
     .inner
 }
 
-/// The PNG is decoded here once per context: the image loaders are built for SVG only. A picture
-/// that can't be decoded leaves the space empty.
-pub(crate) fn thai_edition_mark(ui: &mut egui::Ui, height: f32) -> egui::Response {
+/// The edition's cat, or its white `silhouette` to tint. The PNG is decoded here once per context:
+/// the image loaders are built for SVG only. `None` when it can't be decoded.
+fn cat_texture(ctx: &egui::Context, silhouette: bool) -> Option<egui::TextureHandle> {
     const PNG: &[u8] = include_bytes!("../../../thai/brand/thai-edition-cat.png");
-    let id = egui::Id::unique("thai-edition-mark");
-    let texture = match ui.ctx().data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
-        Some(cached) => cached,
-        None => {
-            let decoded = thai_edition_mark_pixels(PNG).map(|(size, rgba)| {
-                ui.ctx().load_texture("thai-edition-mark", egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR)
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(id, decoded.clone()));
-            decoded
+    let id = egui::Id::unique("thai-edition-mark").with(silhouette);
+    if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
+        return cached;
+    }
+    let decoded = thai_edition_mark_pixels(PNG).map(|(size, mut rgba)| {
+        if silhouette {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                pixel[..3].fill(255);
+            }
         }
-    };
+        ctx.load_texture("thai-edition-mark", egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR)
+    });
+    ctx.data_mut(|d| d.insert_temp(id, decoded.clone()));
+    decoded
+}
+
+/// The cat inside the mark's picture, without the empty space around it: left, top, right, bottom.
+const CAT_BOUNDS: [f32; 4] = [27.0, 21.0, 123.0, 172.0];
+
+/// The cat as tall as `rect`, standing on the middle of its lower edge, with an edge in `rim`'s
+/// colour around it when given.
+pub(crate) fn paint_cat(ui: &egui::Ui, rect: egui::Rect, rim: Option<egui::Color32>) {
+    let Some(cat) = cat_texture(ui.ctx(), false).filter(|t| !t.size().contains(&0)) else { return };
+    let [left, top, right, bottom] = CAT_BOUNDS;
+    let size = egui::vec2(rect.height() * (right - left) / (bottom - top), rect.height());
+    let place = egui::Rect::from_min_size(egui::pos2(rect.center().x - size.x * 0.5, rect.top()), size);
+    // Nothing below the edge it stands on.
+    let painter = ui.painter_at(place.expand2(egui::vec2(3.0, 3.0)).with_max_y(rect.bottom()));
+    let [w, h] = cat.size().map(|side| side as f32);
+    let uv = egui::Rect::from_min_max(egui::pos2(left / w, top / h), egui::pos2(right / w, bottom / h));
+    if let Some((color, shape)) = rim.zip(cat_texture(ui.ctx(), true)) {
+        for step in 0..12 {
+            let around = egui::Vec2::angled(step as f32 / 12.0 * std::f32::consts::TAU) * 1.5;
+            painter.image(shape.id(), place.translate(around), uv, color);
+        }
+    }
+    painter.image(cat.id(), place, uv, egui::Color32::WHITE);
+}
+
+/// The edition's mark, `height` tall. A picture that can't be decoded leaves its tile empty.
+pub(crate) fn thai_edition_mark(ui: &mut egui::Ui, height: f32) -> egui::Response {
+    let texture = cat_texture(ui.ctx(), false);
     // The cat stands on a rounded amber tile, the app icon's (thai/brand/icons: its colour and
     // corner), so the mark and the icon look alike.
     let (tile, response) = ui.allocate_exact_size(egui::vec2(height, height), egui::Sense::hover());
@@ -111,6 +142,11 @@ mod thai_edition_mark_tests {
         assert_eq!(size, [143, 192]);
         assert_eq!(rgba.len(), 143 * 192 * 4);
         assert!(rgba.chunks(4).any(|p| p[3] == 0) && rgba.chunks(4).any(|p| p[3] == 255), "it keeps its transparent background");
+        // The home page's cat stands on its edge: its bounds are those of the picture's ink.
+        let ink: Vec<(usize, usize)> = (0..size[0] * size[1]).filter(|i| rgba[i * 4 + 3] > 0).map(|i| (i % size[0], i / size[0])).collect();
+        let (xs, ys) = (ink.iter().map(|p| p.0), ink.iter().map(|p| p.1));
+        let bounds = [xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap() + 1, ys.max().unwrap() + 1];
+        assert_eq!(bounds.map(|edge| edge as f32), super::CAT_BOUNDS);
         assert!(super::thai_edition_mark_pixels(b"not a png").is_none());
         assert!(super::thai_edition_mark_pixels(&png[..png.len() / 2]).is_none(), "a cut-off file");
     }
@@ -141,6 +177,7 @@ pub use link_ui::LinkDraft;
 pub use optimize_ui::{OptimizeDraft, OptimizeTab};
 pub use sign_ui::{DigitalIdEntry, SignDraft, SignGraphic, SignStep};
 mod bidi;
+mod cat_pattern;
 mod dialogs;
 pub use edit_text_ui::{CropMode, DragTarget, ImageDrag, ImageHandle, ImageSelection};
 mod editing;
@@ -472,6 +509,8 @@ pub struct PdfCraftApp {
     /// Resolved colours, including the current OS theme when following the system.
     pub theme: ThemeKind,
     pub theme_preference: ThemePreference,
+    /// Thai edition: draw the paw prints and the cat in the coloured themes.
+    pub cat_pattern: bool,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: pdfcraft_render::ReadingColors,

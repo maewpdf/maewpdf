@@ -108,6 +108,7 @@ impl PdfCraftApp {
             theme: ThemeKind::Light,
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: ThemePreference::System,
+            cat_pattern: true,
             reading_colors: Default::default(),
             show_page_edge_shadows: true,
             show_rulers: false,

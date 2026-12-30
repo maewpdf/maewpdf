@@ -104,6 +104,7 @@ impl PdfCraftApp {
             "pinned_folders": self.pinned.folders,
             "pinned_folders_collapsed": self.pinned.collapsed,
             "theme": self.theme_preference,
+            "cat_pattern": self.cat_pattern,
             "scroll_speed": self.scroll_speed,
             "cursor_style": self.cursor_style,
             "invert_middle_drag": self.invert_middle_drag,
@@ -302,6 +303,9 @@ impl PdfCraftApp {
         }
         if let Ok(preference) = serde_json::from_value::<ThemePreference>(v["theme"].clone()) {
             self.set_theme_preference(preference);
+        }
+        if let Some(on) = v["cat_pattern"].as_bool() {
+            self.cat_pattern = on;
         }
         if let Ok(speed) = serde_json::from_value::<scroll_speed::ScrollSpeed>(v["scroll_speed"].clone()) {
             self.scroll_speed = speed;

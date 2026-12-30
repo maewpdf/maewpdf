@@ -279,13 +279,27 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// The title bar's theme button's menu: every theme, then its settings.
 fn appearance_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    for choice in &theme::THEME_CHOICES {
-        if ui.add(widgets::radio(app.theme_preference == choice.preference, tl!(choice.label))).clicked() {
-            app.execute(choice.command);
-            ui.close();
+    // Thai edition: the list scrolls in a low window; the choices below it always show.
+    let room = (ui.ctx().content_rect().height() - 150.0).max(120.0);
+    egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+        let mut group = None;
+        for choice in &theme::THEME_CHOICES {
+            let kind = choice.preference.resolve(None, theme::ThemeKind::Light);
+            // The originals, the light colours and the dark ones, a line between them.
+            let this = (kind.coloured(), kind.coloured() && kind.dark());
+            if group.replace(this).is_some_and(|before| before != this) {
+                ui.separator();
+            }
+            if ui.add(widgets::radio(app.theme_preference == choice.preference, tl!(choice.label))).clicked() {
+                app.execute(choice.command);
+                ui.close();
+            }
         }
-    }
+    });
     ui.separator();
+    if ui.add(widgets::checkbox(&mut app.cat_pattern, tl!("Cat pattern in the coloured themes"))).clicked() {
+        ui.close();
+    }
     if ui.button(tl!("Appearance settings…")).clicked() {
         app.dialog = Some(Dialog::Preferences);
         ui.close();

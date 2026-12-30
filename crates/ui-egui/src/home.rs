@@ -6,7 +6,7 @@ use egui::{Align2, CornerRadius, Rect, Sense, Stroke, vec2};
 use pdfcraft_engine::catalog;
 
 use crate::theme::{self, Tokens};
-use crate::{PdfCraftApp, icons, panels::human_size, widgets};
+use crate::{PdfCraftApp, cat_pattern, icons, panels::human_size, widgets};
 
 pub mod folders_ui;
 
@@ -75,16 +75,20 @@ fn tool_card(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, g: &'static c
 /// Draw the Home page with the welcome text, community card and recent documents.
 pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
+    let pattern = app.cat_pattern && t.kind.coloured();
+    if pattern {
+        cat_pattern::home_background(ui, &t);
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::NONE.inner_margin(egui::Margin { left: 36, right: 36, top: 28, bottom: 28 }).show(ui, |ui| {
             ui.label(egui::RichText::new(tl!("Welcome to PdfCraft")).font(theme::semibold(24.0)));
-            ui.label(
+            let intro = ui.label(
                 egui::RichText::new(tl!("An open-source PDF workbench — local, private, and scriptable."))
                     .color(t.text_muted)
                     .font(theme::regular(14.0)),
             );
             ui.add_space(14.0);
-            egui::Frame::NONE
+            let about = egui::Frame::NONE
                 .fill(t.card)
                 .stroke(Stroke::new(1.0, t.border))
                 .corner_radius(CornerRadius::same(12))
@@ -113,6 +117,9 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         }
                     });
                 });
+            if pattern {
+                cat_pattern::ears(ui, &t, about.response.rect, intro.rect.right());
+            }
             ui.add_space(22.0);
 
             egui::Frame::NONE
@@ -124,7 +131,8 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     ui.set_width(ui.available_width());
                     ui.label(egui::RichText::new(tl!("Recommended tools")).font(theme::semibold(15.0)));
                     ui.add_space(10.0);
-                    ui.horizontal_wrapped(|ui| {
+                    let right = ui.max_rect().right();
+                    let row = ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                         for id in RECOMMENDED {
                             if app.is_tool_pinned(id) {
@@ -150,7 +158,12 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         if theme::hand(resp).clicked() {
                             app.open_dialog();
                         }
+                        rect
                     });
+                    if pattern {
+                        // It stands on the card's lower edge, below the inner margin.
+                        cat_pattern::cat_with_trail(ui, &t, row.inner, right, row.inner.bottom() + 17.0);
+                    }
                 });
 
             ui.add_space(26.0);

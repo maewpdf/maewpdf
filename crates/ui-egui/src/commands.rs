@@ -374,6 +374,7 @@ impl PdfCraftApp {
                 let next = if self.theme.dark() { ThemePreference::Light } else { ThemePreference::Dark };
                 self.set_theme_preference(next);
             }
+            "view.cat_pattern" => self.cat_pattern = !self.cat_pattern,
             command if command.starts_with("measure.") => crate::measure_ui::command(self, command),
             command if command.starts_with("view.theme.") => {
                 if let Some(choice) = crate::theme::THEME_CHOICES.iter().find(|c| c.command == command) {

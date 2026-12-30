@@ -6,6 +6,9 @@ use egui::{CornerRadius, Rect, RichText, Stroke, pos2, vec2};
 use crate::PdfCraftApp;
 use crate::theme::{self, THEME_CHOICES, ThemeChoice, ThemeKind, ThemePreference, Tokens};
 
+/// Small cards, so all the themes take little more than one window of Preferences.
+const CARDS_IN_ROW: usize = 5;
+
 /// The choice's name here, where Light and Dark have no other light or dark theme beside them.
 fn mode_label(choice: &ThemeChoice) -> &'static str {
     match choice.preference {
@@ -157,9 +160,8 @@ pub(crate) fn preferences_section_with_context(
     ui.add_space(4.0);
     let cards: Vec<(&ThemeChoice, ThemeKind)> =
         THEME_CHOICES.iter().filter(|c| c.preference != ThemePreference::System).map(|c| (c, c.preference.resolve(None, ThemeKind::Light))).collect();
-    // Four to a row, so eight cards take no more room than the settings below them.
-    for row in cards.chunks(4) {
-        ui.columns(4, |cols| {
+    for row in cards.chunks(CARDS_IN_ROW) {
+        ui.columns(CARDS_IN_ROW, |cols| {
             for (col, (choice, kind)) in cols.iter_mut().zip(row) {
                 let title = card_title(choice);
                 let matches = crate::dialogs::preferences::find_match_ranges(title, ctx.query).len();
@@ -173,6 +175,7 @@ pub(crate) fn preferences_section_with_context(
         });
     }
     ui.add_space(4.0);
+    ctx.checkbox(ui, &mut app.cat_pattern, tl!("Cat pattern in the coloured themes"), t);
     // Acrobat's "Highlight existing fields": shared with the toggle in the form bar.
     ctx.checkbox(ui, &mut app.view_defaults.highlight_fields, tl!("Highlight fields"), t);
 }
@@ -191,7 +194,7 @@ mod tests {
         let mut app = PdfCraftApp::new();
         app.set_option("language", "en").unwrap();
         let mut fonts = false;
-        let mut h = Harness::builder().with_size(egui::vec2(640.0, 400.0)).build_ui_state(
+        let mut h = Harness::builder().with_size(egui::vec2(640.0, 1000.0)).build_ui_state(
             move |ui, app: &mut PdfCraftApp| {
                 // The app's fonts (the semibold headings) take effect from the next frame.
                 if !fonts {
@@ -217,6 +220,15 @@ mod tests {
         h.run();
         assert!(!h.state().view_defaults.highlight_fields);
 
+        // The cat pattern is on until its box turns it off, and that is kept.
+        assert!(h.state().cat_pattern);
+        h.get_by_label("Cat pattern in the coloured themes").click();
+        h.run();
+        assert!(!h.state().cat_pattern);
+        let mut restored = PdfCraftApp::new();
+        restored.restore(&h.state().persist());
+        assert!(!restored.cat_pattern);
+
         let combo = egui::accesskit::Role::ComboBox;
         h.get_by_role(combo).click();
         h.run();
@@ -236,7 +248,7 @@ mod tests {
         let mut app = PdfCraftApp::new();
         app.set_option("language", "en").unwrap();
         let mut fonts = false;
-        let mut h = Harness::builder().with_size(egui::vec2(640.0, 400.0)).build_ui_state(
+        let mut h = Harness::builder().with_size(egui::vec2(640.0, 1000.0)).build_ui_state(
             move |ui, app: &mut PdfCraftApp| {
                 if !fonts {
                     ui.ctx().set_fonts(theme::font_definitions());
