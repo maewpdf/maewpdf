@@ -276,3 +276,16 @@ fn an_amount_that_fills_its_cell_is_set_like_its_column() {
     assert_eq!(style("B1"), style("B2"), "{x}");
     assert_ne!(style("B1"), style("B3"), "{x}");
 }
+
+/// A sheet prints on paper turned as its page is, no wider than the paper: the last column of a
+/// table that filled its page would print on a page of its own.
+#[test]
+fn a_sheet_prints_as_wide_as_its_page() {
+    let mut wide = ruled(400.0, &[&["a", "b"], &["c", "d"]]);
+    (wide.width, wide.height) = (842.0, 595.0);
+    let book = made(&[wide, ruled(700.0, &[&["a", "b", "c"], &["1", "2", "3"]])]);
+    for (n, turned) in [(1, "landscape"), (2, "portrait")] {
+        let x = sheet(&book, n);
+        assert!(x.contains("fitToPage=\"1\"") && x.contains(&format!("orientation=\"{turned}\" fitToWidth=\"1\" fitToHeight=\"0\"")), "{x}");
+    }
+}

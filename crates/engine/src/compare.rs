@@ -220,6 +220,12 @@ pub(crate) fn weight_and_slant(base_font: &str) -> (bool, bool) {
     (f.contains("bold") || f.contains("black") || f.contains("heavy"), f.contains("italic") || f.contains("oblique"))
 }
 
+/// A PDF font as the writers take it (MaewPDF): under its real name when this machine has it, as
+/// the PDF names it otherwise.
+fn real_font(base_font: &str) -> String {
+    pdfcraft_fonts::installed_name(base_font).map_or_else(|| base_font.to_string(), pdfcraft_export::known_family)
+}
+
 impl crate::Document {
     /// The pages as paragraphs and images (for Word, HTML and RTF export), including what
     /// form XObjects draw.
@@ -262,6 +268,7 @@ impl crate::Document {
     ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
         let Some(cos) = self.editor.as_ref().map(|e| &e.cos) else { return (Vec::new(), Vec::new()) };
         let mut truncated = Vec::new();
+        let mut fonts: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         // Each image object is encoded once and shared by every place that draws it.
         let mut encoded: HashMap<ObjRef, PreparedImage> = HashMap::new();
         let mut image_bytes = image_budget;
@@ -339,7 +346,7 @@ impl crate::Document {
                             italic,
                             color: b.color,
                             rotation: b.rotation - f64::from(info.rotation),
-                            font: b.base_font,
+                            font: fonts.entry(b.base_font).or_insert_with_key(|f| real_font(f)).clone(),
                             bullet: false,
                             indent,
                         };

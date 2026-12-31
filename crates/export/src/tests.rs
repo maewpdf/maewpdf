@@ -1000,6 +1000,10 @@ fn pdf_fonts_are_named_as_word_knows_them() {
     assert_eq!(family_name("TH Sarabun PSK,Bold"), "TH Sarabun PSK");
     assert_eq!(family_name("PCEdHelveticaBold"), "", "PdfCraft's own resources name no family");
     assert_eq!(family_name(""), "");
+    // A name found on this machine is taken as it is (MaewPDF).
+    for real in ["Torsilp this is a cat", "Foo-Bar", "SukhumvitSet"] {
+        assert_eq!(family_name(&super::known_family(real)), real);
+    }
 }
 
 /// Thai edition: Word sets Thai in a run's complex-script properties, so a Thai run carries its

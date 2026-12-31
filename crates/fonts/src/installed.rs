@@ -142,6 +142,12 @@ pub fn installed_family_like(base_font: &str) -> Option<u16> {
     })
 }
 
+/// The name this machine knows a PDF font by (MaewPDF), when it has the font. A PDF leaves the
+/// spaces out: "Torsilpthisisacat" is "Torsilp this is a cat", which no rule can split.
+pub fn installed_name(base_font: &str) -> Option<&'static str> {
+    installed_families().get(usize::from(installed_family_like(base_font)?)).map(|f| f.name)
+}
+
 /// The face of installed family `family` in a style, read from disk the first time. A missing
 /// style falls back to the nearest one the family has.
 pub fn installed_face(family: u16, bold: bool, italic: bool) -> Option<ShapedScript> {

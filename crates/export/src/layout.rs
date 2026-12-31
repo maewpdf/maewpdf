@@ -19,7 +19,8 @@ pub struct Block {
     /// paragraph, and these say whether a space separates them (#4158).
     pub space_around: [bool; 2],
     /// The PDF font's name as the source gives it (`ABCDEF+AngsanaNew-Bold`); empty when unknown.
-    /// Writers that name fonts turn it into a family with [`family_name`] (Thai edition).
+    /// Writers that name fonts turn it into a family with [`family_name`] (Thai edition), except
+    /// a [`known_family`].
     pub font: String,
     /// An item of a bulleted list, its bullet left out of `text` ([`crate::list_items`], Thai
     /// edition).
@@ -125,11 +126,23 @@ pub struct Table {
     pub ruled: Option<[bool; 4]>,
 }
 
+/// Marks a [`Block::font`] that is a family's real name; no font name starts with it.
+const KNOWN: char = '\u{1}';
+
+/// `family` as a [`Block::font`] the writers take as it is (MaewPDF): a name the caller found,
+/// where [`family_name`] can only guess at the spaces a PDF leaves out.
+pub fn known_family(family: &str) -> String {
+    format!("{KNOWN}{family}")
+}
+
 /// The family Word and other programs know a PDF font by (Thai edition): the subset tag and the
 /// style suffix go, PostScript's `PS`/`MT` endings go, the standard 14 fonts become the faces
 /// Windows has, and a run-together name is split into words (`THSarabunNew` → `TH Sarabun New`).
 /// Empty for an unknown or generated font (PdfCraft's own `PC…` resources).
 pub fn family_name(base_font: &str) -> String {
+    if let Some(known) = base_font.strip_prefix(KNOWN) {
+        return known.to_string();
+    }
     let name = base_font
         .split_once('+')
         .map_or(base_font, |(tag, rest)| if tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()) { rest } else { base_font });

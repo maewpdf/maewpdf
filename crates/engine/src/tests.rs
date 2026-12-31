@@ -17290,3 +17290,41 @@ fn a_pages_paragraphs_and_lines_are_read_once() {
     let direct = pdfcraft_edit::text_blocks(&editor.cos, 0).unwrap();
     assert_eq!(blocks.iter().map(|b| (&b.text, b.rect)).collect::<Vec<_>>(), direct.iter().map(|b| (&b.text, b.rect)).collect::<Vec<_>>());
 }
+
+/// An export names a font as this machine does, spaces included, which the PDF leaves out: Excel
+/// and Word drew "Torsilpthisisacat" in another font. Without such a font there is nothing to name.
+#[test]
+fn an_export_names_an_installed_font_as_the_machine_does() {
+    let guess = |base: &str| {
+        // What the writers make of the PDF's own name: words split at capitals.
+        base.chars().enumerate().fold(String::new(), |mut s, (i, c)| {
+            if i > 0 && c.is_ascii_uppercase() {
+                s.push(' ');
+            }
+            s.push(c);
+            s
+        })
+    };
+    let Some(family) = pdfcraft_fonts::installed_families()
+        .iter()
+        .find(|f| f.name.contains(' ') && f.name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') && guess(f.base[0]) != f.name)
+    else {
+        return;
+    };
+    let mut row = String::new();
+    for (y, a, b) in [(700, "Item", "Amount"), (680, "Pen", "10"), (660, "Ink", "20")] {
+        row.push_str(&format!("BT /F1 12 Tf 1 0 0 1 72 {y} Tm ({a}) Tj ET BT /F1 12 Tf 1 0 0 1 240 {y} Tm ({b}) Tj ET\n"));
+    }
+    let pdf = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".into(),
+        format!("<< /Length {} >> stream\n{row}\nendstream", row.len()),
+        format!("<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEE+{} /Encoding /WinAnsiEncoding >>", family.base[0]),
+    ]);
+    let mut s = Session::new();
+    let id = s.open("t.pdf", None, Arc::new(pdf), None).unwrap();
+    let pages = s.get(id).unwrap().export_pages();
+    let font = &pages[0].blocks[0].font;
+    assert_eq!(*font, pdfcraft_export::known_family(family.name));
+}

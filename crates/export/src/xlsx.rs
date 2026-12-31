@@ -65,6 +65,8 @@ pub fn xlsx(pages: &[Page], numbers: &[usize], title: &str, page_word: &str) -> 
 struct Sheet {
     /// The number of the page it starts on.
     page: usize,
+    /// Whether that page is wider than high.
+    landscape: bool,
     cols: Vec<f64>,
     right: f64,
     rows: Vec<Row>,
@@ -128,7 +130,13 @@ fn sheets(pages: &[Page], numbers: &[usize]) -> Vec<Sheet> {
                     let repeated = sheet.rows.first().zip(table.rows.first()).is_some_and(|(a, b)| heading(&a.cells) == heading(b));
                     sheet.rows.extend(rows(table).into_iter().skip(usize::from(repeated)));
                 }
-                None => out.push(Sheet { page: number, cols: table.cols.clone(), right: table.rect[2], rows: rows(table) }),
+                None => out.push(Sheet {
+                    page: number,
+                    landscape: page.width > page.height,
+                    cols: table.cols.clone(),
+                    right: table.rect[2],
+                    rows: rows(table),
+                }),
             }
         }
         open = last_is_last.then_some(number);
@@ -303,12 +311,14 @@ fn sheet_xml(sheet: &Sheet, styles: &mut Styles, cut_cells: &mut usize) -> Strin
         grid.push_str(&format!("<col min=\"{i}\" max=\"{i}\" width=\"{chars:.2}\" customWidth=\"1\"/>"));
     }
     let merged = if merges.is_empty() { String::new() } else { format!("<mergeCells count=\"{}\">{}</mergeCells>", merges.len(), merges.concat()) };
+    // It prints as wide as the paper at most, as on its page: a column over would print apart.
+    let turned = if sheet.landscape { "landscape" } else { "portrait" };
     // A code kept as text is meant so: no green corner on every one of them.
     let area = format!("A1:{}{}", column(cols - 1), sheet.rows.len().max(1));
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-<sheetFormatPr defaultRowHeight=\"15\"/><cols>{grid}</cols><sheetData>{data}</sheetData>{merged}\
-<pageMargins left=\"0.5\" right=\"0.5\" top=\"0.5\" bottom=\"0.5\" header=\"0.3\" footer=\"0.3\"/>\
+<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetFormatPr defaultRowHeight=\"15\"/><cols>{grid}</cols><sheetData>{data}</sheetData>{merged}\
+<pageMargins left=\"0.5\" right=\"0.5\" top=\"0.5\" bottom=\"0.5\" header=\"0.3\" footer=\"0.3\"/><pageSetup orientation=\"{turned}\" fitToWidth=\"1\" fitToHeight=\"0\"/>\
 <ignoredErrors><ignoredError sqref=\"{area}\" numberStoredAsText=\"1\"/></ignoredErrors></worksheet>"
     )
 }

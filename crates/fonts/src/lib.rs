@@ -29,8 +29,8 @@ pub use craft::{
     ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts, ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts,
 };
 pub use installed::{
-    InstalledFamily, face_data, installed_face, installed_face_style, installed_families, installed_family, installed_family_like, plain_family,
-    plain_family_candidates,
+    InstalledFamily, face_data, installed_face, installed_face_style, installed_families, installed_family, installed_family_like, installed_name,
+    plain_family, plain_family_candidates,
 };
 pub use plan::{MAX_PLAN_GLYPHS, MAX_TYPE3_GLYPHS, PlannedType3, TextPlan};
 pub use script::{
