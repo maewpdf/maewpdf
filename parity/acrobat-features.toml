@@ -44,7 +44,7 @@ tier = "P2"
 milestone = "M2"
 status = "shipped"
 tools = ["page_render"]
-evidence = ["apps/pdfcraft-thumbs/src/com/preview/tests.rs::a_file_is_shown_scrolled_zoomed_and_put_away", "apps/pdfcraft-thumbs/src/com/preview/tests.rs::one_previewer_shows_one_file_after_another", "apps/pdfcraft-thumbs/src/preview/tests.rs::pages_fill_the_width_and_scroll_from_the_first_to_the_last", "apps/pdfcraft-thumbs/src/preview/tests.rs::zooming_keeps_what_is_under_the_pointer", "apps/pdfcraft-thumbs/src/preview/tests.rs::a_locked_file_says_so_beside_the_cat_in_both_languages", "apps/pdfcraft-thumbs/src/preview/tests.rs::a_locked_file_is_told_from_a_damaged_one"]
+evidence = ["apps/pdfcraft-thumbs/src/com/preview/tests.rs::a_file_is_shown_scrolled_zoomed_and_put_away", "apps/pdfcraft-thumbs/src/com/preview/tests.rs::one_previewer_shows_one_file_after_another", "apps/pdfcraft-thumbs/src/com/preview/tests.rs::the_window_answers_while_its_caller_handles_no_messages", "apps/pdfcraft-thumbs/src/preview/tests.rs::pages_fill_the_width_and_scroll_from_the_first_to_the_last", "apps/pdfcraft-thumbs/src/preview/tests.rs::zooming_keeps_what_is_under_the_pointer", "apps/pdfcraft-thumbs/src/preview/tests.rs::a_locked_file_says_so_beside_the_cat_in_both_languages", "apps/pdfcraft-thumbs/src/preview/tests.rs::a_locked_file_is_told_from_a_damaged_one"]
 notes = "Windows installer only: all pages with scrolling and zooming while MaewPDF is the default program for PDFs. Password-protected, damaged and over-256 MB files get a screen that says so; the password is typed in the program, not in the pane. No text selection, search or links. Thai or English. Drawn without the bundled craft-fonts. Not in the portable version."
 
 [[feature]]

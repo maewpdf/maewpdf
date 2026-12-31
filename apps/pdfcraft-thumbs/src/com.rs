@@ -7,10 +7,10 @@
 //! is sound; drawing itself is in `thumb`, without any.
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED, ERROR_ALREADY_INITIALIZED, S_FALSE, S_OK,
@@ -53,16 +53,16 @@ fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 
 #[implement(IInitializeWithStream, IThumbnailProvider)]
 struct Provider {
-    /// The file, from `Initialize` until it is drawn. The class is registered as apartment
-    /// threaded, so one thread at a time calls.
-    file: RefCell<Option<IStream>>,
+    /// The file, from `Initialize` until it is drawn. A lock, as the class being registered as
+    /// apartment threaded doesn't keep every host from calling on several threads.
+    file: Mutex<Option<IStream>>,
     _in_use: InUse,
 }
 
 impl IInitializeWithStream_Impl for Provider_Impl {
     fn Initialize(&self, stream: Ref<IStream>, _mode: u32) -> Result<()> {
         let stream = stream.ok()?.clone();
-        let mut file = self.file.try_borrow_mut().map_err(|_| E_UNEXPECTED)?;
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         if file.is_some() {
             return Err(ERROR_ALREADY_INITIALIZED.into());
         }
@@ -77,7 +77,7 @@ impl IThumbnailProvider_Impl for Provider_Impl {
             return Err(E_POINTER.into());
         }
         let picture = guarded(|| {
-            let stream = self.file.try_borrow_mut().map_err(|_| E_UNEXPECTED)?.take().ok_or(E_UNEXPECTED)?;
+            let stream = self.file.lock().unwrap_or_else(PoisonError::into_inner).take().ok_or(E_UNEXPECTED)?;
             match thumb::first_page_within(read_all(&stream)?, side, thumb::TIME_LIMIT) {
                 Outcome::Drawn(picture) => to_bitmap(picture.width as usize, picture.height as usize, &picture.bgra),
                 Outcome::NotDrawn => Err(E_FAIL.into()),
@@ -198,7 +198,7 @@ pub unsafe extern "system" fn DllGetClassObject(class: *const GUID, iid: *const 
     unsafe {
         object.write(std::ptr::null_mut());
         let make: fn() -> IUnknown = match class.read() {
-            CLSID => || Provider { file: RefCell::new(None), _in_use: InUse::new() }.into(),
+            CLSID => || Provider { file: Mutex::new(None), _in_use: InUse::new() }.into(),
             preview::CLSID => preview::make,
             _ => return CLASS_E_CLASSNOTAVAILABLE,
         };

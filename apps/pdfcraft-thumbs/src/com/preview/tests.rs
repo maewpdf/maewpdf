@@ -6,7 +6,9 @@ use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, HBITMAP};
 use windows::Win32::System::Com::{CoInitialize, IClassFactory};
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, FindWindowExW, IsWindow, PM_REMOVE, PeekMessageW, SendMessageW, WS_POPUP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, FindWindowExW, IsWindow, PM_REMOVE, PeekMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WM_NULL, WS_POPUP,
+};
 
 use super::*;
 use crate::com::DllGetClassObject;
@@ -35,6 +37,8 @@ impl Explorer {
 
     /// In the order seen from File Explorer.
     fn show(&self, file: &[u8]) -> HWND {
+        // Windows of files before this one may still be closing.
+        let before = self.windows();
         // SAFETY: as above.
         unsafe {
             let stream = SHCreateMemStream(Some(file)).unwrap();
@@ -45,7 +49,14 @@ impl Explorer {
             self.handler.DoPreview().unwrap();
             self.handler.SetRect(&PANE).unwrap();
         }
-        self.window().unwrap()
+        let new = |w: &HWND| {
+            let mut area = RECT::default();
+            // While it is being made it can be found already, but has no size yet.
+            // SAFETY: `area` receives the size.
+            let sized = unsafe { GetClientRect(*w, &mut area) }.is_ok() && area.right > 0 && area.bottom > 0;
+            sized && !before.contains(w)
+        };
+        self.wait_until(|w| w.iter().any(new)).into_iter().find(|w| !before.contains(w)).unwrap()
     }
 
     fn hide(&self) {
@@ -56,9 +67,26 @@ impl Explorer {
         }
     }
 
-    fn window(&self) -> Option<HWND> {
-        // SAFETY: as above.
-        unsafe { FindWindowExW(Some(self.parent), None, WINDOW, None) }.ok()
+    /// The window comes and goes by itself, a moment after it is asked to.
+    fn wait_until(&self, good: impl Fn(&[HWND]) -> bool) -> Vec<HWND> {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            handle_messages();
+            let windows = self.windows();
+            if good(&windows) {
+                return windows;
+            }
+            assert!(Instant::now() < end, "{windows:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn windows(&self) -> Vec<HWND> {
+        // SAFETY: as above; a window that goes away meanwhile ends the list.
+        std::iter::successors(unsafe { FindWindowExW(Some(self.parent), None, WINDOW, None) }.ok(), |after| {
+            unsafe { FindWindowExW(Some(self.parent), Some(*after), WINDOW, None) }.ok()
+        })
+        .collect()
     }
 }
 
@@ -69,16 +97,20 @@ impl Drop for Explorer {
     }
 }
 
+fn handle_messages() {
+    let mut message = MSG::default();
+    // SAFETY: `message` is a place for the message, then the message just received.
+    while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+        // SAFETY: as above.
+        unsafe { DispatchMessageW(&message) };
+    }
+}
+
 /// Handles messages until the picture is as asked, and returns it.
 fn wait(window: HWND, good: impl Fn(&[u32]) -> bool) -> Vec<u32> {
     let end = Instant::now() + Duration::from_secs(30);
     loop {
-        let mut message = MSG::default();
-        // SAFETY: `message` is a place for the message.
-        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-            // SAFETY: the message just received.
-            unsafe { DispatchMessageW(&message) };
-        }
+        handle_messages();
         let (_, _, pixels) = picture(window);
         if good(&pixels) {
             return pixels;
@@ -141,10 +173,33 @@ fn a_file_is_shown_scrolled_zoomed_and_put_away() {
     send(window, WM_MOUSEWHEEL, (360 << 16) | 8, (370 << 16) | 310);
     wait(window, |p| p[300 * 600 + 5] == 0xFF_0000);
     explorer.hide();
-    assert!(explorer.window().is_none());
+    explorer.wait_until(|w| w.is_empty());
     // SAFETY: only asks.
     assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
-    assert!(PANES.with(|p| p.borrow().is_empty()), "nothing is kept");
+}
+
+/// Under `prevhost.exe` the calls come on threads that never handle messages. A window that belonged
+/// to one of them would stay black and stop whoever sends it anything.
+#[test]
+fn the_window_answers_while_its_caller_handles_no_messages() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let explorer = Explorer::new();
+    let window = explorer.show(&pdf(200, 400, ""));
+    for _ in 0..20 {
+        let mut answer = 0;
+        // SAFETY: asks for an empty message to be handled within a second; `answer` is its place.
+        let answered = std::thread::spawn({
+            let window = window.0 as isize;
+            move || unsafe { SendMessageTimeoutW(hwnd(window), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, Some(&mut answer)) }.0
+        })
+        .join()
+        .unwrap();
+        assert_ne!(answered, 0);
+        // This thread handles nothing meanwhile.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    explorer.hide();
+    explorer.wait_until(|w| w.is_empty());
 }
 
 #[test]
@@ -210,8 +265,8 @@ fn pictures() {
             ("narrow", true, true, 96, (240, 500)),
             ("dpi150", false, true, 144, (800, 1000)),
         ] {
-            let view = pane(window).unwrap();
-            view.view.borrow_mut().set_look(Look { dark, thai, dpi });
+            FORCED_LOOK.lock().unwrap().replace(Look { dark, thai, dpi });
+            send(window, WM_DPICHANGED_AFTERPARENT, 0, 0);
             // SAFETY: our own window.
             unsafe { MoveWindow(window, 0, 0, size.0, size.1, false).unwrap() };
             let mut drawn = wait(window, |_| true);

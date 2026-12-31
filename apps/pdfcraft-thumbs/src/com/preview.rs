@@ -2,42 +2,45 @@
 //! pane, and that window. What it shows and how it scrolls is in `crate::preview`, without `unsafe`.
 //!
 //! Windows runs it in a process of its own (`prevhost.exe` under our own AppID, see
-//! `packaging/windows/pdfcraft.wxs`), on one thread. Nothing here waits: the file is read a piece at
-//! a time from posted messages, and pages are drawn on another thread that posts when one is ready.
+//! `packaging/windows/pdfcraft.wxs`). The calls arrive there on threads that never handle window
+//! messages, whatever the registered threading model, so the window has a thread of its own and the
+//! calls only leave it word: none of them waits for it. On that thread nothing waits either: the
+//! file is read a piece at a time from posted messages, and pages are drawn on a third thread that
+//! posts when one is ready.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
-use windows::Win32::Foundation::{COLORREF, E_FAIL, E_NOTIMPL, E_POINTER, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, S_FALSE, SIZE, WPARAM};
+use windows::Win32::Foundation::{COLORREF, E_FAIL, E_NOTIMPL, E_POINTER, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, S_FALSE, S_OK, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET, DEFAULT_PITCH, DeleteDC, EndPaint,
     GetTextExtentPoint32W, HDC, HFONT, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
 };
-use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, IStream, STATFLAG_NONAME, STATSTG};
 use windows::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW};
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl, IOleWindow, IOleWindow_Impl};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RegGetValueW};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_0, VK_ADD, VK_DOWN,
-    VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_SUBTRACT, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_0, VK_ADD, VK_DOWN, VK_END,
+    VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_SUBTRACT, VK_UP,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithStream, IInitializeWithStream_Impl};
 use windows::Win32::UI::Shell::{IPreviewHandler, IPreviewHandler_Impl, IPreviewHandlerFrame};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, LoadCursorW, MA_ACTIVATE, MSG, MoveWindow, PostMessageW,
-    RegisterClassW, SetParent, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT, WM_SIZE, WNDCLASSW,
-    WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GUITHREADINFO, GetClientRect, GetGUIThreadInfo, GetMessageW, GetParent,
+    GetWindowThreadProcessId, IDC_ARROW, LoadCursorW, MA_ACTIVATE, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW, SetParent,
+    WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
-use windows_core::{BOOL, GUID, IUnknown, Interface, Owned, PCWSTR, Ref, Result, implement, w};
+use windows_core::{AgileReference, BOOL, GUID, HRESULT, IUnknown, Interface, Owned, PCWSTR, Ref, Result, implement, w};
 
 use super::{InUse, guarded, to_bitmap};
 use crate::preview::{Event, Key, Line, Look, Trouble, View, Wanted, start};
@@ -51,47 +54,63 @@ const WINDOW: PCWSTR = w!("MaewPDF.Preview");
 const READ: u32 = WM_APP + 1;
 /// The drawing thread has news.
 const NEWS: u32 = WM_APP + 2;
+/// What `Remote` leaves for the window: go where you belong, take the focus, close.
+const PLACE: u32 = WM_APP + 3;
+const FOCUS: u32 = WM_APP + 4;
+const CLOSE: u32 = WM_APP + 5;
 /// How much of the file is read at once, between other messages.
 const PIECE: usize = 1 << 20;
 
 pub(super) fn make() -> IUnknown {
-    Previewer {
-        file: RefCell::default(),
-        parent: Cell::default(),
-        area: Cell::default(),
-        window: Cell::default(),
-        site: RefCell::default(),
-        _in_use: InUse::new(),
-    }
-    .into()
+    Previewer { state: Mutex::default(), _in_use: InUse::new() }.into()
 }
 
-/// One object shows many files, one after the other: `Initialize` … `Unload`, and again.
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One object shows many files, one after the other: `Initialize` … `Unload`, and again. Any thread
+/// may call, so what belongs to Explorer is kept in agile references, and no lock is held while
+/// anything outside is called.
 #[implement(IPreviewHandler, IInitializeWithStream, IObjectWithSite, IOleWindow)]
 struct Previewer {
-    file: RefCell<Option<IStream>>,
-    parent: Cell<HWND>,
-    area: Cell<RECT>,
-    window: Cell<HWND>,
-    site: RefCell<Option<IUnknown>>,
+    state: Mutex<State>,
     _in_use: InUse,
 }
 
+#[derive(Default)]
+struct State {
+    file: Option<AgileReference<IStream>>,
+    site: Option<AgileReference<IUnknown>>,
+    place: Place,
+    shown: Option<Arc<Remote>>,
+}
+
+/// The window we are shown in (a window's number means the same on every thread), and where in it.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    parent: isize,
+    area: RECT,
+}
+
+fn hwnd(window: isize) -> HWND {
+    HWND(window as *mut c_void)
+}
+
 impl Previewer {
-    fn place(&self) {
-        let (window, area) = (self.window.get(), self.area.get());
-        if !window.is_invalid() {
-            // SAFETY: a plain call; Windows refuses a window that is gone.
-            let _ = unsafe { MoveWindow(window, area.left, area.top, width(area), height(area), true) };
+    fn close(&self) {
+        let shown = lock(&self.state).shown.take();
+        if let Some(remote) = shown {
+            remote.close();
         }
     }
 
-    fn close(&self) {
-        let window = self.window.take();
-        // Only a window that is still ours: its parent may have taken it along already.
-        if pane(window).is_some() {
-            // SAFETY: made by this thread, and still there.
-            let _ = unsafe { DestroyWindow(window) };
+    fn put(&self, change: impl FnOnce(&mut Place)) {
+        let mut state = lock(&self.state);
+        change(&mut state.place);
+        if let Some(remote) = &state.shown {
+            *lock(&remote.place) = state.place;
+            remote.tell(PLACE);
         }
     }
 }
@@ -119,9 +138,8 @@ unsafe fn read(area: *const RECT) -> Result<RECT> {
 
 impl IInitializeWithStream_Impl for Previewer_Impl {
     fn Initialize(&self, stream: Ref<IStream>, _mode: u32) -> Result<()> {
-        let stream = stream.ok()?.clone();
-        // Let go of outside the borrow: releasing a stream can call back in.
-        let old = self.file.replace(Some(stream));
+        let stream = AgileReference::new(stream.ok()?)?;
+        let old = lock(&self.state).file.replace(stream);
         drop(old);
         Ok(())
     }
@@ -130,29 +148,32 @@ impl IInitializeWithStream_Impl for Previewer_Impl {
 impl IPreviewHandler_Impl for Previewer_Impl {
     fn SetWindow(&self, parent: HWND, area: *const RECT) -> Result<()> {
         // SAFETY: COM passes a rectangle or null.
-        self.area.set(unsafe { read(area)? });
-        self.parent.set(parent);
-        let window = self.window.get();
-        if !window.is_invalid() {
-            // SAFETY: plain call on our own window.
-            let _ = unsafe { SetParent(window, Some(parent)) };
-        }
-        self.place();
+        let area = unsafe { read(area)? };
+        self.put(|p| *p = Place { parent: parent.0 as isize, area });
         Ok(())
     }
 
     fn SetRect(&self, area: *const RECT) -> Result<()> {
         // SAFETY: COM passes a rectangle or null.
-        self.area.set(unsafe { read(area)? });
-        self.place();
+        let area = unsafe { read(area)? };
+        self.put(|p| p.area = area);
         Ok(())
     }
 
     fn DoPreview(&self) -> Result<()> {
         guarded(|| {
             self.close();
-            let stream = self.file.take().ok_or(E_FAIL)?;
-            self.window.set(open(self.parent.get(), self.area.get(), stream)?);
+            let mut state = lock(&self.state);
+            let file = state.file.take().ok_or(E_FAIL)?;
+            let site = state.site.clone();
+            let remote = Arc::new(Remote { place: Mutex::new(state.place), ..Default::default() });
+            state.shown = Some(remote.clone());
+            drop(state);
+            let run = move || {
+                // Nothing is left to tell if this fails: the pane stays empty.
+                let _ = catch_unwind(AssertUnwindSafe(|| live(&remote, file, site)));
+            };
+            std::thread::Builder::new().name("maewpdf-window".into()).spawn(run).map_err(|_| E_FAIL)?;
             Ok(())
         })
     }
@@ -160,46 +181,44 @@ impl IPreviewHandler_Impl for Previewer_Impl {
     fn Unload(&self) -> Result<()> {
         guarded(|| {
             self.close();
-            let file = self.file.take();
+            let file = lock(&self.state).file.take();
             drop(file);
             Ok(())
         })
     }
 
     fn SetFocus(&self) -> Result<()> {
-        // SAFETY: plain call; a window that is gone is refused.
-        let _ = unsafe { SetFocus(Some(self.window.get())) };
+        if let Some(remote) = &lock(&self.state).shown {
+            remote.tell(FOCUS);
+        }
         Ok(())
     }
 
     fn QueryFocus(&self) -> Result<HWND> {
-        // SAFETY: plain call.
-        let focus = unsafe { GetFocus() };
-        if focus.is_invalid() { Err(E_FAIL.into()) } else { Ok(focus) }
+        let window = lock(&self.state).shown.as_ref().map_or(0, |r| lock(&r.window).number);
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        // SAFETY: `info` is a place for the answer; a window that is gone has thread 0.
+        let thread = unsafe { GetWindowThreadProcessId(hwnd(window), None) };
+        if thread == 0 {
+            return Err(E_FAIL.into());
+        }
+        // SAFETY: as above.
+        unsafe { GetGUIThreadInfo(thread, &mut info)? };
+        if info.hwndFocus.is_invalid() { Err(E_FAIL.into()) } else { Ok(info.hwndFocus) }
     }
 
     fn TranslateAccelerator(&self, message: *const MSG) -> Result<()> {
         if message.is_null() {
             return Err(E_POINTER.into());
         }
-        // SAFETY: not null; COM passes a message.
-        let pressed = unsafe { message.read() };
-        // Our own keys go to our window; the rest (Tab, F6) may be File Explorer's.
-        if pressed.message == WM_KEYDOWN && key(pressed.wParam).is_some() {
-            return Err(S_FALSE.into());
-        }
-        let site = self.site.borrow().clone();
-        match site.and_then(|s| s.cast::<IPreviewHandlerFrame>().ok()) {
-            // SAFETY: the message is the one passed in.
-            Some(frame) => unsafe { frame.TranslateAccelerator(message) },
-            None => Err(S_FALSE.into()),
-        }
+        // Keys reach our window's own thread, which passes on what isn't for us (`live`).
+        Err(S_FALSE.into())
     }
 }
 
 impl IOleWindow_Impl for Previewer_Impl {
     fn GetWindow(&self) -> Result<HWND> {
-        Ok(self.parent.get())
+        Ok(hwnd(lock(&self.state).place.parent))
     }
 
     fn ContextSensitiveHelp(&self, _enter: BOOL) -> Result<()> {
@@ -209,7 +228,8 @@ impl IOleWindow_Impl for Previewer_Impl {
 
 impl IObjectWithSite_Impl for Previewer_Impl {
     fn SetSite(&self, site: Ref<IUnknown>) -> Result<()> {
-        let old = self.site.replace(site.cloned());
+        let site = site.as_ref().map(AgileReference::new).transpose()?;
+        let old = std::mem::replace(&mut lock(&self.state).site, site);
         drop(old);
         Ok(())
     }
@@ -220,7 +240,7 @@ impl IObjectWithSite_Impl for Previewer_Impl {
         }
         // SAFETY: checked for null; COM passes a place for one pointer.
         unsafe { object.write(std::ptr::null_mut()) };
-        let site = self.site.borrow().clone().ok_or(E_FAIL)?;
+        let site = lock(&self.state).site.clone().ok_or(E_FAIL)?.resolve()?;
         // SAFETY: as above; the site adds its own reference.
         unsafe { site.query(iid, object) }.ok()
     }
@@ -233,23 +253,79 @@ struct Reading {
     bytes: Vec<u8>,
 }
 
-/// Where the drawing thread leaves its news, and the window to wake (0 once that is closing).
+/// What other threads know of the window, and how they leave word for it. Posting never waits.
 #[derive(Default)]
-struct Mailbox {
+struct Remote {
     news: Mutex<Vec<Event>>,
-    window: Mutex<isize>,
+    place: Mutex<Place>,
+    window: Mutex<Window>,
 }
 
-impl Mailbox {
-    fn post(&self, event: Event) {
-        self.news.lock().unwrap_or_else(PoisonError::into_inner).push(event);
+#[derive(Default)]
+struct Window {
+    /// 0 before it is made and once it is gone.
+    number: isize,
+    closed: bool,
+}
+
+impl Remote {
+    fn tell(&self, message: u32) {
         // Held while posting, so the window can't be gone and its number given to another.
-        let window = self.window.lock().unwrap_or_else(PoisonError::into_inner);
-        if *window != 0 {
-            // SAFETY: posting never waits and carries no pointers.
-            let _ = unsafe { PostMessageW(Some(HWND(*window as *mut c_void)), NEWS, WPARAM(0), LPARAM(0)) };
+        let window = lock(&self.window);
+        if window.number != 0 {
+            // SAFETY: posting never waits, and these messages carry nothing.
+            let _ = unsafe { PostMessageW(Some(hwnd(window.number)), message, WPARAM(0), LPARAM(0)) };
         }
     }
+
+    fn post(&self, event: Event) {
+        lock(&self.news).push(event);
+        self.tell(NEWS);
+    }
+
+    fn close(&self) {
+        lock(&self.window).closed = true;
+        self.tell(CLOSE);
+    }
+}
+
+/// The window's thread, from its opening to its end.
+fn live(remote: &Arc<Remote>, file: AgileReference<IStream>, site: Option<AgileReference<IUnknown>>) {
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            // SAFETY: matches the initialisation below, on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+    // SAFETY: a new thread, not initialised yet.
+    if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+        return;
+    }
+    let _com = Com;
+    let stream = file.resolve();
+    drop(file);
+    if open(remote, stream).is_err() {
+        return;
+    }
+    let mut message = MSG::default();
+    // SAFETY: `message` is a place for the message; the loop ends at WM_QUIT (0) or an error (-1).
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        if message.message == WM_KEYDOWN && key(message.wParam).is_none() && passed_on(site.as_ref(), &message) {
+            continue;
+        }
+        // SAFETY: the message just received.
+        unsafe { DispatchMessageW(&message) };
+    }
+}
+
+/// Offers a key that isn't ours to File Explorer (Tab and F6 leave the pane). Whether it took it.
+fn passed_on(site: Option<&AgileReference<IUnknown>>, message: &MSG) -> bool {
+    let Some(frame) = site.and_then(|s| s.resolve().ok()?.cast::<IPreviewHandlerFrame>().ok()) else { return false };
+    // SAFETY: a live interface and message. Called by its table, as `Result` can't tell S_OK (taken)
+    // from S_FALSE.
+    let answer: HRESULT = unsafe { (Interface::vtable(&frame).TranslateAccelerator)(frame.as_raw(), message) };
+    answer == S_OK
 }
 
 /// The state of one window. No borrow is held across a call that can let other messages in.
@@ -257,7 +333,7 @@ struct Pane {
     view: RefCell<View>,
     reading: RefCell<Option<Reading>>,
     want: RefCell<Option<Sender<Wanted>>>,
-    mailbox: Arc<Mailbox>,
+    remote: Arc<Remote>,
 }
 
 thread_local! {
@@ -269,10 +345,13 @@ fn pane(window: HWND) -> Option<Rc<Pane>> {
 }
 
 /// Opens the window for a file; it reads and draws it by itself from then on.
-fn open(parent: HWND, area: RECT, stream: IStream) -> Result<HWND> {
+fn open(remote: &Arc<Remote>, stream: Result<IStream>) -> Result<()> {
     let module = register();
-    // SAFETY: the class is registered, and there is no creation parameter.
+    let Place { parent, area } = *lock(&remote.place);
+    // SAFETY: the class is registered, and there is no creation parameter. The thread takes the
+    // parent's way of counting pixels first, so both mean the same by a rectangle.
     let window = unsafe {
+        SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd(parent)));
         let style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -283,33 +362,26 @@ fn open(parent: HWND, area: RECT, stream: IStream) -> Result<HWND> {
             area.top,
             width(area),
             height(area),
-            Some(parent),
+            Some(hwnd(parent)),
             None,
             Some(module.into()),
             None,
         )?
     };
     let pane =
-        Rc::new(Pane { view: RefCell::new(View::new(look(window))), reading: RefCell::default(), want: RefCell::default(), mailbox: Arc::default() });
-    *pane.mailbox.window.lock().unwrap_or_else(PoisonError::into_inner) = window.0 as isize;
+        Rc::new(Pane { view: RefCell::new(View::new(look(window))), reading: RefCell::default(), want: RefCell::default(), remote: remote.clone() });
     PANES.with(|p| p.borrow_mut().insert(window.0 as isize, pane.clone()));
     pane.view.borrow_mut().resize(width(area), height(area));
-    let mut stat = STATSTG::default();
-    // SAFETY: `stat` is a valid place for the result; STATFLAG_NONAME asks for no allocated name.
-    let known = unsafe { stream.Stat(&mut stat, STATFLAG_NONAME) };
-    let size = usize::try_from(stat.cbSize).unwrap_or(usize::MAX);
-    if known.is_err() || size == 0 {
-        pane.view.borrow_mut().take(Event::Failed(Trouble::Damaged));
-    } else if stat.cbSize > MAX_FILE {
-        pane.view.borrow_mut().take(Event::Failed(Trouble::TooLarge));
-    } else {
-        pane.reading.replace(Some(Reading { stream, size, bytes: Vec::new() }));
-        // SAFETY: posting to our own window.
-        unsafe { PostMessageW(Some(window), READ, WPARAM(0), LPARAM(0))? };
-    }
+    pane.begin(window, stream);
+    let mut known = lock(&remote.window);
+    known.number = window.0 as isize;
+    let closed = known.closed;
+    drop(known);
+    // What was said before there was a window to say it to.
+    remote.tell(if closed { CLOSE } else { PLACE });
     // SAFETY: our own window; shows it before the file is read.
     let _ = unsafe { UpdateWindow(window) };
-    Ok(window)
+    Ok(())
 }
 
 /// The window's class, once. The library then stays loaded for as long as the process runs: the class
@@ -336,7 +408,15 @@ fn register() -> HMODULE {
     module
 }
 
+/// For the test that takes pictures of every look.
+#[cfg(test)]
+static FORCED_LOOK: Mutex<Option<Look>> = Mutex::new(None);
+
 fn look(window: HWND) -> Look {
+    #[cfg(test)]
+    if let Some(look) = *lock(&FORCED_LOOK) {
+        return look;
+    }
     // SAFETY: plain call; 0 for a window that is gone.
     let dpi = unsafe { GetDpiForWindow(window) };
     Look { dark: !light(), thai: thai(), dpi: if dpi == 0 { 96 } else { dpi } }
@@ -413,6 +493,27 @@ fn halves(v: isize) -> (i32, i32) {
 }
 
 impl Pane {
+    /// Starts reading the file, or says why not.
+    fn begin(&self, window: HWND, stream: Result<IStream>) {
+        let mut stat = STATSTG::default();
+        // SAFETY: `stat` is a valid place for the result; STATFLAG_NONAME asks for no allocated name.
+        let stream = stream.and_then(|s| unsafe { s.Stat(&mut stat, STATFLAG_NONAME) }.map(|()| s));
+        let trouble = match stream {
+            Ok(_) if stat.cbSize > MAX_FILE => Trouble::TooLarge,
+            Ok(stream) if stat.cbSize > 0 => {
+                let size = usize::try_from(stat.cbSize).unwrap_or(0);
+                self.reading.replace(Some(Reading { stream, size, bytes: Vec::new() }));
+                // SAFETY: posting to our own window.
+                if unsafe { PostMessageW(Some(window), READ, WPARAM(0), LPARAM(0)) }.is_ok() {
+                    return;
+                }
+                Trouble::Damaged
+            }
+            _ => Trouble::Damaged,
+        };
+        self.view.borrow_mut().take(Event::Failed(trouble));
+    }
+
     /// `None`: Windows does what it always does with the message.
     fn handle(&self, window: HWND, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let changed = match message {
@@ -445,10 +546,31 @@ impl Pane {
                 true
             }
             NEWS => {
-                let news = std::mem::take(&mut *self.mailbox.news.lock().unwrap_or_else(PoisonError::into_inner));
+                let news = std::mem::take(&mut *lock(&self.remote.news));
                 let mut view = self.view.borrow_mut();
                 news.into_iter().for_each(|e| view.take(e));
                 true
+            }
+            PLACE => {
+                let Place { parent, area } = *lock(&self.remote.place);
+                // SAFETY: plain calls; Windows refuses windows that are gone.
+                unsafe {
+                    if GetParent(window).unwrap_or_default() != hwnd(parent) {
+                        let _ = SetParent(window, Some(hwnd(parent)));
+                    }
+                    let _ = MoveWindow(window, area.left, area.top, width(area), height(area), true);
+                }
+                false
+            }
+            FOCUS => {
+                // SAFETY: plain call on our own window.
+                let _ = unsafe { SetFocus(Some(window)) };
+                false
+            }
+            CLOSE => {
+                // SAFETY: our own window, on its own thread.
+                let _ = unsafe { DestroyWindow(window) };
+                false
             }
             WM_KEYDOWN => {
                 self.view.borrow_mut().key(key(w)?);
@@ -487,11 +609,14 @@ impl Pane {
             }
             WM_MOUSELEAVE => self.view.borrow_mut().point(None),
             WM_NCDESTROY => {
-                *self.mailbox.window.lock().unwrap_or_else(PoisonError::into_inner) = 0;
+                lock(&self.remote.window).number = 0;
                 self.want.replace(None);
                 let reading = self.reading.take();
                 let gone = PANES.with(|p| p.borrow_mut().remove(&(window.0 as isize)));
                 drop((reading, gone));
+                // The window was all this thread was for.
+                // SAFETY: plain call.
+                unsafe { PostQuitMessage(0) };
                 return None;
             }
             _ => return None,
@@ -557,8 +682,8 @@ impl Pane {
         let Some(Reading { stream, bytes, .. }) = read else { return };
         // Given back as soon as it is read, so the file can be renamed or deleted meanwhile.
         drop(stream);
-        let mailbox = self.mailbox.clone();
-        let want = start(bytes, move |event| mailbox.post(event));
+        let remote = self.remote.clone();
+        let want = start(bytes, move |event| remote.post(event));
         if want.is_none() {
             self.view.borrow_mut().take(Event::Failed(Trouble::Damaged));
         }
