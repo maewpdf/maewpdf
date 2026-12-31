@@ -4775,6 +4775,16 @@ name = "pdfcraft-testkit"
 version = "0.21.1"
 
 [[package]]
+name = "pdfcraft-thumbs"
+version = "0.21.1"
+dependencies = [
+ "pdfcraft-render",
+ "pdfcraft-testkit",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "pdfcraft-ui-egui"
 version = "0.21.1"
 dependencies = [

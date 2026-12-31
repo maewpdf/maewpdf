@@ -10,12 +10,14 @@
   "localization": [],
   "extensions": [],
   "payloads": [
+    "FONT-LICENSES.txt",
     "LICENSE-APACHE",
     "LICENSE-MIT",
     "LICENSE-document.txt",
     "NOTICE",
     "maewpdf-cli.exe",
-    "maewpdf.exe"
+    "maewpdf.exe",
+    "maewpdf_thumbs.dll"
   ],
   "registry": [
     [
@@ -323,6 +325,30 @@
       "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\MaewPDF.CreatePdf\\command",
       "",
       "\"[#PdfcraftExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}",
+      "",
+      "MaewPDF PDF thumbnails"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\\InprocServer32",
+      "",
+      "[#PdfcraftThumbsDll]"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\\InprocServer32",
+      "ThreadingModel",
+      "Apartment"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\MaewPDF.Document\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}",
+      "",
+      "{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}"
     ]
   ],
   "mode": "dualScope"

@@ -208,6 +208,20 @@
         <RegistryValue Root="HKMU" Key="Software\Classes\SystemFileAssociations\.jpx\shell\MaewPDF.CreatePdf\command" Value="&quot;[#PdfcraftExe]&quot; --create-images &quot;%1&quot;" Type="string" />
       </Component>
 
+      <!-- The first page as a PDF file's thumbnail in File Explorer (the Details pane, large icons).
+           Windows has none of its own for PDFs: the default program supplies them, so without this
+           a PC whose default moved from Acrobat to MaewPDF lost them. Registered under MaewPDF's own
+           ProgID only, so it is used while MaewPDF opens PDFs and never replaces another program's.
+           Windows loads the library in a separate host process, not in File Explorer. The class ID
+           is `com::CLSID` in apps/pdfcraft-thumbs. -->
+      <Component Id="PdfcraftThumbnails" Guid="AC62A2B7-2782-4906-95C2-DAB89789C0BA">
+        <File Id="PdfcraftThumbsDll" Source="$(var.BinDir)\maewpdf_thumbs.dll" KeyPath="yes" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}" Value="MaewPDF PDF thumbnails" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\InprocServer32" Value="[#PdfcraftThumbsDll]" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\MaewPDF.Document\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}" Value="{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}" Type="string" />
+      </Component>
+
       <Component Id="PdfcraftCli">
         <File Id="PdfcraftCliExe" Source="$(var.BinDir)\maewpdf-cli.exe" KeyPath="yes" />
       </Component>

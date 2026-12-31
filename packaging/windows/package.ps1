@@ -77,6 +77,7 @@ if (-not $SkipBuild) {
   # Fail the build (rather than warn) if the icon/VERSIONINFO can't be embedded.
   $env:PDFCRAFT_REQUIRE_WINRES = '1'
   Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
+  & (Join-Path $PSScriptRoot 'build-thumbs.ps1') -Target $Target
 }
 
 $Bin = Join-Path $TargetDir "$Target\release"
@@ -97,6 +98,11 @@ foreach ($check in @(@('pdfcraft.exe', 2), @('pdfcraft-cli.exe', 3))) {
   if ($h.Subsystem -ne $check[1]) { throw "$($check[0]) has PE subsystem $($h.Subsystem), expected $($check[1])" }
   Write-Output "ok $($check[0]): $Arch, PE subsystem $($h.Subsystem)"
 }
+# File Explorer's PDF thumbnails (build-thumbs.ps1): a library, so only its machine matters.
+$Thumbs = Join-Path $Bin 'maewpdf_thumbs.dll'
+if (-not (Test-Path $Thumbs)) { throw "$Thumbs is missing: run packaging\windows\build-thumbs.ps1 -Target $Target" }
+$h = Get-PeHeader $Thumbs
+if ($h.Machine -ne $Machine) { throw "maewpdf_thumbs.dll is for machine 0x$('{0:X}' -f $h.Machine), expected 0x$('{0:X}' -f $Machine) ($Arch)" }
 $Stage = Join-Path $TargetDir "windows-package\$Arch"
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
@@ -104,6 +110,7 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 # merging official PdfCraft stays easy); they ship as maewpdf.exe and maewpdf-cli.exe.
 Copy-Item (Join-Path $Bin 'pdfcraft.exe') (Join-Path $Stage 'maewpdf.exe')
 Copy-Item (Join-Path $Bin 'pdfcraft-cli.exe') (Join-Path $Stage 'maewpdf-cli.exe')
+Copy-Item $Thumbs $Stage
 # The document icon embeds Lucide artwork: carry its ISC notice and the project licences
 # beside the binaries in both distributions.
 foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE') {
@@ -128,7 +135,7 @@ if ($env:CRAFT_FONTS_DIR) {
 }
 [IO.File]::WriteAllText((Join-Path $Stage 'FONT-LICENSES.txt'), $fontLicences.ToString(), (New-Object System.Text.UTF8Encoding $false))
 
-& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'maewpdf.exe') (Join-Path $Stage 'maewpdf-cli.exe')
+& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'maewpdf.exe') (Join-Path $Stage 'maewpdf-cli.exe') (Join-Path $Stage 'maewpdf_thumbs.dll')
 
 # OCR models (#103): the app looks in models\ beside pdfcraft.exe. `cargo xtask models` fetches every
 # ATTRIBUTION.toml `kind = "model"` file (verified by SHA-256) with its licence and ATTRIBUTION.txt;

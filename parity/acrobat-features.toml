@@ -26,6 +26,17 @@ evidence = ["crates/engine/src/word_count.rs::word_count_filters_are_independent
 notes = "Unicode words and characters for the current snapshot; Thai, Lao, Khmer and Burmese words by dictionary; all or current page in GUI, selected pages headlessly. Desktop background work with cancellation. Optional semantic table/code/Figure and invisible-text exclusions; no OCR or visual layout classification. Unsupported structure remains counted and is reported. Mixed ActualText exclusions fail explicitly. See docs/word-count.md."
 
 [[feature]]
+id = "core.file-thumbnails"
+title = "Page thumbnails of PDF files in File Explorer"
+area = "A"
+tier = "P2"
+milestone = "M2"
+status = "shipped"
+tools = ["page_render"]
+evidence = ["apps/pdfcraft-thumbs/src/thumb/tests.rs::the_first_page_fits_the_size_asked_for_in_windows_colour_order", "apps/pdfcraft-thumbs/src/thumb/tests.rs::damage_anywhere_in_the_file_never_panics", "apps/pdfcraft-thumbs/src/thumb/tests.rs::drawing_is_given_up_when_the_time_runs_out", "apps/pdfcraft-thumbs/src/com/tests.rs::windows_gets_a_bitmap_of_the_first_page"]
+notes = "Windows installer only: the first page in the Details pane and as large icons while MaewPDF is the default program for PDFs. Files over 256 MB, protected by a password, damaged, or slower than 8 seconds keep the file icon. Drawn without the bundled craft-fonts. Not in the portable version, and not the Preview pane."
+
+[[feature]]
 id = "core.rename-file"
 title = "Rename the file from its tab"
 area = "A"

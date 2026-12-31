@@ -59,6 +59,7 @@ try {
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $TargetDir "$Target\release\trace-build.txt")
     cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+    & (Join-Path $Root 'packaging\windows\build-thumbs.ps1') -Target $Target
 } finally {
     Pop-Location
 }
