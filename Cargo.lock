@@ -4778,6 +4778,8 @@ version = "0.21.1"
 name = "pdfcraft-thumbs"
 version = "0.21.1"
 dependencies = [
+ "pdfcraft-cos",
+ "pdfcraft-crypt",
  "pdfcraft-render",
  "pdfcraft-testkit",
  "windows",

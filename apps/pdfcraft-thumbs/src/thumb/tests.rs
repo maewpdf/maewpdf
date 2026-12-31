@@ -1,5 +1,8 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use pdfcraft_cos::{Document, NewEncryption, SaveOptions, write_full};
+use pdfcraft_crypt::Algorithm;
 use pdfcraft_testkit::Pdf;
 
 use super::{MAX_SIDE, Outcome, first_page, first_page_within, within};
@@ -80,4 +83,24 @@ fn drawing_is_given_up_when_the_time_runs_out() {
     });
     assert_eq!(slow, Outcome::StillRunning);
     assert_eq!(within(Duration::from_secs(60), || panic!("a bug in drawing")), Outcome::NotDrawn);
+}
+
+#[test]
+fn a_file_that_asks_for_a_password_keeps_its_icon() {
+    let locked = |user_password| {
+        let mut doc = Document::open(Arc::new(pdf(200, 400, ""))).unwrap();
+        doc.set_encryption(&NewEncryption {
+            algorithm: Algorithm::Aes256,
+            user_password,
+            owner_password: "owner",
+            permissions: -1,
+            encrypt_metadata: true,
+            seed: [9; 32],
+        })
+        .unwrap();
+        write_full(&doc, &SaveOptions::default()).unwrap()
+    };
+    assert_eq!(first_page(locked("secret"), 256), None);
+    // One that only limits what may be done with it opens without asking, so it has a picture.
+    assert!(first_page(locked(""), 256).is_some());
 }

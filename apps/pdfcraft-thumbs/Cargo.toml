@@ -32,4 +32,6 @@ windows = { version = "0.62.2", default-features = false, features = ["std", "Wi
 windows-core = { version = "0.62.2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+pdfcraft-cos = { workspace = true }
+pdfcraft-crypt = { workspace = true }
 pdfcraft-testkit = { workspace = true }
