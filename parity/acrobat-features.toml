@@ -7459,11 +7459,24 @@ title = "Export to Excel (.xlsx) with table detection"
 area = "J"
 tier = "P1"
 milestone = "M10"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["export.xlsx"]
+tools = ["doc_export_office"]
+evidence = [
+    "crates/export/src/xlsx/tests.rs::a_table_is_a_sheet_with_numbers_and_codes",
+    "crates/export/src/xlsx/tests.rs::every_part_is_named_and_every_style_exists",
+    "crates/export/src/xlsx/tests.rs::a_cell_over_two_columns_is_merged",
+    "crates/export/src/xlsx/tests.rs::a_table_that_runs_on_over_pages_is_one_sheet",
+    "crates/export/src/xlsx/tests.rs::two_tables_on_a_page_have_sheets_of_their_own",
+    "crates/export/src/xlsx/tests.rs::no_table_makes_no_workbook",
+    "crates/export/src/xlsx/tests.rs::hostile_cells_are_kept_as_text",
+    "crates/export/src/xlsx/number.rs::amounts_are_numbers_that_look_the_same",
+    "crates/export/src/xlsx/number.rs::codes_and_words_stay_text",
+    "crates/engine/src/tests.rs::tables_export_as_a_workbook_of_the_chosen_pages",
+    "crates/automation/tests/it/automation.rs::exporting_tables_to_excel",
+    "crates/ui-egui/tests/it/editing.rs::exporting_tables_to_excel_asks_for_the_pages",
+]
+notes = "MaewPDF: the tables of the chosen pages, a sheet each (a table that runs on over the next page is one sheet, its repeated heading once), found as for Word: ruled grids, or text that lines up. Keeps fonts, colours, shading, borders, alignment and cells merged across columns. Amounts are numbers with a format that shows them as the page does (Thai digits, currency signs, percent, 1,250.-); codes (a leading zero, ten or more bare digits) stay text. Pages with no table are an error, not an empty file. Missing: text outside tables, cells merged down rows, dates as dates, formulas, XML Spreadsheet 2003."
 
 [[feature]]
 id = "create.export-pptx"

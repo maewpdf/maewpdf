@@ -78,6 +78,31 @@ pub fn from_presentation_forms(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(text.chars().map(|c| presentation_base(c).unwrap_or(c)).collect())
 }
 
+/// `text` without the spaces that stand between a Thai letter and the vowel or tone mark on it
+/// (MaewPDF): "จ ำนวน" is "จำนวน". Excel and Word place such marks apart, which reads as a space;
+/// Thai never has one there.
+pub fn without_split_marks(text: &str) -> std::borrow::Cow<'_, str> {
+    let mark = |c: char| matches!(c, '\u{0E31}' | '\u{0E33}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}');
+    let mut out: Option<String> = None;
+    let mut kept = 0;
+    for (i, _) in text.char_indices().filter(|(_, c)| mark(*c)) {
+        let before = text.get(kept..i).unwrap_or_default();
+        let word = before.trim_end_matches(' ');
+        if word.len() < before.len() && word.ends_with(is_thai) {
+            let o = out.get_or_insert_with(String::new);
+            o.push_str(word);
+            kept = i;
+        }
+    }
+    match out {
+        Some(mut o) => {
+            o.push_str(text.get(kept..).unwrap_or_default());
+            std::borrow::Cow::Owned(o)
+        }
+        None => std::borrow::Cow::Borrowed(text),
+    }
+}
+
 /// Whether `text` has Thai that the standard fonts can't draw.
 pub fn has_thai(text: &str) -> bool {
     text.chars().any(is_thai)
@@ -622,6 +647,15 @@ fn type3(doc: &mut Document, clusters: &[&ShapedCluster], outlines: &HashMap<(Sh
 
 #[cfg(test)]
 mod tests {
+
+    /// MaewPDF: a mark the page sets apart from its letter goes back to it; real spaces stay.
+    #[test]
+    fn split_marks_join_their_letters() {
+        assert_eq!(super::without_split_marks("จ ำนวนเงิน สีน ้ำเงิน"), "จำนวนเงิน สีน้ำเงิน");
+        for same in ["แฟ้ม 3 นิ้ว", "A \u{0E49}", " \u{0E49}", ""] {
+            assert!(matches!(super::without_split_marks(same), std::borrow::Cow::Borrowed(t) if t == same), "{same}");
+        }
+    }
 
     /// Thai edition: the Windows Thai fonts' glyph variants read back as Thai.
     #[test]

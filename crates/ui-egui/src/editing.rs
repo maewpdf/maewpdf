@@ -1773,10 +1773,11 @@ mod revert_draft_tests {
         use crate::optimize_ui::OptimizeKind;
         use pdfcraft_engine::{compare::OfficeFormat, optimize::Settings};
         type Run = fn(&mut PdfCraftApp);
-        let runs: [(&str, Run); 6] = [
+        let runs: [(&str, Run); 7] = [
             ("split", |app| app.split_active(&crate::files::SplitPlan::Size(usize::MAX))),
             ("word", |app| app.export_office_dialog(OfficeFormat::Docx)),
             ("text", |app| app.start_export(ExportKind::Text)),
+            ("excel", |app| app.start_export(ExportKind::Tables)),
             ("optimize", |app| app.start_optimize(OptimizeKind::Advanced, &Settings::default(), &[])),
             ("reduced", |app| app.reduce_file_size()),
             ("scan clean-up", |app| app.start_scan_clean()),

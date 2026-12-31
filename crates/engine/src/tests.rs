@@ -1966,6 +1966,7 @@ fn copy_restricted_documents_refuse_extraction_unless_opened_by_the_owner() {
         "export.image",
         "export.text",
         "export.docx",
+        "export.xlsx",
         "export.pptx",
         "export.pptx_pictures",
         "export.html",
@@ -8128,6 +8129,48 @@ fn office_exports_take_the_documents_language() {
     assert!(d.export_office(compare::OfficeFormat::Docx) == pdfcraft_export::docx(&d.export_pages(), "plain"), "no language, as before");
     assert!(String::from_utf8(d.export_office(compare::OfficeFormat::Html)).unwrap().contains("<html>\n"));
     assert!(String::from_utf8(d.export_office(compare::OfficeFormat::HtmlSimple)).unwrap().contains("<html>\n"));
+}
+
+/// Export ▸ Excel (MaewPDF): the tables of the chosen pages, and no empty file when there are none.
+#[test]
+fn tables_export_as_a_workbook_of_the_chosen_pages() {
+    use export_tables::NoTables;
+    let row = |y: u32, cells: &[&str]| -> String {
+        cells.iter().zip([72, 232, 392]).map(|(t, x)| format!("BT /F1 11 Tf 1 0 0 1 {x} {y} Tm ({t}) Tj ET\n")).collect()
+    };
+    let table = |code: &str| {
+        format!(
+            "{}{}{}{}",
+            "72 640 m 540 640 l 72 610 m 540 610 l 72 580 m 540 580 l 72 550 m 540 550 l 70 550 m 70 640 l 230 550 m 230 640 l 390 550 m 390 640 l 540 550 m 540 640 l S\n",
+            row(620, &["Code", "Item", "Amount"]),
+            row(590, &[code, "Pen", "1,250.00"]),
+            row(560, &["0813", "Ink", "20"])
+        )
+    };
+    let text = "BT /F1 11 Tf 72 700 Td (A line of plain text on this page) Tj ET".to_string();
+    let contents = [table("0012"), text, String::new(), table("0099")];
+    let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), "<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>".into()];
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
+    for (i, c) in contents.iter().enumerate() {
+        let stream = 5 + 2 * i;
+        objects
+            .push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {stream} 0 R >>"));
+        objects.push(format!("<< /Length {} >> stream\n{c}\nendstream", c.len()));
+    }
+    let bytes = Arc::new(pdf_of(&objects));
+    let mut s = Session::new();
+    let id = s.open("t.pdf", None, bytes, None).unwrap();
+    let d = s.get(id).unwrap();
+    let all = d.export_tables(&[3, 0, 1, 0, 99], "Page").unwrap();
+    assert_eq!((all.sheets, all.cut_cells, all.truncated_pages.len()), (2, 0, 0));
+    assert!(all.bytes.starts_with(b"PK"));
+    let one = d.export_tables(&[3], "Page").unwrap();
+    assert_eq!(one.sheets, 1);
+    let has = |name: &str| one.bytes.windows(name.len()).any(|w| w == name.as_bytes());
+    assert!(has("xl/worksheets/sheet1.xml") && !has("xl/worksheets/sheet2.xml"));
+    assert_eq!(d.export_tables(&[1], "Page"), Err(NoTables::NoTable));
+    assert_eq!(d.export_tables(&[2], "Page"), Err(NoTables::NoText));
+    assert_eq!(d.export_tables(&[], "Page"), Err(NoTables::NoText));
 }
 
 #[test]

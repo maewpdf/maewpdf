@@ -588,6 +588,7 @@ impl PdfCraftApp {
                 self.apply_edit(Edit::RemoveMarks { kind });
             }
             "export.image" => self.dialog = Some(Dialog::Export(crate::export_ui::ExportKind::Image)),
+            "export.xlsx" => self.dialog = Some(Dialog::Export(crate::export_ui::ExportKind::Tables)),
             "export.text" => self.dialog = Some(Dialog::Export(crate::export_ui::ExportKind::Text)),
             "ocr.recognize" => self.dialog = Some(Dialog::RecognizeText),
             "ocr.enhance" => self.dialog = Some(Dialog::EnhanceScan),

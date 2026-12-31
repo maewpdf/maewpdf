@@ -3415,3 +3415,9 @@ error	no Thai voice is installed on this computer	เครื่องนี้
 error	no voice is installed on this computer	เครื่องนี้ยังไม่มีเสียงสำหรับอ่าน
 error	reading out loud works on Windows only for now	อ่านออกเสียงได้เฉพาะบน Windows ในตอนนี้
 error	the speech could not be played; check the sound output	เล่นเสียงไม่ได้ ลองตรวจลำโพงหรือหูฟัง
+	Export to Excel…	ส่งออกเป็น Excel…
+	Export to Excel	ส่งออกเป็น Excel
+	Each table gets its own sheet. Text outside the tables is left out.	แต่ละตารางอยู่คนละชีต ข้อความนอกตารางจะไม่ถูกส่งออก
+	No tables were found on these pages	ไม่พบตารางในหน้าที่เลือก
+	These pages have no text. If they are scans, recognize the text first	หน้าที่เลือกไม่มีข้อความให้อ่าน ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน
+@plural	Exported {n} table to {path}|Exported {n} tables to {path}	ส่งออก {n} ตารางไปที่ {path} แล้ว

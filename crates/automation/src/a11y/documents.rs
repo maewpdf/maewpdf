@@ -4,8 +4,15 @@ impl Automation {
     pub(crate) fn doc_export_office(&self, a: &Args) -> Result<Value> {
         let path = self.resolve(a.str("path")?, true)?;
         let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        // MaewPDF: the tables, a sheet each.
+        if ext.eq_ignore_ascii_case("xlsx") {
+            return self.export_tables(a, &path);
+        }
+        if a.opt_ints("pages")?.is_some() {
+            return Err(ToolError::InvalidArgs("pages is only available for .xlsx".into()));
+        }
         let format = pdfcraft_engine::compare::OfficeFormat::from_extension(&ext)
-            .ok_or_else(|| ToolError::InvalidArgs(format!("unsupported extension {ext:?} (docx, pptx, html, rtf or md)")))?;
+            .ok_or_else(|| ToolError::InvalidArgs(format!("unsupported extension {ext:?} (docx, xlsx, pptx, html, rtf or md)")))?;
         let html_mode = a.opt_str("html_mode")?.unwrap_or("rich");
         let format = match (format, html_mode) {
             (pdfcraft_engine::compare::OfficeFormat::Html, "rich") => pdfcraft_engine::compare::OfficeFormat::Html,
@@ -42,6 +49,21 @@ impl Automation {
             out["warnings"] = json!([format!(
                 "pictures past what one export may hold or decode, or forms nested more than {MAX_FORM_DEPTH} deep, or past the first {MAX_FORM_VISITS} forms of a page (forms the page draws itself count too), were left out on the pages in truncated_pages: their text and images are missing from the export, although the viewer may still show them"
             )]);
+        }
+        Ok(out)
+    }
+
+    /// Export a PDF ▸ Excel. No table is an error, not a file with nothing in it.
+    fn export_tables(&self, a: &Args, path: &std::path::Path) -> Result<Value> {
+        let doc = self.doc_to_copy(a)?;
+        let pages = if a.opt_ints("pages")?.is_some() { self.pages(a, "pages")? } else { (0..doc.info.pages.len()).collect() };
+        let export = doc.export_tables(&pages, "Page").map_err(failed)?;
+        write_atomic(path, &export.bytes)?;
+        let truncated: Vec<usize> = export.truncated_pages.iter().map(|p| p.saturating_add(1)).collect();
+        let mut out = json!({ "path": path.to_string_lossy(), "bytes": export.bytes.len(), "format": "xlsx", "sheets": export.sheets,
+            "truncated": !truncated.is_empty(), "truncated_pages": truncated });
+        if export.cut_cells > 0 {
+            out["warnings"] = json!([format!("{} cells were cut to the 32,767 characters Excel allows in one", export.cut_cells)]);
         }
         Ok(out)
     }

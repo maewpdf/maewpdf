@@ -10601,6 +10601,31 @@ fn a_certified_copy_stamp_goes_on_the_page() {
     assert!(a.call("stamp_certified_copy", &both).is_err());
 }
 
+/// Export ▸ Excel (MaewPDF): the tables of the chosen pages, a sheet each.
+#[test]
+fn exporting_tables_to_excel() {
+    let dir = workdir("excel");
+    let mut content = String::new();
+    for (y, row) in [(700, ["Item", "Amount"]), (680, ["Pen", "10"]), (660, ["Ink", "20"])] {
+        for (x, t) in [(72, row[0]), (240, row[1])] {
+            content.push_str(&format!("BT /F1 12 Tf 1 0 0 1 {x} {y} Tm ({t}) Tj ET\n"));
+        }
+    }
+    let pdf = format!(
+        "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj\n\
+         4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n\
+         5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF",
+        content.len()
+    );
+    std::fs::write(dir.join("table.pdf"), pdf).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "table.pdf" }))["doc"].as_u64().unwrap();
+    let r = ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": "table.XLSX", "pages": [1] }));
+    assert_eq!((&r["format"], &r["sheets"], &r["truncated"]), (&json!("xlsx"), &json!(1), &json!(false)));
+    assert!(std::fs::read(dir.join("table.XLSX")).unwrap().starts_with(b"PK"));
+}
+
 #[test]
 fn exporting_to_word_html_and_rtf() {
     let dir = workdir("office");
@@ -10638,6 +10663,12 @@ fn exporting_to_word_html_and_rtf() {
     assert!(md.contains("Page 1") && md.contains("Page 3") && md.matches("\n---\n").count() == 2, "{md}");
     assert_eq!(ok(&mut a, "doc_export_office", json!({ "doc": doc, "path": "b.markdown" }))["format"], "md");
     assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "a.xyz" })).is_err());
+    // MaewPDF: a page with no table makes no workbook, and `pages` is for workbooks only.
+    let e = a.call("doc_export_office", &json!({ "doc": doc, "path": "a.xlsx" })).unwrap_err();
+    assert!(e.to_string().contains("no tables were found"), "{e}");
+    assert!(!dir.join("a.xlsx").exists());
+    assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "b.docx", "pages": [1] })).is_err());
+    assert!(a.call("doc_export_office", &json!({ "doc": doc, "path": "a.xlsx", "pages": [9] })).is_err());
 }
 
 /// #3120: a PDF whose pages draw "Head", then a chain of `depths[page]` nested forms whose

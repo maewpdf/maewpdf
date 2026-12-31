@@ -299,6 +299,37 @@ fn continued_from(blocks: &[Block]) -> Vec<Option<usize>> {
 /// text left out. It is the gap the reading-block grouping uses for the same purpose.
 const WORD_GAP: f64 = 0.12;
 
+/// The text of a cell's blocks (MaewPDF): line by line, each from left to right. Blocks of one
+/// line seldom share a top edge (a Latin word among Thai is set in another font), so lines are
+/// told by what stands side by side, not by height alone.
+pub(crate) fn lines_text(blocks: &[Block], of: &[usize]) -> String {
+    let mut parts: Vec<&Block> = of.iter().filter_map(|i| blocks.get(*i)).collect();
+    parts.sort_by(|a, b| b.rect[3].total_cmp(&a.rect[3]));
+    let mut lines: Vec<Vec<&Block>> = Vec::new();
+    for b in parts {
+        let beside = |a: &&Block| a.rect[3].min(b.rect[3]) - a.rect[1].max(b.rect[1]) > 0.5 * (a.rect[3] - a.rect[1]).min(b.rect[3] - b.rect[1]);
+        match lines.last_mut().filter(|l| l.first().is_some_and(beside)) {
+            Some(line) => line.push(b),
+            None => lines.push(vec![b]),
+        }
+    }
+    let mut text = String::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+        let mut before: Option<&Block> = None;
+        for b in line {
+            // No space between texts that touch: "ราคา", "/" and "หน่วย".
+            let touches = before.is_some_and(|a| !a.space_around[1] && !b.space_around[0] && b.rect[0] - a.rect[2] <= WORD_GAP * b.size);
+            if !text.is_empty() && !touches {
+                text.push(' ');
+            }
+            text.push_str(b.text.trim());
+            before = Some(b);
+        }
+    }
+    text
+}
+
 /// One run of a paragraph: a block, and the text it contributes (its own, plus the word space
 /// before the next run when the source had one there or the page shows a gap, but the text has
 /// none).

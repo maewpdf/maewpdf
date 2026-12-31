@@ -19,6 +19,8 @@ use crate::{PdfCraftApp, widgets};
 pub enum ExportKind {
     Image,
     Text,
+    /// The tables, as an Excel workbook (MaewPDF).
+    Tables,
     /// Export all images: the images pages use, as files.
     AllImages,
 }
@@ -48,6 +50,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: E
         egui::RichText::new(match kind {
             ExportKind::Image => tl!("Export to Image"),
             ExportKind::Text => tl!("Export to Text"),
+            ExportKind::Tables => tl!("Export to Excel"),
             ExportKind::AllImages => tl!("Export All Images"),
         })
         .font(theme::semibold(18.0)),
@@ -107,6 +110,8 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: E
                 .small()
                 .color(t.text_faint),
         );
+    } else if kind == ExportKind::Tables {
+        ui.label(egui::RichText::new(tl!("Each table gets its own sheet. Text outside the tables is left out.")).small().color(t.text_faint));
     } else {
         ui.label(egui::RichText::new(tl!("Plain text in reading order; pages are separated by form feeds.")).small().color(t.text_faint));
     }
@@ -177,8 +182,8 @@ fn run(task: ExportTask<'_>, mut sink: impl FnMut(&str, Vec<u8>) -> Result<(), S
     }
     let mut ex = Exporter::from_source(src);
     match kind {
-        // Handled above.
-        ExportKind::AllImages => String::new(),
+        // Handled above, and by `export_tables`.
+        ExportKind::AllImages | ExportKind::Tables => String::new(),
         ExportKind::Image => {
             set(0, None);
             // Pages are drawn several at once and handed over in order: the progress counts the
@@ -244,6 +249,9 @@ impl PdfCraftApp {
         let dpi = self.export_draft.dpi;
         let format = self.export_draft.format;
         let min_side = self.export_draft.min_side;
+        if kind == ExportKind::Tables {
+            return self.export_tables(id, &pages, &stem);
+        }
         let status: ExportStatus = Arc::new(Mutex::new(Some((0, pages.len(), None))));
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -287,6 +295,54 @@ impl PdfCraftApp {
                 *s = Some((0, 0, Some(msg)));
             }
             self.export_status = Some(status);
+        }
+    }
+
+    /// Export a PDF ▸ Excel (MaewPDF): the tables on `pages`, then where to save them. Pages with
+    /// no table say so before anything is asked, and no file is made.
+    fn export_tables(&mut self, id: pdfcraft_engine::DocId, pages: &[usize], stem: &str) {
+        use pdfcraft_engine::export_tables::NoTables;
+        let Some(doc) = self.session.get(id) else { return };
+        let made = match doc.export_tables(pages, tl!("Page")) {
+            Ok(made) => made,
+            Err(NoTables::NoTable) => return self.notify_tr("No tables were found on these pages"),
+            Err(NoTables::NoText) => return self.notify_tr("These pages have no text. If they are scans, recognize the text first"),
+        };
+        let done = move |path: &str| {
+            let n = u64::try_from(made.sheets).unwrap_or(u64::MAX);
+            let text = crate::i18n::trn(crate::i18n::current(), n, "Exported {n} table to {path}", "Exported {n} tables to {path}");
+            crate::i18n::fmt(&text, &[("path", path)])
+        };
+        let bytes = made.bytes;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let folder = doc.path.clone();
+            let write = move |app: &mut Self, path: std::path::PathBuf| {
+                let shown = path.display().to_string();
+                match crate::editing::write_atomically(&path.to_string_lossy(), &bytes) {
+                    Ok(()) => app.notify(done(&shown)),
+                    Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &shown), ("e", &e.to_string())]),
+                }
+            };
+            match self.save_override.clone() {
+                Some(p) => write(self, p.into()),
+                None => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title(tl!("Export").to_string())
+                        .add_filter_any_case("XLSX", &["xlsx"])
+                        .set_file_name(format!("{stem}.xlsx"));
+                    let dialog = crate::editing::in_document_folder(dialog, folder.as_deref());
+                    self.ask_one(crate::pickers::Ask::Save(dialog), None, write);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let name = format!("{stem}.xlsx");
+            match crate::editing::download(&name, &bytes) {
+                Ok(()) => self.notify(done(&name)),
+                Err(e) => self.notify_error(e),
+            }
         }
     }
 

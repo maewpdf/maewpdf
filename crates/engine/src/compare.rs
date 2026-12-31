@@ -243,6 +243,23 @@ impl crate::Document {
         image_budget: usize,
         image_work: &mut pdfcraft_cos::ImageBudget,
     ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
+        self.export_some_pages(None, images, image_budget, image_work)
+    }
+
+    /// [`Self::export_pages_checked`] without pictures, for `pages` (0-based, ascending) only.
+    pub(crate) fn export_chosen_pages(&self, pages: &[usize]) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
+        let Some(editor) = self.editor.as_ref() else { return (Vec::new(), Vec::new()) };
+        self.export_some_pages(Some(pages), false, 0, &mut pdfcraft_cos::ImageBudget::new(&editor.cos))
+    }
+
+    /// `only`: the pages to read (0-based, ascending); `None` for all.
+    fn export_some_pages(
+        &self,
+        only: Option<&[usize]>,
+        images: bool,
+        image_budget: usize,
+        image_work: &mut pdfcraft_cos::ImageBudget,
+    ) -> (Vec<pdfcraft_export::Page>, Vec<usize>) {
         let Some(cos) = self.editor.as_ref().map(|e| &e.cos) else { return (Vec::new(), Vec::new()) };
         let mut truncated = Vec::new();
         // Each image object is encoded once and shared by every place that draws it.
@@ -253,6 +270,7 @@ impl crate::Document {
             .pages
             .iter()
             .enumerate()
+            .filter(|(i, _)| only.is_none_or(|o| o.binary_search(i).is_ok()))
             .map(|(i, info)| {
                 // Export uses the visible page in points, y up. Raw PDF coordinates include
                 // CropBox offsets and precede /Rotate and /UserUnit.
@@ -290,8 +308,12 @@ impl crate::Document {
                         // `text` is trimmed; the editor text keeps the source's own spaces.
                         let space_around = [b.editor_text.starts_with(char::is_whitespace), b.editor_text.ends_with(char::is_whitespace)];
                         // Thai edition: the Windows Thai fonts' private-use glyph variants ("ได" +
-                        // U+F70B) as the Thai they are, which every reader's font can show.
-                        let thai = |t: &str| pdfcraft_fonts::thai_text::from_presentation_forms(t).into_owned();
+                        // U+F70B) as the Thai they are, which every reader's font can show,
+                        // and its marks on their letters.
+                        let thai = |t: &str| {
+                            use pdfcraft_fonts::thai_text::{from_presentation_forms, without_split_marks};
+                            without_split_marks(&from_presentation_forms(t)).into_owned()
+                        };
                         let rows: Vec<String> = b.editor_text.split('\n').map(thai).collect();
                         // A form's rows that end in a dotted line to write on end there in Word too
                         // (Thai edition): run together, Word wraps them elsewhere ("ถนน" pulled up).

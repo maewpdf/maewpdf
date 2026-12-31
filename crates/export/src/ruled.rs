@@ -3,7 +3,10 @@
 //! detection ([`crate::tables`]) only sees where text sits, so it misses a header row whose
 //! labels are centred while the body is left aligned, and it can only guess at borders.
 
-use super::layout::{Block, Cell, HAlign, Shape, Table, TableBorder};
+use super::layout::{Block, Cell, HAlign, Shape, Table, TableBorder, lines_text};
+
+/// A cell being filled: its first column, its span, the cell and its blocks.
+type Placed = (usize, usize, Cell, Vec<usize>);
 
 /// How far apart (points) two rules may lie and still be one grid line.
 const LINE_TOL: f64 = 1.5;
@@ -118,7 +121,7 @@ fn grid_table(hr: &[&Rule], vr: &[&Rule], blocks: &[Block], skip: &[bool], consu
     let (left, right, top, bottom) = (*xs.first()?, *xs.last()?, *ys.first()?, *ys.last()?);
     // Whether a vertical rule runs along `x` through height `y` (a column boundary in that row).
     let wall = |x: f64, y: f64| vr.iter().any(|r| (r.at - x).abs() <= LINE_TOL && r.span[0] - MEET <= y && y <= r.span[1] + MEET);
-    let mut cells: Vec<Vec<(usize, usize, Cell)>> = Vec::with_capacity(rows); // (first column, span, cell)
+    let mut cells: Vec<Vec<Placed>> = Vec::with_capacity(rows);
     for r in 0..rows {
         let (y_top, y_bottom) = (*ys.get(r)?, *ys.get(r + 1)?);
         let mid = (y_top + y_bottom) / 2.0;
@@ -143,6 +146,7 @@ fn grid_table(hr: &[&Rule], vr: &[&Rule], blocks: &[Block], skip: &[bool], consu
                     fill: None,
                     align: None,
                 },
+                Vec::new(),
             ));
             c += span;
         }
@@ -163,8 +167,10 @@ fn grid_table(hr: &[&Rule], vr: &[&Rule], blocks: &[Block], skip: &[bool], consu
         }
         let Some(r) = (0..rows).find(|r| ys.get(*r + 1).is_some_and(|lo| cy >= *lo)) else { continue };
         let Some(gc) = (0..cols).find(|c| xs.get(*c + 1).is_some_and(|hi| cx <= *hi)) else { continue };
-        let Some((first, span, cell)) = cells.get_mut(r).and_then(|row| row.iter_mut().find(|(f, s, _)| *f <= gc && gc < f + s)) else { continue };
-        if cell.text.is_empty() {
+        let Some((first, span, cell, of)) = cells.get_mut(r).and_then(|row| row.iter_mut().find(|(f, s, ..)| *f <= gc && gc < f + s)) else {
+            continue;
+        };
+        if of.is_empty() {
             let (x0, x1) = (xs.get(*first).copied().unwrap_or(left), xs.get(*first + *span).copied().unwrap_or(right));
             let (gap_l, gap_r) = (b.rect[0] - x0, x1 - b.rect[2]);
             let width = (x1 - x0).max(1.0);
@@ -176,10 +182,8 @@ fn grid_table(hr: &[&Rule], vr: &[&Rule], blocks: &[Block], skip: &[bool], consu
                 HAlign::Left
             });
             (cell.size, cell.bold, cell.italic, cell.color, cell.font) = (b.size, b.bold, b.italic, b.color, b.font.clone());
-        } else {
-            cell.text.push(' ');
         }
-        cell.text.push_str(b.text.trim());
+        of.push(bi);
         if let Some(c) = consumed.get_mut(bi) {
             *c = true;
         }
@@ -198,7 +202,7 @@ fn grid_table(hr: &[&Rule], vr: &[&Rule], blocks: &[Block], skip: &[bool], consu
     Some(Table {
         rect: [left, bottom, right, top],
         cols: xs.get(..cols)?.to_vec(),
-        rows: cells.into_iter().map(|row| row.into_iter().map(|(_, _, c)| c).collect()).collect(),
+        rows: cells.into_iter().map(|row| row.into_iter().map(|(_, _, c, of)| Cell { text: lines_text(blocks, &of), ..c }).collect()).collect(),
         borders: Some(TableBorder { color, width }),
         row_heights,
         ruled: Some([true; 4]),

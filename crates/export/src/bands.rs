@@ -69,7 +69,7 @@ fn shape_of(text: &str) -> String {
 }
 
 /// Whether `text` is a page-number line: a number, alone or with "page"/"of" words around it.
-fn page_number(text: &str) -> bool {
+pub(crate) fn page_number(text: &str) -> bool {
     let t = text.trim().to_lowercase();
     let digits = t.chars().any(|c| c.is_ascii_digit() || ('\u{0E50}'..='\u{0E59}').contains(&c));
     let words = t.chars().filter(|c| c.is_alphabetic()).count();

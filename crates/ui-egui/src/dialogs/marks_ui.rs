@@ -61,20 +61,25 @@ impl PageRange {
         ui.horizontal(|ui| {
             widgets::radio_value(ui, &mut self.all, true, tl!("All pages"));
             widgets::radio_value(ui, &mut self.all, false, tl!("Pages from"));
-            ui.add_enabled(!self.all, egui::DragValue::new(&mut self.from).range(1..=count.max(1)));
+            // The fields have names of their own, for screen readers (MaewPDF).
+            let name = |r: egui::Response, name: &str| {
+                r.ctx.accesskit_node_builder(r.id, |node| node.set_label(name));
+            };
+            name(ui.add_enabled(!self.all, egui::DragValue::new(&mut self.from).range(1..=count.max(1))), tl!("First page"));
             ui.label(tl!("to"));
-            ui.add_enabled(!self.all, egui::DragValue::new(&mut self.to).range(1..=count.max(1)));
-            ui.label(tl!("Subset"));
+            name(ui.add_enabled(!self.all, egui::DragValue::new(&mut self.to).range(1..=count.max(1))), tl!("Last page"));
+            let subset = ui.label(tl!("Subset")).id;
             let label = match self.subset {
                 Subset::All => tl!("All pages in range"),
                 Subset::Even => tl!("Even pages only"),
                 Subset::Odd => tl!("Odd pages only"),
             };
-            craft_ui::ComboBox::from_id_salt("mark-subset").selected_text(label).show_ui(ui, |ui| {
+            let shown = craft_ui::ComboBox::from_id_salt("mark-subset").selected_text(label).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.subset, Subset::All, tl!("All pages in range"));
                 ui.selectable_value(&mut self.subset, Subset::Even, tl!("Even pages only"));
                 ui.selectable_value(&mut self.subset, Subset::Odd, tl!("Odd pages only"));
             });
+            shown.response.labelled_by(subset);
         });
     }
 }

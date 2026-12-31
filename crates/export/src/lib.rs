@@ -1,4 +1,4 @@
-//! pdfcraft-export — Export a PDF ▸ Word, HTML, RTF, Markdown (L4).
+//! pdfcraft-export — Export a PDF ▸ Word, Excel, HTML, RTF, Markdown (L4).
 //!
 //! The engine reduces each page to [`Page`]: paragraphs (text, box, size, bold/italic) and
 //! images (encoded bytes and box), in reading order. The writers turn that into a flowing
@@ -11,9 +11,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod pptx;
+mod xlsx;
 mod zip;
 
 pub use pptx::{PageImage, pptx, pptx_pictures};
+pub use xlsx::{Workbook, xlsx};
 pub use zip::Zip;
 
 mod as_docx;

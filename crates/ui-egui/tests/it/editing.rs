@@ -559,6 +559,52 @@ fn save_as_to_a_new_file_drops_earlier_revisions() {
     let _ = std::fs::remove_file(out);
 }
 
+/// Export ▸ Excel (MaewPDF): the pages are chosen first; pages with no table say so and leave no
+/// file behind.
+#[test]
+fn exporting_tables_to_excel_asks_for_the_pages() {
+    let out = temp_path("tables.xlsx");
+    let _ = std::fs::remove_file(&out);
+    let mut h = organize(2);
+    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    h.state_mut().run_command("export.xlsx");
+    h.run_steps(3);
+    h.get_by_label("Export to Excel");
+    // The page fields have names a screen reader can say.
+    for name in ["First page", "Last page"] {
+        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, name);
+    }
+    h.get_by_label("Export").click();
+    h.run_steps(3);
+    h.get_by_label("No tables were found on these pages");
+    assert!(!out.exists() && h.state().dialog.is_none());
+
+    let mut cells = String::new();
+    for (y, row) in [(700, ["Item", "Amount"]), (680, ["Pen", "10"]), (660, ["Ink", "20"])] {
+        for (x, t) in [(72, row[0]), (240, row[1])] {
+            cells.push_str(&format!("BT /F1 12 Tf 1 0 0 1 {x} {y} Tm ({t}) Tj ET\n"));
+        }
+    }
+    let pdf = format!(
+        "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj\n\
+         4 0 obj << /Length {} >> stream\n{cells}\nendstream endobj\n\
+         5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF",
+        cells.len()
+    );
+    let mut h = harness(1, move |app| {
+        app.open_bytes("table.pdf", None, pdf.clone().into_bytes()).unwrap();
+    });
+    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    h.state_mut().run_command("export.xlsx");
+    h.run_steps(3);
+    h.get_by_label("Export").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Exported 1 table to ");
+    assert!(std::fs::read(&out).expect("the workbook").starts_with(b"PK"));
+    let _ = std::fs::remove_file(out);
+}
+
 /// Export ▸ PowerPoint as pictures (MaewPDF): one command writes the presentation, and only it.
 #[test]
 fn exporting_pictures_to_powerpoint_is_one_step() {
@@ -3194,6 +3240,7 @@ fn copying_out_of_a_document_honours_its_security() {
         "export.image",
         "export.text",
         "export.docx",
+        "export.xlsx",
         "export.pptx",
         "export.pptx_pictures",
         "export.html",
