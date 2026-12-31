@@ -3125,6 +3125,28 @@ usage = "The Thai edition's mark beside its credit on the home screen and in Abo
 sha256 = "0eae565d3b641d087db0046247be458b46089dea4b31333d992ecb19671a8376"
 
 [[asset]]
+path = "apps/pdfcraft-thumbs/art/locked.png"
+title = "Preview pane picture: the hooded cat before a page and an amber padlock"
+author = "Non.sittith"
+source = "Contributor-original: thai/brand/thai-edition-cat-original.png with a page and padlock drawn by apps/pdfcraft-thumbs/art/make-art.py"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "Shown in File Explorer's Preview pane for a file with a password, compiled into maewpdf_thumbs.dll by apps/pdfcraft-thumbs/src/preview/art.rs"
+sha256 = "63d1d7d69a9b0ad6688069305b7da2834c0f246117b29dfe360a6971a4545cd1"
+
+[[asset]]
+path = "apps/pdfcraft-thumbs/art/not-shown.png"
+title = "Preview pane picture: the hooded cat before a page"
+author = "Non.sittith"
+source = "Contributor-original: thai/brand/thai-edition-cat-original.png with a page and padlock drawn by apps/pdfcraft-thumbs/art/make-art.py"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "Shown in File Explorer's Preview pane for a file that is damaged or too large, compiled into maewpdf_thumbs.dll by apps/pdfcraft-thumbs/src/preview/art.rs"
+sha256 = "aa167c9fc5f72fbf8dbce6aa789f202c39cda2379d8c4a6f8a917eb08c673d14"
+
+[[asset]]
 path = "docs/images/pdfcraft-thai-home.webp"
 title = "PdfCraft Thai edition screenshot: Home"
 author = "PdfCraft Thai edition contributors (screenshot of the program)"

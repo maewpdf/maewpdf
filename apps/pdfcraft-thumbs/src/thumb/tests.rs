@@ -87,20 +87,22 @@ fn drawing_is_given_up_when_the_time_runs_out() {
 
 #[test]
 fn a_file_that_asks_for_a_password_keeps_its_icon() {
-    let locked = |user_password| {
-        let mut doc = Document::open(Arc::new(pdf(200, 400, ""))).unwrap();
-        doc.set_encryption(&NewEncryption {
-            algorithm: Algorithm::Aes256,
-            user_password,
-            owner_password: "owner",
-            permissions: -1,
-            encrypt_metadata: true,
-            seed: [9; 32],
-        })
-        .unwrap();
-        write_full(&doc, &SaveOptions::default()).unwrap()
-    };
     assert_eq!(first_page(locked("secret"), 256), None);
     // One that only limits what may be done with it opens without asking, so it has a picture.
     assert!(first_page(locked(""), 256).is_some());
+}
+
+/// A page that opens with `user_password` (none asked for when it is empty).
+pub(crate) fn locked(user_password: &str) -> Vec<u8> {
+    let mut doc = Document::open(Arc::new(pdf(200, 400, ""))).unwrap();
+    doc.set_encryption(&NewEncryption {
+        algorithm: Algorithm::Aes256,
+        user_password,
+        owner_password: "owner",
+        permissions: -1,
+        encrypt_metadata: true,
+        seed: [9; 32],
+    })
+    .unwrap();
+    write_full(&doc, &SaveOptions::default()).unwrap()
 }

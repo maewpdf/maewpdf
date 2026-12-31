@@ -1,7 +1,8 @@
-//! The thumbnail handler as Windows sees it: a COM class with `IInitializeWithStream` (the file's
+//! The library as Windows sees it. The previewer is in `preview`; the thumbnail handler is here, a
+//! COM class with `IInitializeWithStream` (the file's
 //! bytes, so it can run in Windows' isolated host) and `IThumbnailProvider` (the picture).
 //!
-//! The only module of the workspace's own code that may use `unsafe`: Windows calls these functions
+//! With `preview`, the only module of the workspace's own code that may use `unsafe`: Windows calls these functions
 //! with raw pointers, and there is no safe wrapper for writing a COM server. Every block says why it
 //! is sound; drawing itself is in `thumb`, without any.
 #![allow(unsafe_code)]
@@ -20,7 +21,9 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithStream, IInitia
 use windows::Win32::UI::Shell::{IThumbnailProvider, IThumbnailProvider_Impl, WTS_ALPHATYPE, WTSAT_RGB};
 use windows_core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
-use crate::thumb::{self, Outcome, Thumbnail};
+use crate::thumb::{self, Outcome};
+
+pub mod preview;
 
 /// The class the installer registers (`packaging/windows/pdfcraft.wxs`).
 pub const CLSID: GUID = GUID::from_u128(0xfd8d5e61_aab5_492d_8456_15cb4c05caf8);
@@ -76,7 +79,7 @@ impl IThumbnailProvider_Impl for Provider_Impl {
         let picture = guarded(|| {
             let stream = self.file.try_borrow_mut().map_err(|_| E_UNEXPECTED)?.take().ok_or(E_UNEXPECTED)?;
             match thumb::first_page_within(read_all(&stream)?, side, thumb::TIME_LIMIT) {
-                Outcome::Drawn(picture) => to_bitmap(&picture),
+                Outcome::Drawn(picture) => to_bitmap(picture.width as usize, picture.height as usize, &picture.bgra),
                 Outcome::NotDrawn => Err(E_FAIL.into()),
                 Outcome::StillRunning => {
                     // Its thread runs this library's code until it ends: never unload under it.
@@ -118,8 +121,13 @@ fn read_all(stream: &IStream) -> Result<Vec<u8>> {
     Ok(file)
 }
 
-fn to_bitmap(picture: &Thumbnail) -> Result<HBITMAP> {
-    let (width, height) = (i32::try_from(picture.width).map_err(|_| E_FAIL)?, i32::try_from(picture.height).map_err(|_| E_FAIL)?);
+/// A bitmap of 32-bit pixels, given as bytes or as words, rows from the top.
+fn to_bitmap<T: Copy>(width: usize, height: usize, pixels: &[T]) -> Result<HBITMAP> {
+    // The bitmap below holds exactly this many bytes (32-bit rows have no padding).
+    if width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(size_of_val(pixels)) {
+        return Err(E_FAIL.into());
+    }
+    let (width, height) = (i32::try_from(width).map_err(|_| E_FAIL)?, i32::try_from(height).map_err(|_| E_FAIL)?);
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -133,10 +141,6 @@ fn to_bitmap(picture: &Thumbnail) -> Result<HBITMAP> {
         },
         ..Default::default()
     };
-    // The bitmap below holds exactly this many bytes (32-bit rows have no padding).
-    if picture.bgra.len() != picture.width as usize * picture.height as usize * 4 {
-        return Err(E_FAIL.into());
-    }
     let mut bits: *mut c_void = std::ptr::null_mut();
     // SAFETY: `info` describes a 32-bit bitmap without a colour table; `bits` receives its memory.
     let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)? };
@@ -145,12 +149,13 @@ fn to_bitmap(picture: &Thumbnail) -> Result<HBITMAP> {
     }
     // SAFETY: `bits` is the new bitmap's own memory of width × height × 4 bytes, the length checked
     // above, and nothing else refers to it yet.
-    unsafe { std::ptr::copy_nonoverlapping(picture.bgra.as_ptr(), bits.cast::<u8>(), picture.bgra.len()) };
+    unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr().cast::<u8>(), bits.cast::<u8>(), size_of_val(pixels)) };
     Ok(bitmap)
 }
 
 #[implement(IClassFactory)]
 struct Factory {
+    make: fn() -> IUnknown,
     _in_use: InUse,
 }
 
@@ -164,9 +169,9 @@ impl IClassFactory_Impl for Factory_Impl {
         if outer.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
-        let provider: IUnknown = Provider { file: RefCell::new(None), _in_use: InUse::new() }.into();
+        let object_made = (self.make)();
         // SAFETY: `iid` and `object` are valid as above; the object adds its own reference.
-        unsafe { provider.query(iid, object) }.ok()
+        unsafe { object_made.query(iid, object) }.ok()
     }
 
     fn LockServer(&self, lock: BOOL) -> Result<()> {
@@ -192,10 +197,12 @@ pub unsafe extern "system" fn DllGetClassObject(class: *const GUID, iid: *const 
     // SAFETY: not null, and valid by the contract above.
     unsafe {
         object.write(std::ptr::null_mut());
-        if class.read() != CLSID {
-            return CLASS_E_CLASSNOTAVAILABLE;
-        }
-        let factory: IUnknown = Factory { _in_use: InUse::new() }.into();
+        let make: fn() -> IUnknown = match class.read() {
+            CLSID => || Provider { file: RefCell::new(None), _in_use: InUse::new() }.into(),
+            preview::CLSID => preview::make,
+            _ => return CLASS_E_CLASSNOTAVAILABLE,
+        };
+        let factory: IUnknown = Factory { make, _in_use: InUse::new() }.into();
         factory.query(iid, object)
     }
 }
@@ -207,4 +214,4 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -220,6 +220,19 @@
         <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\InprocServer32" Value="[#PdfcraftThumbsDll]" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\MaewPDF.Document\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}" Value="{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}" Type="string" />
+        <!-- The same library is the previewer of File Explorer's Preview pane, under the same ProgID and
+             so only while MaewPDF opens PDFs (`com::preview::CLSID`). It runs in a prevhost.exe of its
+             own: the AppID is what gives it one. Don't use Windows' shared one
+             ({6d2b5079-2f0b-48dd-ab7f-97cec514d30b}): with it, File Explorer stopped answering when
+             its window was closed, in every trial (2026-12-31). -->
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}" Value="MaewPDF PDF previewer" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}" Name="AppID" Value="{5DADC846-C7EC-484C-8F69-38F3A4F811D7}" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}\InprocServer32" Value="[#PdfcraftThumbsDll]" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\CLSID\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\AppID\{5DADC846-C7EC-484C-8F69-38F3A4F811D7}" Value="MaewPDF PDF previewer" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\AppID\{5DADC846-C7EC-484C-8F69-38F3A4F811D7}" Name="DllSurrogate" Value="%SystemRoot%\system32\prevhost.exe" Type="expandable" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\MaewPDF.Document\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}" Value="{C9190CF0-77D1-4E58-BD18-1A50A10AA900}" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" Name="{C9190CF0-77D1-4E58-BD18-1A50A10AA900}" Value="MaewPDF PDF previewer" Type="string" />
       </Component>
 
       <Component Id="PdfcraftCli">

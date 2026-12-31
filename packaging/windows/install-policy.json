@@ -349,6 +349,54 @@
       "Software\\Classes\\MaewPDF.Document\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}",
       "",
       "{FD8D5E61-AAB5-492D-8456-15CB4C05CAF8}"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}",
+      "",
+      "MaewPDF PDF previewer"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}",
+      "AppID",
+      "{5DADC846-C7EC-484C-8F69-38F3A4F811D7}"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}\\InprocServer32",
+      "",
+      "[#PdfcraftThumbsDll]"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\CLSID\\{C9190CF0-77D1-4E58-BD18-1A50A10AA900}\\InprocServer32",
+      "ThreadingModel",
+      "Apartment"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\AppID\\{5DADC846-C7EC-484C-8F69-38F3A4F811D7}",
+      "",
+      "MaewPDF PDF previewer"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\AppID\\{5DADC846-C7EC-484C-8F69-38F3A4F811D7}",
+      "DllSurrogate",
+      "#%%SystemRoot%\\system32\\prevhost.exe"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\MaewPDF.Document\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}",
+      "",
+      "{C9190CF0-77D1-4E58-BD18-1A50A10AA900}"
+    ],
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
+      "{C9190CF0-77D1-4E58-BD18-1A50A10AA900}",
+      "MaewPDF PDF previewer"
     ]
   ],
   "mode": "dualScope"

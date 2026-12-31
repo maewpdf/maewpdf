@@ -4782,6 +4782,7 @@ dependencies = [
  "pdfcraft-crypt",
  "pdfcraft-render",
  "pdfcraft-testkit",
+ "png 0.18.1",
  "windows",
  "windows-core",
 ]

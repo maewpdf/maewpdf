@@ -14,7 +14,7 @@ use super::{CLSID, DllCanUnloadNow, DllGetClassObject};
 use crate::thumb::tests::pdf;
 
 /// The count of live objects is the library's, so these tests take turns.
-static TURN: Mutex<()> = Mutex::new(());
+pub(super) static TURN: Mutex<()> = Mutex::new(());
 
 fn factory() -> IClassFactory {
     let mut raw: *mut c_void = std::ptr::null_mut();
