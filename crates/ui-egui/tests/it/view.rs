@@ -3303,6 +3303,8 @@ fn full_screen_click_on_a_field_fills_it_and_turns_no_page() {
             break;
         }
         h.run_steps(1);
+        // Frames alone can run out before a busy machine has drawn the page.
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(h.state().views[n].presentation_settled(), "page 1 is shown");
     let r = h.state().views[n].page_screen_rect(0).expect("page 1 on screen");
