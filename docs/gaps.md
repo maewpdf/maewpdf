@@ -192,7 +192,8 @@ update the numbers.
 
 ### 8. Office export weak, Office import basic
 
-- **Missing:** Word export that keeps layout; Excel and PowerPoint export; creating PDFs from HTML,
+- **Missing:** Word export that keeps layout; Excel export of more than the tables; PowerPoint export
+  that keeps layout as editable text; creating PDFs from HTML,
   web pages and PostScript; SVG/XML/EPS/PS/JPEG 2000 export. Office documents open from File ▸ Open
   through an installed Microsoft Office (Windows) or LibreOffice, and Combine files takes
   them too; Insert pages and Create ▸ Multiple files don't yet.
@@ -202,8 +203,8 @@ update the numbers.
   broader layout fidelity remain incomplete;
   `create.from-office` partial (LibreOffice sidecar; Writer and Calc never update linked content,
   but Impress has no such setting and the process's network access isn't sandboxed);
-  `create.export-xlsx` partial (tables only); `create.export-pptx`,
-  `create.from-html` planned.
+  `create.export-xlsx` partial (tables only); `create.export-pptx` partial (editable text set
+  anew, or each page as one picture); `create.from-html` planned.
 - **Known residual risk:** conversion runs the user's installed LibreOffice. PdfCraft
   opens no connection itself. Macros are disabled, untrusted referer links are blocked,
   and Writer and Calc never update links. Impress has no link-update setting, and the
