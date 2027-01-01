@@ -231,6 +231,8 @@ impl PdfCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             convert_waiting: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            combine_converting: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             converting: None,
             host_save: None,
             host_dirty: None,
@@ -783,6 +785,8 @@ impl PdfCraftApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.convert_waiting_files();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_combine_conversions();
         #[cfg(not(target_arch = "wasm32"))]
         self.show_converting(ctx.input(|i| i.time));
         self.present_portfolios();

@@ -1055,12 +1055,11 @@ fn the_open_picker_defaults_to_pdf_and_offers_images_office_text_and_all_files()
     assert_eq!(extensions("Text"), pdfcraft_engine::TEXT_EXTENSIONS);
 }
 
-/// MaewPDF: File Explorer's "convert to PDF" menu. A text file opens as a new PDF; images picked
-/// together, which arrive one launch at a time, wait in one chooser in the order of their names
-/// and become one PDF.
+/// MaewPDF: File Explorer's "convert to PDF" menu. Every file, an image too, opens as a new PDF of
+/// its own, without a question; files selected together arrive one launch at a time.
 #[test]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
-fn files_from_the_convert_menu_become_pdfs() {
+fn every_file_from_the_convert_menu_becomes_a_pdf_of_its_own() {
     let (mut harness, _client) = harness();
     let before = harness.state().views.len();
     let dir = std::env::temp_dir().join(format!("pdfcraft-convert-menu-{}", std::process::id()));
@@ -1071,16 +1070,10 @@ fn files_from_the_convert_menu_become_pdfs() {
         path.to_string_lossy().into_owned()
     };
     let png = crate::create_ui::png_from_rgba(2, 2, &[200; 16]).unwrap();
-    let launches = [file("scan10.PNG", &png), file("notes.txt", b"hello"), file("scan2.png", &png), file("scan1.png", &png)];
+    let launches = [file("scan2.PNG", &png), file("notes.txt", b"hello"), file("scan1.png", &png)];
     let mut queue: std::collections::VecDeque<_> = launches.into_iter().map(|p| crate::OsEvent::Convert(vec![p])).collect();
     harness.state_mut().os_events = Some(Box::new(move || queue.pop_front().into_iter().collect()));
     harness.run_steps(8);
-    let app = harness.state_mut();
-    assert_eq!(app.dialog, Some(crate::Dialog::CreateImages), "the images' chooser stays open");
-    let names: Vec<&str> = app.image_import.as_ref().unwrap().images.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["scan1.png", "scan2.png", "scan10.PNG"]);
-    app.finish_image_import();
-    // The text file may be ready only now: a reply waits while a chooser is open.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !harness.state().pending_opens.is_empty() {
         assert!(std::time::Instant::now() < deadline);
@@ -1088,10 +1081,11 @@ fn files_from_the_convert_menu_become_pdfs() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let app = harness.state_mut();
-    let mut made: Vec<(usize, bool)> =
-        app.views[before..].iter().filter_map(|v| app.session.get(v.id)).map(|d| (d.info.pages.len(), d.path.is_none())).collect();
-    made.sort_unstable();
-    assert_eq!(made, [(1, true), (3, true)], "a PDF of the text and one with a page for each image, both new and unsaved");
+    assert_eq!(app.dialog, None, "no question is asked");
+    let made: Vec<_> = app.views[before..].iter().filter_map(|v| app.session.get(v.id)).collect();
+    assert_eq!(made.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["scan2.pdf", "notes.pdf", "scan1.pdf"]);
+    assert!(made.iter().all(|d| d.info.pages.len() == 1 && d.path.is_none()), "each new and unsaved");
+    drop(made);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1126,22 +1120,4 @@ fn a_document_being_converted_is_said_until_it_is_done() {
     harness.state_mut().toast = None;
     harness.run_steps(2);
     assert!(said(&harness).is_some_and(|text| text.contains("worker stopped")), "{:?}", said(&harness));
-}
-
-/// Images from the menu don't take the place of a question already on screen: they wait for it.
-#[test]
-#[allow(clippy::unwrap_used)]
-fn images_from_the_convert_menu_wait_for_an_open_dialog() {
-    let (mut harness, _client) = harness();
-    let path = std::env::temp_dir().join(format!("pdfcraft-convert-wait-{}.png", std::process::id()));
-    std::fs::write(&path, crate::create_ui::png_from_rgba(2, 2, &[90; 16]).unwrap()).unwrap();
-    harness.state_mut().dialog = Some(crate::Dialog::WordCount);
-    harness.state_mut().convert_paths(&[path.to_string_lossy().into_owned()]);
-    harness.run_steps(3);
-    assert_eq!(harness.state().dialog, Some(crate::Dialog::WordCount));
-    assert!(harness.state().image_import.is_none());
-    harness.state_mut().dialog = None;
-    harness.run_steps(3);
-    assert_eq!(harness.state().dialog, Some(crate::Dialog::CreateImages));
-    std::fs::remove_file(path).unwrap();
 }

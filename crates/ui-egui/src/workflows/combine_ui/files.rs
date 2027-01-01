@@ -278,12 +278,20 @@ pub(crate) struct Incoming {
     pub note: Option<String>,
     /// The open document it is, when it came from a tab.
     pub open_doc: Option<pdfcraft_engine::DocId>,
+    /// The PDF another program made of it, or why it couldn't (see `convert`).
+    pub converted: Option<Result<Arc<Vec<u8>>, String>>,
 }
 
 impl Incoming {
+    /// Whether it is an Office document no program has converted yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn needs_converting(&self) -> bool {
+        self.converted.is_none() && pdfcraft_engine::source_kind(&self.name, &self.bytes) == Some(pdfcraft_engine::SourceKind::Office)
+    }
+
     /// A file known only by its name and bytes.
     pub(crate) fn new(name: String, bytes: Vec<u8>) -> Self {
-        Incoming { name, bytes: Arc::new(bytes), modified: None, note: None, open_doc: None }
+        Incoming { name, bytes: Arc::new(bytes), modified: None, note: None, open_doc: None, converted: None }
     }
 }
 

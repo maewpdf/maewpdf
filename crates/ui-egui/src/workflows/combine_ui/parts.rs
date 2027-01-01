@@ -2,7 +2,7 @@ use super::{BTreeSet, Ordering, SystemTime};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{MAX_FOLDER_DEPTH, MAX_FOLDER_FILES};
 
-/// The PDFs, images and text files in `dir` (and, if `recursive`, the folders inside it, not
+/// The PDFs, images, text and Office files in `dir` (and, if `recursive`, the folders inside it, not
 /// following links), in natural order, at most [`MAX_FOLDER_FILES`]; and whether there were more.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn combinable_in(dir: &std::path::Path, recursive: bool) -> (Vec<std::path::PathBuf>, bool) {
@@ -32,26 +32,28 @@ pub(super) fn combinable_in(dir: &std::path::Path, recursive: bool) -> (Vec<std:
     (found, more)
 }
 
-/// Whether a file with extension `ext` can join the list: a PDF, or an image or text file that
-/// becomes one.
+/// Whether a file with extension `ext` can join the list: a PDF, or an image, text or Office file
+/// that becomes one.
 fn combinable(ext: &str) -> bool {
-    std::iter::once("pdf").chain(pdfcraft_engine::CONVERTIBLE).any(|c| ext.eq_ignore_ascii_case(c))
+    std::iter::once("pdf")
+        .chain(pdfcraft_engine::CONVERTIBLE)
+        .chain(pdfcraft_engine::OFFICE_EXTENSIONS.iter().copied())
+        .any(|c| ext.eq_ignore_ascii_case(c))
 }
 
 /// Whether Combine takes a file by what it is: a PDF (by its header or its name) or an image or
-/// text file it converts, as `Session::as_pdf_inline` tells them apart. Not an Office document:
-/// converting one runs LibreOffice for seconds, which Combine can't do on the frame thread, so
-/// it is left out and named rather than listed as a file that can't be read.
+/// text file it converts, as `Session::as_pdf_inline` tells them apart, or an Office document,
+/// which another program converts (`convert`). The web has none, so there it is left out and named.
 pub(super) fn takes(name: &str, bytes: &[u8]) -> bool {
     match pdfcraft_engine::source_kind(name, bytes) {
-        Some(pdfcraft_engine::SourceKind::Office) => false,
+        Some(pdfcraft_engine::SourceKind::Office) => cfg!(not(target_arch = "wasm32")),
         Some(_) => true,
         None => name.to_ascii_lowercase().ends_with(".pdf"),
     }
 }
 
 /// A file's bookmark in the combined PDF: its name without ".pdf", or without the extension of
-/// the image or text file it was made from.
+/// the image, text or Office file it was made from.
 pub(super) fn title_of(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && combinable(ext) => stem,
@@ -61,7 +63,7 @@ pub(super) fn title_of(name: &str) -> &str {
 
 /// File names in the order people expect: case-insensitive, with numbers by value
 /// ("scan2" before "scan10").
-pub(crate) fn natural(a: &str, b: &str) -> Ordering {
+pub(super) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (a.peek().copied(), b.peek().copied()) {

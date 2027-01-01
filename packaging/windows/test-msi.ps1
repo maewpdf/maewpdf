@@ -202,6 +202,13 @@ foreach ($ext in @('png', 'jpg', 'jpeg', 'tif', 'tiff', 'gif', 'bmp', 'jp2', 'j2
   $selection = Read-Row ('SELECT `Value`, `Component_` FROM `Registry` WHERE `Key` = ''' + $key + ''' AND `Name` = ''MultiSelectModel''') 2
   Assert-Equal $selection[0] 'Document' "$ext context menu selection"
   Assert-Equal $selection[1] 'PdfcraftImageContextMenu' "$ext context menu selection component"
+  $combine = $key -replace 'CreatePdf$', 'Combine'
+  foreach ($value in @(@($combine, 'IS NULL', 'รวมเป็น PDF เดียวด้วย MaewPDF'), @($combine, '= ''MultiSelectModel''', 'Document'), @(($combine + '\command'), 'IS NULL', '"[#PdfcraftExe]" --combine "%1"'))) {
+    $row = Read-Row ('SELECT `Value`, `Component_`, `Root` FROM `Registry` WHERE `Key` = ''' + $value[0] + ''' AND `Name` ' + $value[1]) 3
+    Assert-Equal $row[0] $value[2] "$ext combine menu $($value[0])"
+    Assert-Equal $row[1] 'PdfcraftImageContextMenu' "$ext combine menu component"
+    Assert-Equal $row[2] '-1' "$ext combine menu context-sensitive root"
+  }
 }
 $view = $Database.OpenView('SELECT `Key` FROM `Registry` WHERE `Component_` = ''PdfcraftApp''')
 try {
@@ -226,7 +233,7 @@ if (($secure[0] -split ';') -notcontains 'INSTALLIMAGECONTEXTMENU') { throw "INS
 # stays.
 $pdfKey = 'Software\Classes\SystemFileAssociations\.pdf\shell\MaewPDF.Edit'
 $pdfMenu = Read-Row ('SELECT `Registry`, `Value`, `Component_`, `Root` FROM `Registry` WHERE `Key` = ''' + $pdfKey + ''' AND `Name` IS NULL') 4
-Assert-Equal $pdfMenu[1] 'Edit with MaewPDF' 'PDF context menu label'
+Assert-Equal $pdfMenu[1] 'แก้ไขด้วย MaewPDF' 'PDF context menu label'
 Assert-Equal $pdfMenu[2] 'PdfcraftPdfContextMenu' 'PDF context menu component'
 Assert-Equal $pdfMenu[3] '-1' 'PDF context menu context-sensitive root'
 foreach ($value in @(@('Icon', '"[#PdfcraftExe]",0'), @('MultiSelectModel', 'Document'))) {
@@ -240,7 +247,7 @@ Assert-Equal $pdfCommand[1] 'PdfcraftPdfContextMenu' 'PDF context menu command c
 $pdfComponent = Read-Row 'SELECT `Condition`, `KeyPath` FROM `Component` WHERE `Component` = ''PdfcraftPdfContextMenu''' 2
 Assert-Equal $pdfComponent[0] 'INSTALLPDFCONTEXTMENU = 1' 'PDF context menu condition'
 Assert-Equal $pdfComponent[1] $pdfMenu[0] 'PDF context menu key path'
-Assert-KeptOnUpdate 'INSTALLPDFCONTEXTMENU' 'PDFCONTEXTMENURELEASE' 'EXISTINGPDFCONTEXTMENU' 'Edit with MaewPDF' 'PdfcraftPdfContextMenu' 'PDF context menu'
+Assert-KeptOnUpdate 'INSTALLPDFCONTEXTMENU' 'PDFCONTEXTMENURELEASE' 'EXISTINGPDFCONTEXTMENU' 'แก้ไขด้วย MaewPDF' 'PdfcraftPdfContextMenu' 'PDF context menu'
 Assert-MenuSearch 'EXISTINGPDFCONTEXTMENU' $pdfKey 'PDFCONTEXTMENURELEASE' '0.7.1' 'PDF context menu'
 if (($secure[0] -split ';') -notcontains 'INSTALLPDFCONTEXTMENU') { throw "INSTALLPDFCONTEXTMENU is not secure: '$($secure[0])'" }
 $pdfCheckbox = Read-Row 'SELECT `Type`, `Property`, `Text` FROM `Control` WHERE `Dialog_` = ''InstallWelcome'' AND `Control` = ''PdfContextMenu''' 3
@@ -255,7 +262,7 @@ Assert-NoRow 'SELECT `Registry` FROM `Registry` WHERE `Key` = ''Software\Classes
 # PdfCraft collects them into its Combine files tab.
 $combineKey = 'Software\Classes\SystemFileAssociations\.pdf\shell\MaewPDF.Combine'
 $combineMenu = Read-Row ('SELECT `Value`, `Component_`, `Root` FROM `Registry` WHERE `Key` = ''' + $combineKey + ''' AND `Name` IS NULL') 3
-Assert-Equal $combineMenu[0] 'Combine files in MaewPDF' 'Combine verb label'
+Assert-Equal $combineMenu[0] 'รวมเป็น PDF เดียวด้วย MaewPDF' 'Combine verb label'
 Assert-Equal $combineMenu[1] 'PdfcraftPdfContextMenu' 'Combine verb component'
 Assert-Equal $combineMenu[2] '-1' 'Combine verb context-sensitive root'
 foreach ($value in @(@('Icon', '"[#PdfcraftExe]",0'), @('MultiSelectModel', 'Document'))) {

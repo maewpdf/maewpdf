@@ -233,3 +233,62 @@ fn a_password_answered_after_combine_opens_behind_the_combine_tab() {
     app.combine_paths(&[]);
     assert!(app.password_prompt.as_ref().unwrap().activate, "a tool's open keeps its focus");
 }
+
+/// MaewPDF: a converter for tests, which makes a one-page PDF unless the name says "bad".
+#[cfg(not(target_arch = "wasm32"))]
+fn fake_office(name: &str, _: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, String> {
+    if name.contains("bad") {
+        Err("it is damaged".into())
+    } else {
+        pdfcraft_engine::Session::new().as_pdf_inline("page.txt", &Arc::new(b"page".to_vec())).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn until_converted(app: &mut PdfCraftApp) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !app.combine_converting.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        app.poll_combine_conversions();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// MaewPDF: Word, Excel, PowerPoint and CSV files are converted off the frame thread and join the
+/// list with what was added beside them, in that order; one that can't be converted says why.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn office_files_join_the_combine_list_as_pdfs_in_the_order_added() {
+    let mut app = PdfCraftApp::new();
+    app.combine_converting.convert = fake_office;
+    let files = ["b.docx", "notes.txt", "a.xlsx", "bad.pptx", "list.csv"];
+    let content = |name: &str| if name.ends_with("x") { b"PK\x03\x04".to_vec() } else { b"1,2".to_vec() };
+    app.stage_combine(files.iter().map(|n| (n.to_string(), content(n))).collect());
+    assert!(app.combine_showing() && app.combine_draft.is_empty(), "the tab shows while they are converted");
+    until_converted(&mut app);
+    assert_eq!(app.combine_draft.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), files);
+    assert!(app.combine_draft.iter().filter(|f| f.name != "bad.pptx").all(|f| f.pages == 1 && f.problem.is_none()));
+    assert!(app.combine_draft[3].problem.as_deref().is_some_and(|p| p.contains("it is damaged")), "{:?}", app.combine_draft[3].problem);
+    app.combine_staged();
+    let made = app.views.last().and_then(|v| app.session.get(v.id)).unwrap();
+    assert_eq!(made.info.pages.len(), 4, "one PDF of the files that could be read");
+}
+
+/// MaewPDF: files selected together in File Explorer arrive one launch at a time, in any order, and
+/// the converted ones last: the list is by name, until a file is moved.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn files_from_the_combine_menu_are_listed_by_name() {
+    let dir = std::env::temp_dir().join(format!("pdfcraft-combine-menu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = PdfCraftApp::new();
+    app.combine_converting.convert = fake_office;
+    for name in ["page10.txt", "page1.docx", "page2.txt"] {
+        let path = dir.join(name);
+        std::fs::write(&path, if name.ends_with("x") { &b"PK\x03\x04"[..] } else { b"text" }).unwrap();
+        app.combine_paths(&[path.to_string_lossy().into_owned()]);
+    }
+    until_converted(&mut app);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(app.combine_draft.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["page1.docx", "page2.txt", "page10.txt"]);
+}

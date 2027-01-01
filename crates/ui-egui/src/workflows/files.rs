@@ -102,7 +102,11 @@ fn files_picker(purpose: FilePurpose) -> rfd::AsyncFileDialog {
     if !matches!(purpose, FilePurpose::CreateMultiple | FilePurpose::CreateMultipleSeparate | FilePurpose::InsertPages | FilePurpose::Combine) {
         return dialog.add_filter_any_case("PDF", &["pdf"]);
     }
-    let all: Vec<&str> = std::iter::once("pdf").chain(pdfcraft_engine::CONVERTIBLE).collect();
+    let mut all: Vec<&str> = std::iter::once("pdf").chain(pdfcraft_engine::CONVERTIBLE).collect();
+    if purpose == FilePurpose::Combine && cfg!(not(target_arch = "wasm32")) {
+        all.extend(pdfcraft_engine::OFFICE_EXTENSIONS);
+        return dialog.add_filter_any_case(tl!("PDF, images, text and Office"), &all).add_filter_any_case("PDF", &["pdf"]);
+    }
     dialog.add_filter_any_case(tl!("PDF, images and text"), &all).add_filter_any_case("PDF", &["pdf"])
 }
 
@@ -450,7 +454,14 @@ impl PdfCraftApp {
             let incoming = files
                 .into_iter()
                 .zip(modified)
-                .map(|((name, bytes), modified)| crate::combine_ui::Incoming { name, bytes: Arc::new(bytes), modified, note: None, open_doc: None })
+                .map(|((name, bytes), modified)| crate::combine_ui::Incoming {
+                    name,
+                    bytes: Arc::new(bytes),
+                    modified,
+                    note: None,
+                    open_doc: None,
+                    converted: None,
+                })
                 .collect();
             self.stage_combine_with(incoming);
         } else {

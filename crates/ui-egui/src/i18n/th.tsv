@@ -503,7 +503,10 @@
 	Draw	วาด
 	Draw your {what} below.	วาด{what}ของคุณด้านล่าง
 	Drawing scale changes. Use Actual size for full-scale plans.	มาตราส่วนของแบบจะเปลี่ยน ใช้ขนาดจริงสำหรับแบบแปลนเต็มมาตราส่วน
-	Drop PDFs, images, text files or folders here, or choose them.	วาง PDF รูปภาพ ไฟล์ข้อความ หรือโฟลเดอร์ที่นี่ หรือกดเลือก
+	Drop PDFs, images, text and Office files or folders here, or choose them.	วาง PDF รูปภาพ ไฟล์ข้อความ ไฟล์ Word Excel PowerPoint หรือโฟลเดอร์ที่นี่ หรือกดเลือก
+	Wait until the files are converted	รอให้แปลงไฟล์เสร็จก่อน
+	PDF, images, text and Office	PDF รูปภาพ ข้อความ และ Office
+	Not added: {names}. Combine takes PDFs, images, text and Office files.	ไม่ได้เพิ่ม: {names} หน้ารวมไฟล์รับ PDF รูปภาพ ข้อความ และไฟล์ Office
 	Converting {name} to PDF…	กำลังแปลง {name} เป็น PDF…
 	Duplicate "{name}" onto:	ทำสำเนา "{name}" ไปยัง:
 	Duplicate Field	ทำสำเนาช่อง
@@ -534,8 +537,8 @@
 	Even Pages Only	เฉพาะหน้าคู่
 	Even and Odd Pages	หน้าคู่และหน้าคี่
 	Even pages only	เฉพาะหน้าคู่
-	Every PDF, image and text file in the folder	PDF รูปภาพ และไฟล์ข้อความทุกไฟล์ในโฟลเดอร์
-	Every PDF, image and text file in the folder and the folders inside it	PDF รูปภาพ และไฟล์ข้อความทุกไฟล์ในโฟลเดอร์และโฟลเดอร์ย่อย
+	Every PDF, image, text and Office file in the folder	PDF รูปภาพ ไฟล์ข้อความ และไฟล์ Office ทุกไฟล์ในโฟลเดอร์
+	Every PDF, image, text and Office file in the folder and the folders inside it	PDF รูปภาพ ไฟล์ข้อความ และไฟล์ Office ทุกไฟล์ในโฟลเดอร์และโฟลเดอร์ย่อย
 	Example: {sample}	ตัวอย่าง: {sample}
 	Exclude images smaller than	ไม่รวมรูปภาพที่เล็กกว่า
 	Expand	ขยาย
@@ -2154,7 +2157,7 @@ comment menu	Edit	แก้ไข
 	Navigation links are not repetitive	ลิงก์นำทางไม่ซ้ำซ้อน
 	Nested alternate text	ข้อความแสดงแทนซ้อนกัน
 	New {tool} comments will look like this one	ความคิดเห็นแบบ{tool}ใหม่จะมีลักษณะเหมือนรายการนี้
-	No PDFs, images or text files found in {folder}	ไม่พบ PDF รูปภาพ หรือไฟล์ข้อความใน {folder}
+	No files to combine found in {folder}	ไม่พบไฟล์ที่รวมได้ใน {folder}
 	No form fields were detected	ตรวจไม่พบช่องแบบฟอร์ม
 	No inaccessible scripts	ไม่มีสคริปต์ที่เข้าถึงไม่ได้
 	No links to remove	ไม่มีลิงก์ให้เอาออก

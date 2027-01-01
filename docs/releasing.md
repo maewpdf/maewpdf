@@ -160,7 +160,9 @@ neither the MSI nor the portable zip needs the Visual C++ redistributable.
   out of `PdfcraftApp`; that's safe because `MajorUpgrade` removes the old version before installing
   the new one (`afterInstallValidate`), which `test-msi.ps1` checks.
   MaewPDF: its verb covers 19 types (images, TXT, CSV, Excel, Word, RTF and PowerPoint), reads
-  "แปลงเป็น PDF ด้วย MaewPDF" and runs `--convert "<file>"`, handed over with `"convert": true`.
+  "แปลงเป็น PDF ด้วย MaewPDF" and runs `--convert "<file>"`, handed over with `"convert": true`: one
+  new PDF per file. Beside it the same component has `MaewPDF.Combine`, "รวมเป็น PDF เดียวด้วย MaewPDF",
+  which runs `--combine` as the PDF menu's verb of that name does.
 - `test-msi.ps1 <file.msi>` checks the compiled shortcut, context-menu and dialog tables, and
   evaluates the first-install and update conditions of the desktop shortcut and both menus. Packaging
   runs it in a child process before signing, so the MSI isn't held open when signtool runs. The ARM64 install

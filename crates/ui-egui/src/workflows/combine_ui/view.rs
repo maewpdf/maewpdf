@@ -52,6 +52,8 @@ pub(crate) fn page(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let selected: Vec<bool> = ids.iter().map(|id| app.combine_tab.selected.contains(id)).collect();
     let count = selected.iter().filter(|s| **s).count();
     let blocker = blocker(&app.combine_draft, &checks);
+    #[cfg(not(target_arch = "wasm32"))]
+    let blocker = if app.combine_converting.is_empty() { blocker } else { Some(tl!("Wait until the files are converted").to_string()) };
     let grid = app.combine_view == CombineView::Grid;
     let columns = grid.then_some(app.combine_tab.grid_columns);
     // The keyboard is the list's unless a text field, the password box or the size slider has it.
@@ -584,9 +586,15 @@ fn empty_state(app: &mut PdfCraftApp, ui: &mut egui::Ui, t: &Tokens, files_hover
         ui.add_space((ui.available_height() / 2.0 - 70.0).max(16.0));
         ui.add(icons::image("files", 40.0, if files_hovering { t.accent } else { t.text_faint }));
         ui.add_space(10.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(name) = app.combine_converting.name() {
+            let text = crate::i18n::fmt(tl!("Converting {name} to PDF…"), &[("name", name)]);
+            ui.label(egui::RichText::new(text).font(theme::medium(15.0)));
+            return;
+        }
         ui.label(egui::RichText::new(tl!("Add the files to combine")).font(theme::medium(15.0)));
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(tl!("Drop PDFs, images, text files or folders here, or choose them.")).color(t.text_faint));
+        ui.label(egui::RichText::new(tl!("Drop PDFs, images, text and Office files or folders here, or choose them.")).color(t.text_faint));
         ui.add_space(12.0);
         let folders = cfg!(not(target_arch = "wasm32"));
         // Centre the buttons: measure them first.
@@ -627,12 +635,12 @@ fn add_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             app.combine_dialog();
             ui.close();
         }
-        if item(ui, "folder", tl!("Add folder…")).tip(tl!("Every PDF, image and text file in the folder")).clicked() {
+        if item(ui, "folder", tl!("Add folder…")).tip(tl!("Every PDF, image, text and Office file in the folder")).clicked() {
             app.combine_add_folder(false);
             ui.close();
         }
         if item(ui, "folder-open", tl!("Add folder and subfolders…"))
-            .tip(tl!("Every PDF, image and text file in the folder and the folders inside it"))
+            .tip(tl!("Every PDF, image, text and Office file in the folder and the folders inside it"))
             .clicked()
         {
             app.combine_add_folder(true);

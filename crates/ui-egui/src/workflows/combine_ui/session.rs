@@ -238,6 +238,10 @@ impl PdfCraftApp {
         let revision = self.combine_tab.revision.wrapping_add(1);
         self.combine_tab = CombineTab { revision, ..CombineTab::default() };
         self.combine_draft.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.combine_converting = super::Converting::default();
+        }
         self.combine_thumbs.clear();
         if showing {
             self.active = self.views.len().checked_sub(1);
@@ -256,17 +260,30 @@ impl PdfCraftApp {
         let (taken, refused): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| takes(&f.name, &f.bytes));
         if !refused.is_empty() {
             let names: Vec<&str> = refused.iter().map(|f| f.name.as_str()).collect();
-            self.notify_fmt("Not added: {names}. Combine takes PDFs, images and text files.", &[("names", &names.join(", "))]);
+            self.notify_fmt("Not added: {names}. Combine takes PDFs, images, text and Office files.", &[("names", &names.join(", "))]);
         }
         if !taken.is_empty() {
             self.stage_combine_with(taken);
         }
     }
 
-    /// Add files to the Combine files list, with what can be known about them up front.
+    /// Add files to the Combine files list and show it; with an Office document among them, once
+    /// that is a PDF.
     pub(crate) fn stage_combine_with(&mut self, files: Vec<Incoming>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if files.iter().any(Incoming::needs_converting) {
+            self.combine_converting.add(files);
+            self.open_combine_tab();
+            return;
+        }
+        self.add_to_combine_list(files);
+        self.open_combine_tab();
+    }
+
+    /// Add files to the list, with what can be known about them up front.
+    pub(super) fn add_to_combine_list(&mut self, files: Vec<Incoming>) {
         let mut added = Vec::new();
-        for Incoming { name, bytes, modified, note, open_doc } in files {
+        for Incoming { name, bytes, modified, note, open_doc, converted } in files {
             // Images and text files become PDFs as they join the list (#569): from then on they
             // are ordinary files, with pages, thumbnails and page ranges.
             // A file that can't be read joins the list all the same, with why (the Warnings
@@ -279,7 +296,12 @@ impl PdfCraftApp {
                 notes: Vec::new(),
             };
             let source = bytes.clone();
-            let (bytes, assessed) = match self.session.as_pdf_inline(&name, &bytes) {
+            let made = match converted {
+                // Thai edition: the reason in the UI language where the catalog has it.
+                Some(made) => made.map_err(|e| pdfcraft_engine::EditError::Source(crate::i18n::error_detail(&e))),
+                None => self.session.as_pdf_inline(&name, &bytes),
+            };
+            let (bytes, assessed) = match made {
                 Ok(pdf) => {
                     let assessed = assess(&pdf, None);
                     (pdf, assessed)
@@ -337,7 +359,6 @@ impl PdfCraftApp {
                 self.combine_sort(key, ascending);
             }
         }
-        self.open_combine_tab();
     }
 
     /// Open Unlock…'s password box for `rows`, at `at`.
@@ -388,7 +409,7 @@ impl PdfCraftApp {
         self.combine_unlock(&ids, password)
     }
 
-    /// Add every PDF, image and text file in a folder the user picks (and its subfolders, if
+    /// Add every PDF, image, text and Office file in a folder the user picks (and its subfolders, if
     /// `recursive`).
     pub fn combine_add_folder(&mut self, recursive: bool) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -424,17 +445,22 @@ impl PdfCraftApp {
             prompt.activate = false;
         }
         self.open_combine_tab();
+        // Files selected together arrive one launch at a time, in any order, and an Office document
+        // later still: a list started from the menu is kept by name until the user moves a file.
+        if self.combine_draft.is_empty() && self.combine_converting.is_empty() {
+            self.combine_tab.sort = Some((SortKey::Name, true));
+        }
         let paths: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
         self.use_paths(crate::files::FilePurpose::Combine, &paths);
     }
 
-    /// Add the PDFs, images and text files in `dir` to the Combine files list, as one undo step.
+    /// Add the PDFs, images, text and Office files in `dir` to the Combine files list, as one undo step.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn add_folder_to_combine(&mut self, dir: &std::path::Path, recursive: bool) {
         let (paths, more) = combinable_in(dir, recursive);
         let folder = dir.file_name().map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         if paths.is_empty() {
-            self.notify_fmt("No PDFs, images or text files found in {folder}", &[("folder", &folder)]);
+            self.notify_fmt("No files to combine found in {folder}", &[("folder", &folder)]);
             self.open_combine_tab();
             return;
         }
@@ -459,7 +485,7 @@ impl PdfCraftApp {
             let modified = None;
             let note = doc.dirty.then(|| tl!("Includes unsaved changes").to_string());
             let name = if doc.name.to_ascii_lowercase().ends_with(".pdf") { doc.name.clone() } else { format!("{}.pdf", doc.name) };
-            incoming.push(Incoming { name, bytes: doc.bytes.clone(), modified, note, open_doc: Some(doc.id) });
+            incoming.push(Incoming { name, bytes: doc.bytes.clone(), modified, note, open_doc: Some(doc.id), converted: None });
         }
         self.stage_combine_with(incoming);
     }

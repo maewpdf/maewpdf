@@ -746,6 +746,9 @@ pub struct PdfCraftApp {
     /// them (see `convert_waiting_files`).
     #[cfg(not(target_arch = "wasm32"))]
     convert_waiting: Vec<String>,
+    /// Office documents on their way into the Combine files list.
+    #[cfg(not(target_arch = "wasm32"))]
+    combine_converting: combine_ui::Converting,
     /// The "Converting…" message on screen (see `show_converting`).
     #[cfg(not(target_arch = "wasm32"))]
     converting: Option<String>,

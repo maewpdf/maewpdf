@@ -133,11 +133,11 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
-/// Whether the file's name ends in one of `extensions`, in any case.
+/// Whether the file is an Office document by its name.
 #[cfg(not(target_arch = "wasm32"))]
-fn has_extension(path: &str, extensions: &[&str]) -> bool {
-    let ext = std::path::Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    extensions.contains(&ext.as_str())
+fn is_office(name: &str) -> bool {
+    let ext = std::path::Path::new(name).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    pdfcraft_engine::OFFICE_EXTENSIONS.contains(&ext.as_str())
 }
 
 impl PdfCraftApp {
@@ -275,11 +275,8 @@ impl PdfCraftApp {
     /// own time first. Called every frame, after the finished files are taken in.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_converting(&mut self, now: f64) {
-        let label = self
-            .pending_opens
-            .iter()
-            .find(|p| p.ready.is_none() && has_extension(&p.name, pdfcraft_engine::OFFICE_EXTENSIONS))
-            .map(|p| crate::i18n::fmt(tl!("Converting {name} to PDF…"), &[("name", &p.name)]));
+        let opening = self.pending_opens.iter().find(|p| p.ready.is_none() && is_office(&p.name)).map(|p| p.name.as_str());
+        let label = opening.or(self.combine_converting.name()).map(|name| crate::i18n::fmt(tl!("Converting {name} to PDF…"), &[("name", name)]));
         let said = self.converting.take();
         let ours = self.toast.as_ref().is_some_and(|(text, _)| said.as_ref() == Some(text));
         if self.toast.is_none() || ours {
@@ -288,40 +285,15 @@ impl PdfCraftApp {
         }
     }
 
-    /// Start on the files [`Self::convert_paths`] was given. Images wait while another question is
-    /// open, whose place their chooser would take. Called every frame.
+    /// Open the files [`Self::convert_paths`] was given, each as a new, unsaved PDF of its own: an
+    /// image on a page of its size. Called every frame.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn convert_waiting_files(&mut self) {
-        if self.convert_waiting.is_empty() || self.ctx.is_none() {
+        if self.ctx.is_none() {
             return;
         }
-        let is_image = |path: &String| has_extension(path, &pdfcraft_engine::IMAGE_EXTENSIONS);
-        let (images, others): (Vec<String>, Vec<String>) = std::mem::take(&mut self.convert_waiting).into_iter().partition(is_image);
-        for path in &others {
-            self.open_path(path);
-        }
-        if images.is_empty() {
-            return;
-        }
-        let choosing = self.dialog == Some(crate::Dialog::CreateImages);
-        if !choosing && (self.modal_open() || self.pickers.pending()) {
-            self.convert_waiting = images;
-            return;
-        }
-        let mut read = Vec::new();
-        for path in &images {
-            let name = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-            match std::fs::read(path) {
-                Ok(bytes) => read.push((name, bytes)),
-                Err(e) => self.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e.to_string())]),
-            }
-        }
-        match self.image_import.as_mut().filter(|_| choosing) {
-            Some(draft) => draft.images.append(&mut read),
-            None => self.begin_image_import(read),
-        }
-        if let Some(draft) = self.image_import.as_mut() {
-            draft.images.sort_by(|a, b| crate::combine_ui::natural(&a.0, &b.0));
+        for path in std::mem::take(&mut self.convert_waiting) {
+            self.open_path(&path);
         }
     }
 

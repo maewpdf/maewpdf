@@ -17,20 +17,22 @@ use crate::theme::{self, Tokens};
 use crate::{PdfCraftApp, icons, widgets};
 
 mod actions;
+#[cfg(not(target_arch = "wasm32"))]
+mod convert;
 mod files;
 mod parts;
 mod session;
 mod table;
 mod view;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use convert::Converting;
 pub(crate) use files::Incoming;
 pub use files::{Columns, CombineFile, CombineView, ConflictPreview, Lock, SortKey};
 pub(crate) use files::{Preview, RowAction};
 use files::{Snapshot, UnlockPrompt};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use parts::ago;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use parts::natural;
 pub(crate) use parts::range_of;
 #[cfg(test)]
 pub(crate) use parts::{Part, moved_order, moved_pages, removed_pages, step_to};

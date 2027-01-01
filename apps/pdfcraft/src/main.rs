@@ -14,7 +14,7 @@
 //!  --combine-view grid|list  --combine-zoom 60..200`
 //! `--combine files…` adds the files to the Combine files tab (File Explorer's "Combine files in
 //! PdfCraft", #585), of the PdfCraft already running when there is one.
-//! `--convert files…` makes a new, unsaved PDF of each document and one of all the images (File
+//! `--convert files…` makes a new, unsaved PDF of each document or image (File
 //! Explorer's "convert to PDF" menu, MaewPDF), handed over in the same way.
 //!
 //! `--new-window` opens a window of its own. Without it, on Windows, a launch that only names files
@@ -77,7 +77,7 @@ Options:
   --new-window                open a window of its own instead of passing the files to a running PdfCraft
   --create-images [images…]   put the images in one PDF and ask for the page DPI
   --combine files…            add the files to the Combine files tab, of a running PdfCraft if there is one
-  --convert files…            make a PDF of each Office, CSV or text file, and one of the images together
+  --convert files…            make a PDF of each Office, CSV, text or image file
   --control <file>            enable the UI control channel (pdfcraft-cli ui --control <file> …)
   --page N, --zoom 150, --layout continuous, --theme dark, …
                               view settings applied once the files are open
