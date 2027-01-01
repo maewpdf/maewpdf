@@ -18,6 +18,7 @@ pub use pptx::{PageImage, pptx, pptx_pictures};
 pub use xlsx::{Workbook, xlsx};
 pub use zip::Zip;
 
+mod aligned;
 mod as_docx;
 mod as_html;
 mod as_markdown;

@@ -8,7 +8,7 @@ const MAX_DIGITS: usize = 15;
 const CODE_DIGITS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Value {
+pub(crate) enum Value {
     Number(Number),
     /// Digits that name something.
     Code,
@@ -16,7 +16,7 @@ pub(super) enum Value {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Number {
+pub(crate) struct Number {
     /// As the file holds it: "-1250.50".
     pub value: String,
     /// The number format that shows it as the page does: `#,##0.00`.
@@ -25,7 +25,7 @@ pub(super) struct Number {
     pub whole: bool,
 }
 
-pub(super) fn read(text: &str) -> Value {
+pub(crate) fn read(text: &str) -> Value {
     let mut t = text.trim();
     // "(1,250.00)" is a negative amount; "(1)" is an item's number.
     let bracketed = t.strip_prefix('(').and_then(|t| t.strip_suffix(')')).filter(|t| t.contains([',', '.']));

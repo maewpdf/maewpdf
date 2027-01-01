@@ -533,11 +533,13 @@ pub(crate) fn page_tables(p: &Page, skip: &[bool]) -> (Vec<Table>, Vec<bool>) {
     let (mut ruled, mut taken) = super::ruled::ruled_tables(&p.blocks, &p.shapes, skip);
     for t in &mut ruled {
         super::ruled::shade(t, &p.shapes);
+        super::aligned::even_amounts(t);
     }
     for (t, s) in taken.iter_mut().zip(skip) {
         *t |= *s;
     }
-    let (text, mut consumed) = tables_skipping(&p.blocks, &taken, &p.rules);
+    let (mut text, mut consumed) = tables_skipping(&p.blocks, &taken, &p.rules);
+    super::aligned::mend(p, &taken, &mut text, &mut consumed);
     for (c, t) in consumed.iter_mut().zip(&taken) {
         *c |= *t;
     }

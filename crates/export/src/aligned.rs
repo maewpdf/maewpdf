@@ -1,11 +1,14 @@
-//! Tables with no grid, for a workbook: rows of short texts side by side, in columns the page
-//! keeps apart. Word's detection ([`crate::layout`]) looks for shared left edges, so a column of
-//! amounts set to the right is no column to it and is left out of the table. In a workbook that
-//! is an amount lost, so here a column is wherever white space runs down the page between texts,
-//! and every text beside a row belongs to it.
+//! Tables with no grid (MaewPDF): rows of short texts side by side, in columns the page keeps
+//! apart. The detection in [`crate::layout`] looks for shared left edges, so a column of amounts
+//! set to the right is no column to it and is left out of the table. Here a column is wherever
+//! white space runs down the page between texts, and every text beside a row belongs to it.
+//!
+//! A workbook takes every table found so. Word takes one only where the other detection loses
+//! text of it ([`mend`]), as a form's fields side by side read as a table here too.
 
-use crate::layout::{Block, Cell, Page, Table, lines_text};
+use crate::layout::{Block, Cell, HAlign, Page, Table, lines_text};
 use crate::lists::number_prefix;
+use crate::xlsx::number::{Value, read};
 
 /// More texts than this on a page make no table without a grid: comparing them is quadratic.
 const MAX_BLOCKS: usize = 4_000;
@@ -23,8 +26,11 @@ type Filled = (Vec<usize>, [f64; 4], usize);
 /// Which columns a table has: their left and right ends.
 type Columns = Vec<[f64; 2]>;
 
-/// The tables among the blocks `taken` leaves, top to bottom. Marks what they take.
-pub(super) fn aligned_tables(page: &Page, taken: &mut [bool]) -> Vec<Table> {
+/// How far (points) the ends of a column's texts may lie apart and still be one edge.
+const SAME_EDGE: f64 = 3.0;
+
+/// The tables among the blocks `taken` leaves, top to bottom, each with the blocks it holds.
+pub(crate) fn aligned_tables(page: &Page, taken: &[bool]) -> Vec<(Table, Vec<usize>)> {
     let free: Vec<usize> = page
         .blocks
         .iter()
@@ -52,16 +58,125 @@ pub(super) fn aligned_tables(page: &Page, taken: &mut [bool]) -> Vec<Table> {
         if let Some(run) = rows.get(at..end)
             && let Some(table) = table(page, run)
         {
-            for b in run.iter().flatten().flat_map(|p| &p.blocks) {
-                if let Some(t) = taken.get_mut(*b) {
-                    *t = true;
-                }
-            }
-            out.push(table);
+            out.push((table, run.iter().flatten().flat_map(|p| p.blocks.iter().copied()).collect()));
         }
         at = end.max(at + 1);
     }
     out
+}
+
+/// Puts the tables that [`crate::layout`] found in part, or missed, right: `found` are its tables
+/// without a grid, and `taken` the blocks they hold. A table is put in the place of those it
+/// covers when one of them leaves out text that sits beside its rows, or when a column of at
+/// least three amounts set to the right shows that it is one. `skip` marks blocks of no table.
+pub(crate) fn mend(page: &Page, skip: &[bool], found: &mut Vec<Table>, taken: &mut [bool]) {
+    let is = |of: &[bool], b: usize| of.get(b).copied().unwrap_or(false);
+    let middle = |b: usize, t: &Table| {
+        page.blocks.get(b).is_some_and(|b| {
+            let (x, y) = ((b.rect[0] + b.rect[2]) / 2.0, (b.rect[1] + b.rect[3]) / 2.0);
+            t.rect[0] <= x && x <= t.rect[2] && t.rect[1] <= y && y <= t.rect[3]
+        })
+    };
+    for (mut table, blocks) in aligned_tables(page, skip) {
+        let mut holds = vec![false; page.blocks.len()];
+        blocks.iter().for_each(|b| holds.get_mut(*b).into_iter().for_each(|h| *h = true));
+        // The tables it shares a block with. One that holds text it does not is left as it is, as
+        // is one whose cells the page's rules keep apart.
+        let shares = |t: &Table| blocks.iter().any(|b| is(taken, *b) && middle(*b, t));
+        let old: Vec<usize> = found.iter().enumerate().filter(|(_, t)| shares(t)).map(|(i, _)| i).collect();
+        let covers = |t: &Table| t.ruled.is_none() && (0..page.blocks.len()).all(|b| is(&holds, b) || !is(taken, b) || !middle(b, t));
+        if !old.iter().filter_map(|i| found.get(*i)).all(covers) {
+            continue;
+        }
+        let beside = |b: usize, t: &Table| {
+            page.blocks.get(b).is_some_and(|b| {
+                let y = (b.rect[1] + b.rect[3]) / 2.0;
+                t.rect[1] <= y && y <= t.rect[3]
+            })
+        };
+        let loses = old.iter().filter_map(|i| found.get(*i)).any(|t| blocks.iter().any(|b| !is(taken, *b) && beside(*b, t)));
+        if !loses && !(old.is_empty() && amounts(&table)) {
+            continue;
+        }
+        old.iter().rev().for_each(|i| drop(found.remove(*i)));
+        blocks.iter().for_each(|b| taken.get_mut(*b).into_iter().for_each(|t| *t = true));
+        start_at_text(&mut table, &page.blocks, &blocks);
+        found.push(table);
+    }
+}
+
+/// Each cell of `row` with the column it starts in.
+fn placed(row: &[Cell]) -> impl Iterator<Item = (usize, &Cell)> {
+    row.iter().scan(0usize, |at, c| {
+        let here = *at;
+        *at = at.saturating_add(c.span);
+        Some((here, c))
+    })
+}
+
+/// Starts each column where its leftmost text does, so a heading stands where the page has it.
+/// One after amounts set to the right starts half way still: they end at the column's edge.
+fn start_at_text(t: &mut Table, blocks: &[Block], of: &[usize]) {
+    let mut right = vec![false; t.cols.len()];
+    for (at, c) in t.rows.iter().flat_map(|r| placed(r)) {
+        right.get_mut(at).into_iter().for_each(|r| *r |= c.align == Some(HAlign::Right));
+    }
+    let lefts: Vec<f64> = of.iter().filter_map(|b| blocks.get(*b)).map(|b| b.rect[0]).collect();
+    let ends: Vec<f64> = t.cols.iter().skip(1).copied().chain([f64::MAX]).collect();
+    for (i, (start, end)) in t.cols.iter_mut().zip(ends).enumerate().skip(1) {
+        if !right.get(i - 1).copied().unwrap_or(false) {
+            let first = lefts.iter().copied().filter(|x| *x >= *start && *x < end).fold(f64::MAX, f64::min);
+            if first < end {
+                *start = first;
+            }
+        }
+    }
+}
+
+/// An amount about as wide as its cell touches both its sides and reads as set to the left, or
+/// in the middle: where others in its column are set to the right, so is it.
+pub(crate) fn even_amounts(t: &mut Table) {
+    let number = |c: &Cell| c.span == 1 && matches!(read(&c.text), Value::Number(_));
+    let mut right = vec![false; t.cols.len()];
+    for (at, c) in t.rows.iter().flat_map(|r| placed(r)) {
+        if c.align == Some(HAlign::Right) && number(c) {
+            right.get_mut(at).into_iter().for_each(|r| *r = true);
+        }
+    }
+    for row in &mut t.rows {
+        let mut at = 0usize;
+        for c in row {
+            if right.get(at).copied().unwrap_or(false) && number(c) {
+                c.align = Some(HAlign::Right);
+            }
+            at = at.saturating_add(c.span);
+        }
+    }
+}
+
+/// Whether one of three columns or more holds at least three amounts set to the right. Two
+/// columns may as well be a table of contents.
+fn amounts(t: &Table) -> bool {
+    let mut count = vec![0usize; t.cols.len()];
+    for (at, c) in t.rows.iter().flat_map(|r| placed(r)) {
+        if c.align == Some(HAlign::Right) && matches!(read(&c.text), Value::Number(_)) {
+            count.get_mut(at).into_iter().for_each(|n| *n += 1);
+        }
+    }
+    t.cols.len() >= 3 && count.iter().any(|n| *n >= 3)
+}
+
+/// Where a column's texts sit across it: `boxes` are their left and right ends. `None` when they
+/// share their left ends, or no end at all.
+fn set_to(boxes: &[[f64; 2]]) -> Option<(HAlign, f64)> {
+    let one = |of: &dyn Fn(&[f64; 2]) -> f64| {
+        let (low, high) = boxes.iter().map(of).fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        (high - low <= SAME_EDGE).then_some((low + high) / 2.0)
+    };
+    if boxes.len() < 2 || one(&|b| b[0]).is_some() {
+        return None;
+    }
+    one(&|b| b[1]).map(|x| (HAlign::Right, x)).or_else(|| one(&|b| (b[0] + b[1]) / 2.0).map(|x| (HAlign::Center, x)))
 }
 
 /// The blocks as rows from top to bottom, each its pieces from left to right. Texts that run on
@@ -191,6 +306,15 @@ fn table(page: &Page, run: &[Vec<Piece>]) -> Option<Table> {
         all().map(|r| r[2]).fold(f64::MIN, f64::max),
         all().map(|r| r[3]).fold(f64::MIN, f64::max),
     ];
+    // How each column is set, from the texts under its heading, which may be set otherwise.
+    let sides: Vec<Option<(HAlign, f64)>> = columns
+        .iter()
+        .map(|c| {
+            let inside = |p: &&Piece| c[0] - 1.0 <= p.rect[0] && p.rect[2] <= c[1] + 1.0;
+            let boxes: Vec<[f64; 2]> = run.iter().skip(1).flatten().filter(inside).map(|p| [p.rect[0], p.rect[2]]).collect();
+            set_to(&boxes)
+        })
+        .collect();
     let shades: Vec<&crate::Shape> = page.shapes.iter().filter(|s| !s.rule && !s.dot && area(&s.rect) <= area(&rect) * 1.5).take(2_000).collect();
     let rows = run
         .iter()
@@ -225,6 +349,10 @@ fn table(page: &Page, run: &[Vec<Piece>]) -> Option<Table> {
                 let (blocks, at, span) = filled.unwrap_or((Vec::new(), [0.0; 4], 1));
                 let span = span.min(room);
                 let look = blocks.first().and_then(|b| page.blocks.get(*b));
+                let align = sides.get(c).copied().flatten().filter(|_| look.is_some() && span == 1).and_then(|(side, edge)| {
+                    let x = if side == HAlign::Right { at[2] } else { (at[0] + at[2]) / 2.0 };
+                    ((x - edge).abs() <= SAME_EDGE).then_some(side)
+                });
                 let (x, y) = ((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0);
                 let fill = shades.iter().rev().find(|s| look.is_some() && s.rect[0] <= x && x <= s.rect[2] && s.rect[1] <= y && y <= s.rect[3]);
                 out.push(Cell {
@@ -236,7 +364,7 @@ fn table(page: &Page, run: &[Vec<Piece>]) -> Option<Table> {
                     span,
                     font: look.map(|b| b.font.clone()).unwrap_or_default(),
                     fill: fill.map(|s| s.color).filter(|c| c.iter().any(|v| *v < 0.98)),
-                    align: None,
+                    align,
                 });
                 c += span;
             }

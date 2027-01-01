@@ -1699,3 +1699,136 @@ fn a_long_bulleted_list_keeps_every_bullet_with_its_item() {
     assert_eq!(paragraphs.len(), 150, "{paragraphs:?}");
     assert!(paragraphs.iter().enumerate().all(|(n, p)| *p == format!("\u{F0B7} item {n};")), "{paragraphs:?}");
 }
+
+/// A text of a table without a grid, as wide as its letters, ending at `x` when it is set to the right.
+fn set_at(text: &str, x: f64, y: f64, right: bool) -> Block {
+    let w = text.chars().count() as f64 * 6.0;
+    let x0 = if right { x - w } else { x };
+    block(text, x0, y, x0 + w, y + 12.0)
+}
+
+/// Each row of the document's first table: its cells' texts, with `>` after one set to the right.
+fn word_rows(pages: &[Page]) -> Vec<Vec<String>> {
+    let xml = part(&docx(pages, "T"), "word/document.xml");
+    let Some((_, table)) = xml.split_once("<w:tbl>") else { return Vec::new() };
+    let table = table.split("</w:tbl>").next().unwrap();
+    let text =
+        |s: &str| s.split("<w:t").skip(1).filter_map(|t| t.split_once('>')?.1.split_once("</w:t>")).map(|t| t.0.to_string()).collect::<String>();
+    let cell = |c: &str| text(&c.replace("<w:tc", "<w:x").replace("<w:tab", "<w:x")) + if c.contains("<w:jc w:val=\"right\"/>") { ">" } else { "" };
+    table.split("<w:tr>").skip(1).map(|r| r.split("<w:tc>").skip(1).map(cell).collect()).collect()
+}
+
+/// Amounts set to the right share no left edge, and stood in a heap under the table in Word.
+#[test]
+fn a_word_table_without_a_grid_keeps_amounts_set_to_the_right() {
+    let mut p = Page { width: 595.0, height: 842.0, ..Default::default() };
+    p.blocks.push(set_at("Sales by region", 50.0, 660.0, false));
+    let rows = [
+        ["Region", "Q1", "Q2", "Growth"],
+        ["North", "1,200", "1,350", "12.5%"],
+        ["South", "980", "1,010", "3.1%"],
+        ["East", "45", "52", "15.6%"],
+        ["West", "30,500", "", "-4.9%"],
+    ];
+    for (r, row) in rows.iter().enumerate() {
+        let y = 620.0 - r as f64 * 18.0;
+        p.blocks.push(set_at(row[0], 50.0, y, false));
+        for (c, text) in row.iter().enumerate().skip(1).filter(|(_, t)| !t.is_empty()) {
+            p.blocks.push(set_at(text, 126.0 + c as f64 * 80.0, y, true));
+        }
+    }
+    p.blocks.push(set_at("Figures are not audited.", 50.0, 500.0, false));
+    let expected: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| r.iter().enumerate().map(|(c, t)| if c > 0 && !t.is_empty() { format!("{t}>") } else { t.to_string() }).collect())
+        .collect();
+    assert_eq!(word_rows(std::slice::from_ref(&p)), expected);
+    let xml = part(&docx(&[p], "T"), "word/document.xml");
+    for t in ["Sales by region", "30,500", "Figures are not audited."] {
+        assert_eq!(xml.matches(t).count(), 1, "{t} once: {xml}");
+    }
+}
+
+/// Lines side by side on a form, a table of contents and a signature stay lines in Word.
+#[test]
+fn word_makes_no_table_of_a_forms_lines() {
+    let of = |rows: &[&[(&str, f64, bool)]]| {
+        let blocks = rows.iter().enumerate().flat_map(|(r, row)| row.iter().map(move |(t, x, right)| set_at(t, *x, 600.0 - r as f64 * 18.0, *right)));
+        word_rows(&[Page { width: 595.0, height: 842.0, blocks: blocks.collect(), ..Default::default() }])
+    };
+    let form: [&[(&str, f64, bool)]; 3] = [
+        &[("Name", 50.0, false), ("Surname", 210.0, false)],
+        &[("Address of the house", 62.0, false), ("Road", 260.0, false)],
+        &[("District", 50.0, false), ("Province", 233.0, false)],
+    ];
+    let contents: [&[(&str, f64, bool)]; 4] = [
+        &[("Opening", 50.0, false), ("1", 500.0, true)],
+        &[("How to begin", 50.0, false), ("12", 500.0, true)],
+        &[("The end", 50.0, false), ("125", 500.0, true)],
+        &[("Index", 50.0, false), ("1,300", 500.0, true)],
+    ];
+    assert_eq!((of(&form), of(&contents)), (Vec::new(), Vec::new()));
+}
+
+/// A statement's heading row repeats on every page, and its first line too but for the digits.
+/// They are the table's, not a running header that shows page 1's line on every page.
+#[test]
+fn rows_at_the_top_of_every_page_stay_in_their_table() {
+    let page = |n: usize| {
+        let mut blocks = vec![set_at("Bank of Cats", 50.0, 815.0, false), set_at(&format!("Page {n} of 2"), 500.0, 30.0, false)];
+        for r in 0..4 {
+            let y = 780.0 - r as f64 * 18.0;
+            let row = if r == 0 {
+                ["Date", "Detail", "Left"].map(String::from)
+            } else {
+                [format!("0{r}/0{n}/70"), format!("Item {n}{r}"), format!("{n}{r}0.00")]
+            };
+            blocks.extend(row.iter().enumerate().map(|(c, t)| set_at(t, 50.0 + c as f64 * 120.0, y, false)));
+        }
+        Page { width: 595.0, height: 842.0, blocks, ..Default::default() }
+    };
+    let pages = [page(1), page(2)];
+    let file = docx(&pages, "T");
+    let (body, header) = (part(&file, "word/document.xml"), part(&file, "word/header1.xml"));
+    for t in ["Item 11", "Item 21", "110.00", "210.00"] {
+        assert!(body.contains(t) && !header.contains(t), "{t}: {header}\n{body}");
+    }
+    assert_eq!(body.matches(">Detail<").count(), 2, "{body}");
+    assert!(header.contains("Bank of Cats") && !body.contains("Bank of Cats") && !body.contains(" of 2"), "{header}");
+}
+
+/// A heading set to the left over amounts set to the right stands where the page has it: its
+/// column started half way to the one before.
+#[test]
+fn a_word_column_without_a_grid_starts_at_its_heading() {
+    let mut p = Page { width: 595.0, height: 842.0, ..Default::default() };
+    for (r, row) in [["Region", "Q1", "Q2"], ["North", "1,200", "1,350"], ["South", "980", "1,010"], ["East", "45", "52"]].iter().enumerate() {
+        let y = 620.0 - r as f64 * 18.0;
+        for (c, text) in row.iter().enumerate() {
+            let left = 50.0 + c as f64 * 100.0;
+            p.blocks.push(if r == 0 || c == 0 { set_at(text, left, y, false) } else { set_at(text, left + 90.0, y, true) });
+        }
+    }
+    let (tables, _) = crate::layout::page_tables(&p, &[]);
+    // The third starts between the amounts before it, which end at 240, and its heading at 250.
+    assert_eq!(tables[0].cols, [50.0, 150.0, 245.0]);
+}
+
+/// An amount that fills its ruled cell is set to the right as the others in its column are.
+#[test]
+fn a_word_amount_that_fills_its_cell_is_set_like_its_column() {
+    let rule = |rect| Shape { rect, color: [0.0; 3], rule: true, dot: false };
+    let mut p = Page { width: 595.0, height: 842.0, ..Default::default() };
+    for k in 0..4 {
+        let y = 600.0 - k as f64 * 20.0;
+        p.shapes.push(rule([50.0, y - 0.25, 200.0, y + 0.25]));
+    }
+    for x in [50.0, 150.0, 200.0] {
+        p.shapes.push(rule([x - 0.25, 540.0, x + 0.25, 600.0]));
+    }
+    for (r, (name, amount)) in [("Pen", "8.75"), ("Paper", "1,055.0"), ("Ink", "12.50")].iter().enumerate() {
+        let y = 584.0 - r as f64 * 20.0;
+        p.blocks.extend([set_at(name, 53.0, y, false), set_at(amount, 197.0, y, true)]);
+    }
+    assert_eq!(word_rows(&[p]), [["Pen", "8.75>"], ["Paper", "1,055.0>"], ["Ink", "12.50>"]]);
+}

@@ -502,7 +502,7 @@ pub fn docx(pages: &[Page], title: &str) -> Vec<u8> {
 /// than in its own. A language that is not a well formed tag is left out.
 pub fn docx_with_language(pages: &[Page], title: &str, language: Option<&str>) -> Vec<u8> {
     // The running header and footer (Thai edition): Word's own, out of the body.
-    let bands = super::bands::bands(pages);
+    let bands = super::bands::body_bands(pages);
     let mut body = String::new();
     let mut media: Vec<(String, &Image)> = Vec::new();
     // Word needs a paragraph between adjacent tables and after the last one in the body.

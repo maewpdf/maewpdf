@@ -7,14 +7,14 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::Zip;
+use super::aligned::aligned_tables;
 use super::as_docx::hex;
 use super::as_html::esc;
 use super::bands::{bands, page_number};
 use super::layout::{Cell, HAlign, Page, Table, family_name};
 use super::ruled::{ruled_tables, shade};
 
-mod aligned;
-mod number;
+pub(crate) mod number;
 use number::{Value, read};
 
 /// Excel's own limits: a file past one of them does not open.
@@ -108,7 +108,10 @@ fn sheets(pages: &[Page], numbers: &[usize]) -> Vec<Sheet> {
         let (mut tables, mut taken) = ruled_tables(&page.blocks, &page.shapes, &skip);
         tables.iter_mut().for_each(|t| shade(t, &page.shapes));
         taken.iter_mut().zip(&skip).for_each(|(t, s)| *t |= *s);
-        tables.extend(aligned::aligned_tables(page, &mut taken));
+        for (table, blocks) in aligned_tables(page, &taken) {
+            blocks.iter().for_each(|b| taken.get_mut(*b).into_iter().for_each(|t| *t = true));
+            tables.push(table);
+        }
         tables.retain(|t| t.rows.iter().flatten().any(|c| !c.text.trim().is_empty()));
         tables.sort_by(|a, b| b.rect[3].total_cmp(&a.rect[3]).then(a.rect[0].total_cmp(&b.rect[0])));
         // Text outside the tables, by its middle: it ends a table that would run on.

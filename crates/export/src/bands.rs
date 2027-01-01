@@ -3,7 +3,7 @@
 //! header and footer, with the page number and the page count as fields it fills in itself, so a
 //! "Page 1 of 2" line stays right as the document grows.
 
-use super::layout::{Block, Page};
+use super::layout::{Block, Page, page_tables};
 
 /// The top and bottom bands: this share of the page's height, and at least this many points.
 const BAND: f64 = 0.12;
@@ -79,6 +79,52 @@ pub(crate) fn page_number(text: &str) -> bool {
 /// Text in `band` (top when true) of every page at the same place is the header (footer). One
 /// page has no other page to compare with: its footer is a page-number line only.
 pub(crate) fn bands(pages: &[Page]) -> Bands<'_> {
+    bands_without(pages, &[])
+}
+
+/// [`bands`] for a document whose tables stay in its body: a table that fills every page has its
+/// heading, and with the digits left out its first lines too, at the same place on each. As a
+/// header they would show page 1's lines on every page, and the other pages' own would be lost.
+pub(crate) fn body_bands(pages: &[Page]) -> Bands<'_> {
+    let all = bands(pages);
+    let is = |of: &[bool], b: usize| of.get(b).copied().unwrap_or(false);
+    let in_tables: Vec<Vec<bool>> = pages
+        .iter()
+        .zip(&all.skip)
+        .map(|(page, skip)| {
+            let mut held = vec![false; page.blocks.len()];
+            if !skip.contains(&true) {
+                return held;
+            }
+            // "Page 1 of 2" is never a table's, even close under one.
+            let number: Vec<bool> =
+                page.blocks.iter().zip(skip).map(|(b, s)| *s && page_number(&b.text) && b.text.chars().any(char::is_alphabetic)).collect();
+            let (tables, taken) = page_tables(page, &number);
+            for t in tables {
+                let inside: Vec<usize> = page
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(b, block)| {
+                        let (x, y) = ((block.rect[0] + block.rect[2]) / 2.0, (block.rect[1] + block.rect[3]) / 2.0);
+                        is(&taken, *b) && !is(&number, *b) && t.rect[0] <= x && x <= t.rect[2] && t.rect[1] <= y && y <= t.rect[3]
+                    })
+                    .map(|(b, _)| b)
+                    .collect();
+                // A table all in the band is how a header sets its texts side by side.
+                if inside.iter().any(|b| !is(skip, *b)) {
+                    inside.iter().for_each(|b| held.get_mut(*b).into_iter().for_each(|h| *h = true));
+                }
+            }
+            held
+        })
+        .collect();
+    if in_tables.iter().flatten().any(|h| *h) { bands_without(pages, &in_tables) } else { all }
+}
+
+/// [`bands`], where a text that `keep` marks on any of the pages is no header or footer.
+fn bands_without<'a>(pages: &'a [Page], keep: &[Vec<bool>]) -> Bands<'a> {
+    let kept = |p: usize, b: usize| keep.get(p).and_then(|k| k.get(b)).copied().unwrap_or(false);
     let mut skip: Vec<Vec<bool>> = pages.iter().map(|p| vec![false; p.blocks.len()]).collect();
     let in_band = |p: &Page, b: &Block, top: bool| {
         let band = (p.height * BAND).max(BAND_MIN);
@@ -107,7 +153,7 @@ pub(crate) fn bands(pages: &[Page]) -> Bands<'_> {
                 }
             }
             let repeats = if pages.len() > 1 { twins.len() == pages.len() - 1 } else { !top && page_number(&b.text) };
-            if !repeats {
+            if !repeats || kept(0, bi) || twins.iter().enumerate().any(|(p, t)| kept(p + 1, *t)) {
                 continue;
             }
             if let Some(s) = skip.get_mut(0).and_then(|s| s.get_mut(bi)) {
