@@ -43,6 +43,11 @@ folder. Where `/snap/bin` is on the `PATH` it can still be found there, so point
 `PDFCRAFT_SOFFICE` at a non-snap install if conversions fail. It takes seconds, so callers keep it
 off the frame thread. On the web it returns an error.
 
+On Windows `office_to_pdf` first uses the installed Word, Excel or PowerPoint through its automation
+interface (`office/ms.rs`, MaewPDF): hidden, macros disabled, on a temporary copy opened read-only,
+and stopped after 120 s. `PDFCRAFT_SOFFICE` skips it. A CSV file is given to either program as a
+workbook of text cells (`office/csv.rs`), so its values print as written.
+
 Impress has no setting for linked content, and the profile settings are LibreOffice's own:
 PdfCraft doesn't sandbox the process's network access. Converting test documents whose linked
 sections, pictures and external cell references point at a local listener made no connection,

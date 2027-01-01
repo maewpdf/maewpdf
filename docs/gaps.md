@@ -194,7 +194,7 @@ update the numbers.
 
 - **Missing:** Word export that keeps layout; Excel and PowerPoint export; creating PDFs from HTML,
   web pages and PostScript; SVG/XML/EPS/PS/JPEG 2000 export. Office documents open from File ▸ Open
-  through an installed LibreOffice, but Insert pages, Combine files and Create ▸ Multiple files
+  through an installed Microsoft Office (Windows) or LibreOffice, but Insert pages, Combine files and Create ▸ Multiple files
   don't take them yet.
 - **Evidence:** `create.export-docx` partial; the synthetic invoice regression for
   [#773](https://github.com/storytold/pdfcraft/issues/773) now covers absent inferred borders,
@@ -208,7 +208,9 @@ update the numbers.
   opens no connection itself. Macros are disabled, untrusted referer links are blocked,
   and Writer and Calc never update links. Impress has no link-update setting, and the
   `soffice` process isn't network-sandboxed, so linked content in presentations could be
-  fetched. Sandboxing the converter is [#6953](https://github.com/storytold/pdfcraft/issues/6953).
+  fetched. MaewPDF uses an installed Microsoft Office first: macros are disabled and Excel never
+  updates links, but Word and PowerPoint have no per-run setting for linked content, and a file
+  from the internet is opened from a temporary copy, outside Protected View. Sandboxing the converter is [#6953](https://github.com/storytold/pdfcraft/issues/6953).
 - **Impact:** "Export PDF" and "Create PDF" are two of Acrobat's most used tools.
 - **Gate:** lossy or missing sub-cases of the convert-and-share workflow (partial, not blocking).
   First beta items: the rest of Create PDF from Office (Insert, Combine and Create ▸ Multiple files

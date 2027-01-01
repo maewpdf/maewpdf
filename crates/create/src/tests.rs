@@ -3117,3 +3117,19 @@ fn a_tiny_high_dpi_image_still_fills_its_fixed_page() {
     let text = String::from_utf8_lossy(&s.decoded().unwrap()).into_owned();
     assert!(text.contains("14400.000 0 0 7200.000 0.000 3600.000 cm"), "the image should span the full 14400 pt page: {text}");
 }
+
+/// Thai edition: "ANSI" text from Notepad or Excel on a Thai Windows is Thai, not the Western
+/// letters with the same bytes; Western and Turkish files read as before.
+#[test]
+fn ansi_text_in_thai_is_read_as_thai() {
+    let thai = "สวัสดีค่ะ น้ำแข็ง 1 ถ้วย, Hello\r\nชื่อ,ยอด";
+    let (bytes, _, lost) = encoding_rs::WINDOWS_874.encode(thai);
+    assert!(!lost);
+    assert_eq!(decode_text(&bytes), thai);
+    for (encoding, text) in [
+        (encoding_rs::WINDOWS_1252, "Crème brûlée, façade, naïve, Übergröße, año"),
+        (encoding_rs::WINDOWS_1254, "İstanbul'da güneşli bir gün, çığ ve ışık"),
+    ] {
+        assert_eq!(decode_text(&encoding.encode(text).0), text);
+    }
+}

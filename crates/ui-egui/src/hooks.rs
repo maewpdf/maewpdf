@@ -14,6 +14,9 @@ pub enum OsEvent {
     /// Add these files to Combine files and show it (`pdfcraft --combine`, File Explorer's
     /// "Combine files in PdfCraft", #585).
     Combine(Vec<String>),
+    /// Make a PDF of each of these files (`--convert`, File Explorer's "convert to PDF" menu,
+    /// MaewPDF).
+    Convert(Vec<String>),
     /// Quit (the Dock's Quit, logging out), asking about unsaved changes first.
     Quit,
 }

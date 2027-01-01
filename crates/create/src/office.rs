@@ -1,6 +1,7 @@
-//! Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) to PDF through an installed
-//! LibreOffice, run as a separate process: the "LibreOffice sidecar" of
-//! `docs/file-format-parity.md`. PdfCraft never parses these formats itself.
+//! Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) and CSV files to PDF through an
+//! installed Microsoft Office (Windows, [`ms`]) or else an installed LibreOffice, run as a separate
+//! process: the "LibreOffice sidecar" of `docs/file-format-parity.md`. PdfCraft never parses the
+//! Office formats itself; a CSV file is given to them as a workbook ([`csv`]).
 //!
 //! Detection ([`is_office`]) is pure and works everywhere. Conversion ([`office_to_pdf`]) runs
 //! only on desktop builds: each run gets its own temporary folder and a fresh LibreOffice
@@ -8,12 +9,16 @@
 
 use crate::CreateError;
 
-/// File extensions of the Office documents converted through LibreOffice.
+mod csv;
+#[cfg(windows)]
+mod ms;
+
+/// File extensions of the Office documents converted through Microsoft Office or LibreOffice.
 pub const OFFICE_EXTENSIONS: &[&str] = &[
     // Word and Writer
     "doc", "docx", "docm", "dot", "dotx", "dotm", "odt", "ott", "rtf", //
     // Excel and Calc
-    "xls", "xlsx", "xlsm", "xlt", "xltx", "xltm", "ods", "ots", //
+    "xls", "xlsx", "xlsm", "xlt", "xltx", "xltm", "ods", "ots", "csv", //
     // PowerPoint and Impress
     "ppt", "pptx", "pptm", "pot", "potx", "potm", "pps", "ppsx", "ppsm", "odp", "otp",
 ];
@@ -37,9 +42,14 @@ fn office_extension(name: &str) -> Option<&'static str> {
 }
 
 /// Whether `bytes` named `name` is an Office document: an Office extension, and the bytes start
-/// like one (an OLE compound file, a ZIP package as OOXML and OpenDocument are, or RTF).
+/// like one (an OLE compound file, a ZIP package as OOXML and OpenDocument are, or RTF; for a CSV
+/// file, text).
 pub fn is_office(name: &str, bytes: &[u8]) -> bool {
-    office_extension(name).is_some() && (bytes.starts_with(OLE) || bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"{\\rtf"))
+    let Some(ext) = office_extension(name) else { return false };
+    if ext == "csv" {
+        return !bytes.starts_with(OLE) && !bytes.starts_with(b"PK\x03\x04") && csv::is_text(bytes);
+    }
+    bytes.starts_with(OLE) || bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"{\\rtf")
 }
 
 /// Convert the Office document `bytes` named `name` to PDF bytes with LibreOffice.
@@ -48,15 +58,43 @@ pub fn office_to_pdf(name: &str, _bytes: &[u8]) -> Result<Vec<u8>, CreateError> 
     Err(CreateError::Office(format!("{name}: Office documents open only in the desktop app, which converts them with LibreOffice")))
 }
 
-/// Convert the Office document `bytes` named `name` to PDF bytes with LibreOffice.
+/// Whether `bytes` are an OLE compound file holding an encrypted package: how Word, Excel and
+/// PowerPoint save a `.docx`, `.xlsx` or `.pptx` with a password to open.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn has_password(bytes: &[u8]) -> bool {
+    let name: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    bytes.starts_with(OLE) && bytes.windows(name.len()).any(|w| w == name)
+}
+
+/// Convert the Office document `bytes` named `name` to PDF bytes with Microsoft Office or, where
+/// the program for it isn't installed or couldn't convert it, LibreOffice. A `PDFCRAFT_SOFFICE`
+/// override asks for LibreOffice alone.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn office_to_pdf(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
-    let program = native::libreoffice().ok_or_else(|| {
+    if has_password(bytes) {
+        return Err(CreateError::Office(format!("{name}: it has a password; save a copy without the password in the program that made it first")));
+    }
+    let libreoffice = native::libreoffice();
+    #[cfg(windows)]
+    if std::env::var_os("PDFCRAFT_SOFFICE").is_none_or(|p| p.is_empty())
+        && let Some(result) = native::convert_with_ms(name, bytes, TIMEOUT)
+        && (result.is_ok() || libreoffice.is_none())
+    {
+        return result;
+    }
+    let program = libreoffice.ok_or_else(|| {
         CreateError::Office(format!(
-            "{name}: opening Word, Excel and PowerPoint files needs LibreOffice, which isn't installed (get it free from libreoffice.org)"
+            "{name}: opening Word, Excel and PowerPoint files needs Microsoft Office or LibreOffice, and neither is installed (LibreOffice is free from libreoffice.org)"
         ))
     })?;
     native::convert_with(&program, name, bytes, TIMEOUT)
+}
+
+/// Stop the hidden Office program a conversion is still using, if any. For the app to call as it
+/// closes.
+pub fn stop_office() {
+    #[cfg(windows)]
+    ms::close();
 }
 
 /// Where LibreOffice is installed, if it is: `PDFCRAFT_SOFFICE`, then the `PATH`, then the
@@ -281,6 +319,45 @@ mod native {
         let _ = child.wait();
     }
 
+    /// Write the document into the work folder, a CSV file as the workbook made of it.
+    fn prepare_input(work: &WorkDir, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let written =
+            |path: PathBuf, bytes: &[u8]| std::fs::write(&path, bytes).map(|()| path).map_err(|e| format!("couldn't prepare the conversion: {e}"));
+        if ext == "csv" {
+            return written(work.0.join("document").with_extension(super::csv::EXTENSION), super::csv::workbook(bytes)?.as_bytes());
+        }
+        written(work.0.join("document").with_extension(ext), bytes)
+    }
+
+    /// Convert with the Microsoft Office program for `name`, giving up after `timeout`; `None` when
+    /// that program isn't installed.
+    #[cfg(windows)]
+    pub(super) fn convert_with_ms(name: &str, bytes: &[u8], timeout: Duration) -> Option<Result<Vec<u8>, CreateError>> {
+        use super::ms::{self, Failure, Program};
+        let ext = office_extension(name)?;
+        let program = Program::of(ext);
+        if !program.installed() {
+            return None;
+        }
+        let convert = || {
+            let work = WorkDir::new().map_err(|e| format!("couldn't make a temporary folder: {e}"))?;
+            let input = prepare_input(&work, ext, bytes)?;
+            let output = work.0.join("converted.pdf");
+            let work = ms::convert(program, work, input, output.clone(), timeout).map_err(|failure| match failure {
+                Failure::TimedOut => format!("{} took longer than {} seconds and was stopped", program.name(), timeout.as_secs()),
+                Failure::Refused(why) => format!("{} couldn't convert it: {why}", program.name()),
+            })?;
+            let size = std::fs::metadata(&output).map_err(|_| format!("{} didn't produce a PDF", program.name()))?.len();
+            if size > MAX_PDF {
+                return Err(format!("the converted PDF is larger than {} MB", MAX_PDF / (1024 * 1024)));
+            }
+            let pdf = std::fs::read(&output).map_err(|e| format!("couldn't read the converted PDF: {e}"))?;
+            drop(work);
+            if pdf.starts_with(b"%PDF-") { Ok(pdf) } else { Err(format!("{} didn't produce a PDF", program.name())) }
+        };
+        Some(convert().map_err(|why: String| CreateError::Office(format!("{name}: {why}"))))
+    }
+
     /// Convert with the LibreOffice at `program`, giving up after `timeout`.
     pub(super) fn convert_with(program: &Path, name: &str, bytes: &[u8], timeout: Duration) -> Result<Vec<u8>, CreateError> {
         convert_capped(program, name, bytes, timeout, MAX_PDF)
@@ -294,11 +371,10 @@ mod native {
         let ext = office_extension(name).ok_or_else(|| failed("this isn't a Word, Excel or PowerPoint file".into()))?;
         let work = WorkDir::new().map_err(|e| failed(format!("couldn't make a temporary folder: {e}")))?;
         // A fixed input name: the document's own name never reaches LibreOffice's command line.
-        let input = work.0.join(format!("document.{ext}"));
+        let input = prepare_input(&work, ext, bytes).map_err(failed)?;
         let profile = work.0.join("profile");
         let out = work.0.join("out");
-        let prepared = std::fs::write(&input, bytes)
-            .and_then(|()| std::fs::create_dir_all(profile.join("user")))
+        let prepared = std::fs::create_dir_all(profile.join("user"))
             .and_then(|()| std::fs::write(profile.join("user").join("registrymodifications.xcu"), PROFILE_SETTINGS))
             .and_then(|()| std::fs::create_dir(&out));
         prepared.map_err(|e| failed(format!("couldn't prepare the conversion: {e}")))?;
@@ -371,6 +447,51 @@ mod tests {
         // A multi-byte name never splits a character.
         assert!(!is_office("résumé.dócx", DOCX_HEAD));
         assert!(is_office("résumé.docx", DOCX_HEAD));
+        // A CSV file is text.
+        assert!(is_office("ยอด.csv", "ชื่อ,ยอด".as_bytes()));
+        assert!(!is_office("ยอด.csv", OLE));
+    }
+
+    /// Word, Excel and PowerPoint ask for the password in a window nobody would see: it is said
+    /// before either program is started.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_document_with_a_password_is_refused_before_anything_runs() {
+        let package: Vec<u8> = OLE.iter().copied().chain("EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert!(has_password(&package));
+        assert!(!has_password(OLE) && !has_password(DOCX_HEAD));
+        let error = office_to_pdf("ลับ.xlsx", &package).unwrap_err();
+        assert!(error.to_string().contains("it has a password"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_kind_of_document_goes_to_its_program() {
+        use super::ms::Program;
+        for (ext, program) in
+            [("docx", Program::Word), ("rtf", Program::Word), ("xls", Program::Excel), ("csv", Program::Excel), ("pps", Program::PowerPoint)]
+        {
+            assert!(OFFICE_EXTENSIONS.contains(&ext));
+            assert_eq!(Program::of(ext), program, "{ext}");
+        }
+    }
+
+    /// Real conversions by the Microsoft Office on this PC (skipped where a program isn't there,
+    /// CI included). A file that isn't what its name says is refused, in time and with a reason.
+    #[cfg(windows)]
+    #[test]
+    fn microsoft_office_converts_documents_when_installed() {
+        let rtf = b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard Hello from PdfCraft.\\par}";
+        for (name, bytes) in [("hello.rtf", &rtf[..]), ("sums.csv", b"a,b\n1,2\n")] {
+            match super::native::convert_with_ms(name, bytes, TIMEOUT) {
+                Some(pdf) => assert!(pdf.unwrap().starts_with(b"%PDF-"), "{name}"),
+                None => eprintln!("skipped: no Microsoft Office program for {name}"),
+            }
+        }
+        if let Some(broken) = super::native::convert_with_ms("broken.pptx", DOCX_HEAD, TIMEOUT) {
+            let error = broken.unwrap_err().to_string();
+            assert!(error.contains("Microsoft PowerPoint couldn't convert it"), "{error}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

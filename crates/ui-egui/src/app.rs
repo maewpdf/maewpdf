@@ -228,6 +228,10 @@ impl PdfCraftApp {
             failed_inbox: Default::default(),
             unsaved_flag: Default::default(),
             os_events: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            convert_waiting: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            converting: None,
             host_save: None,
             host_dirty: None,
             close_request: None,
@@ -765,12 +769,22 @@ impl PdfCraftApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                OsEvent::Convert(paths) => {
+                    self.convert_paths(&paths);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 #[cfg(target_arch = "wasm32")]
-                OsEvent::Open(_) | OsEvent::Combine(_) => {}
+                OsEvent::Open(_) | OsEvent::Combine(_) | OsEvent::Convert(_) => {}
                 // Like closing the window: `guard_quit` asks about unsaved changes.
                 OsEvent::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.convert_waiting_files();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.show_converting(ctx.input(|i| i.time));
         self.present_portfolios();
         if let Some((_, id)) = self.active_ids() {
             let out = self.session.take_js_output(id);

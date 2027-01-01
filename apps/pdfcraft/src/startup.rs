@@ -7,8 +7,8 @@ pub(super) struct Arguments {
     pub options: Vec<(String, String)>,
     pub control_file: Option<String>,
     pub create_images: bool,
-    /// `--combine`: the files go to the Combine files tab.
-    pub combine: bool,
+    /// `--combine` (the files go to the Combine files tab) or `--convert` (each becomes a PDF).
+    pub purpose: crate::single_instance::Purpose,
     pub new_window: bool,
     pub two_paged: bool,
     pub version: bool,
@@ -37,7 +37,10 @@ impl Arguments {
                 "--create-images" => parsed.create_images = true,
                 // File Explorer's "Combine files in PdfCraft" (#585): the files go to the Combine
                 // files tab, of the running PdfCraft when there is one.
-                "--combine" => parsed.combine = true,
+                "--combine" => parsed.purpose = crate::single_instance::Purpose::Combine,
+                // File Explorer's "convert to PDF" menu (MaewPDF): a PDF is made of each file, in the
+                // running app when there is one.
+                "--convert" => parsed.purpose = crate::single_instance::Purpose::Convert,
                 "--new-window" => parsed.new_window = true,
                 "--two-paged" => parsed.two_paged = true,
                 flag if flag.starts_with("--two-paged=") => {
@@ -98,6 +101,14 @@ mod tests {
         ] {
             assert!(!parse(args).may_hand_off());
         }
+    }
+
+    #[test]
+    fn convert_takes_files_and_may_hand_them_over() {
+        let args = parse(&["--convert", "งบ.xlsx", "รูป.jpg"]);
+        assert_eq!(args.purpose, crate::single_instance::Purpose::Convert);
+        assert_eq!(args.files, ["งบ.xlsx", "รูป.jpg"]);
+        assert!(args.options.is_empty() && args.may_hand_off());
     }
 
     #[test]

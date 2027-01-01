@@ -1,6 +1,6 @@
-//! Office documents converted by a real LibreOffice through the tools that take them
+//! Office documents converted by a real Microsoft Office or LibreOffice through the tools that take them
 //! (`doc_create_multiple`, `doc_combine`), with the converted text checked. Every test here
-//! skips when LibreOffice isn't installed, which is the case on CI; run them on a machine that
+//! skips when neither is installed, which is the case on CI; run them on a machine that
 //! has it. The Word, Excel and PowerPoint files are written here, as the smallest packages
 //! LibreOffice reads, so no binary fixtures are committed.
 
@@ -194,7 +194,7 @@ fn rtf(text: &str) -> Vec<u8> {
 }
 
 /// A folder with one Word, Excel, PowerPoint and RTF file, each carrying its own word, and the
-/// tools rooted there; `None` when LibreOffice isn't installed.
+/// tools rooted there; `None` when neither program is installed.
 fn office_files() -> Option<(tempfile::TempDir, Automation)> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("letter.docx"), docx("Quokka letter")).unwrap();
@@ -203,8 +203,8 @@ fn office_files() -> Option<(tempfile::TempDir, Automation)> {
     std::fs::write(dir.path().join("notes.rtf"), rtf("Pangolin notes")).unwrap();
     let mut a = auto(dir.path());
     match a.call("doc_create_multiple", &json!({ "paths": ["notes.rtf"] })) {
-        Err(ToolError::Failed(e)) if e.contains("needs LibreOffice") => {
-            eprintln!("skipped: LibreOffice isn't installed");
+        Err(ToolError::Failed(e)) if e.contains("needs Microsoft Office or LibreOffice") => {
+            eprintln!("skipped: neither Microsoft Office nor LibreOffice is installed");
             None
         }
         _ => Some((dir, a)),
@@ -273,5 +273,32 @@ fn office_documents_combine_in_order_with_a_bookmark_each() {
     assert_eq!(pages.len(), 3, "{pages:?}");
     for (page, word) in pages.iter().zip(["Cover page", "Pangolin notes", "Quokka letter"]) {
         assert!(page.contains(word), "{word:?} not in {page:?}");
+    }
+}
+
+/// MaewPDF: a CSV file keeps its values as written (a spreadsheet program reading it itself drops
+/// leading zeros and turns `1-2` into a date), its Thai is read in Windows' code page too, and its
+/// columns fit one page across. The fitting is Excel's, so this runs where Excel is installed.
+#[cfg(windows)]
+#[test]
+fn a_csv_file_becomes_a_pdf_with_its_values_as_written() {
+    let Some((dir, mut a)) = office_files() else { return };
+    let heads: Vec<String> = (1..=12).map(|i| format!("Column{i}")).collect();
+    std::fs::write(dir.path().join("codes.csv"), format!("{}\n00123,1-2,1234567890123456,\"1,250.50\"\n", heads.join(","))).unwrap();
+    // "ยอด,007" as Excel on a Thai Windows saves it.
+    std::fs::write(dir.path().join("thai.csv"), b"\xc2\xcd\xb4,007\n").unwrap();
+    ok(&mut a, "doc_create_multiple", json!({ "paths": ["codes.csv", "thai.csv"], "mode": "separate", "out_dir": "out" }));
+    let mut read = |name: &str| {
+        let doc = ok(&mut a, "doc_open", json!({ "path": format!("out/{name}") }))["doc"].as_u64().unwrap();
+        page_text(&mut a, doc)
+    };
+    let codes = read("codes.pdf");
+    for value in ["00123", "1-2", "1234567890123456", "1,250.50", "Column12"] {
+        assert!(codes.concat().contains(value), "{value:?} not in {codes:?}");
+    }
+    let thai = read("thai.pdf").concat();
+    assert!(thai.contains("ยอด") && thai.contains("007"), "{thai:?}");
+    if std::env::var_os("PDFCRAFT_SOFFICE").is_none() {
+        assert_eq!(codes.len(), 1, "twelve columns on one page: {codes:?}");
     }
 }

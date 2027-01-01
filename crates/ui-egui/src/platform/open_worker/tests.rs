@@ -1036,7 +1036,7 @@ fn file_open_converts_an_office_document_on_the_worker() {
         assert!(doc.path.is_none(), "the converted PDF is new and unsaved, not the .docx on disk");
     } else {
         let message = app.toast.as_ref().map(|(message, _)| message.clone()).unwrap_or_default();
-        assert!(message.contains("LibreOffice, which isn't installed"), "the failure names the missing dependency: {message}");
+        assert!(message.contains("neither is installed"), "the failure names the missing dependency: {message}");
     }
 }
 
@@ -1053,4 +1053,95 @@ fn the_open_picker_defaults_to_pdf_and_offers_images_office_text_and_all_files()
     assert_eq!(extensions("Images"), pdfcraft_engine::IMAGE_EXTENSIONS);
     assert!(["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "rtf"].iter().all(|e| extensions("Office documents").contains(e)));
     assert_eq!(extensions("Text"), pdfcraft_engine::TEXT_EXTENSIONS);
+}
+
+/// MaewPDF: File Explorer's "convert to PDF" menu. A text file opens as a new PDF; images picked
+/// together, which arrive one launch at a time, wait in one chooser in the order of their names
+/// and become one PDF.
+#[test]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+fn files_from_the_convert_menu_become_pdfs() {
+    let (mut harness, _client) = harness();
+    let before = harness.state().views.len();
+    let dir = std::env::temp_dir().join(format!("pdfcraft-convert-menu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let png = crate::create_ui::png_from_rgba(2, 2, &[200; 16]).unwrap();
+    let launches = [file("scan10.PNG", &png), file("notes.txt", b"hello"), file("scan2.png", &png), file("scan1.png", &png)];
+    let mut queue: std::collections::VecDeque<_> = launches.into_iter().map(|p| crate::OsEvent::Convert(vec![p])).collect();
+    harness.state_mut().os_events = Some(Box::new(move || queue.pop_front().into_iter().collect()));
+    harness.run_steps(8);
+    let app = harness.state_mut();
+    assert_eq!(app.dialog, Some(crate::Dialog::CreateImages), "the images' chooser stays open");
+    let names: Vec<&str> = app.image_import.as_ref().unwrap().images.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["scan1.png", "scan2.png", "scan10.PNG"]);
+    app.finish_image_import();
+    // The text file may be ready only now: a reply waits while a chooser is open.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !harness.state().pending_opens.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        harness.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let app = harness.state_mut();
+    let mut made: Vec<(usize, bool)> =
+        app.views[before..].iter().filter_map(|v| app.session.get(v.id)).map(|d| (d.info.pages.len(), d.path.is_none())).collect();
+    made.sort_unstable();
+    assert_eq!(made, [(1, true), (3, true)], "a PDF of the text and one with a page for each image, both new and unsaved");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// While another program converts a document the window says so, past the time a message normally
+/// stays; the outcome takes its place.
+#[test]
+fn a_document_being_converted_is_said_until_it_is_done() {
+    let (mut harness, _client) = harness();
+    let (reply, receiver) = std::sync::mpsc::channel();
+    harness.state_mut().pending_opens.push(crate::PendingOpen {
+        token: u64::MAX,
+        receiver,
+        name: "Budget.XLSX".into(),
+        path: None,
+        stamp: None,
+        activate: true,
+        after_open: None,
+        recovered: None,
+        then: None,
+        display_override: None,
+        ready: None,
+    });
+    let said = |h: &Harness<'_, PdfCraftApp>| h.state().toast.as_ref().map(|(text, _)| text.clone());
+    for _ in 0..30 {
+        harness.step();
+        assert_eq!(said(&harness).as_deref(), Some("Converting Budget.XLSX to PDF…"));
+    }
+    harness.state_mut().notify("Saved");
+    harness.step();
+    assert_eq!(said(&harness).as_deref(), Some("Saved"), "another message is not covered");
+    drop(reply);
+    harness.state_mut().toast = None;
+    harness.run_steps(2);
+    assert!(said(&harness).is_some_and(|text| text.contains("worker stopped")), "{:?}", said(&harness));
+}
+
+/// Images from the menu don't take the place of a question already on screen: they wait for it.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn images_from_the_convert_menu_wait_for_an_open_dialog() {
+    let (mut harness, _client) = harness();
+    let path = std::env::temp_dir().join(format!("pdfcraft-convert-wait-{}.png", std::process::id()));
+    std::fs::write(&path, crate::create_ui::png_from_rgba(2, 2, &[90; 16]).unwrap()).unwrap();
+    harness.state_mut().dialog = Some(crate::Dialog::WordCount);
+    harness.state_mut().convert_paths(&[path.to_string_lossy().into_owned()]);
+    harness.run_steps(3);
+    assert_eq!(harness.state().dialog, Some(crate::Dialog::WordCount));
+    assert!(harness.state().image_import.is_none());
+    harness.state_mut().dialog = None;
+    harness.run_steps(3);
+    assert_eq!(harness.state().dialog, Some(crate::Dialog::CreateImages));
+    std::fs::remove_file(path).unwrap();
 }

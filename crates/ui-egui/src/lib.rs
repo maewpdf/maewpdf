@@ -742,6 +742,13 @@ pub struct PdfCraftApp {
     pub unsaved_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Requests from the operating system, polled every frame (macOS Apple events).
     pub os_events: Option<OsEventsFn>,
+    /// Files to make PDFs of, from the "convert to PDF" menu, until the next frame that can take
+    /// them (see `convert_waiting_files`).
+    #[cfg(not(target_arch = "wasm32"))]
+    convert_waiting: Vec<String>,
+    /// The "Converting…" message on screen (see `show_converting`).
+    #[cfg(not(target_arch = "wasm32"))]
+    converting: Option<String>,
     /// Save delivers to the embedding page instead of downloading (web, see [`HostSaveFn`]).
     pub host_save: Option<HostSaveFn>,
     /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).

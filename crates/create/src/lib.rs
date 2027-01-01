@@ -11,7 +11,7 @@ pub use extract::{ExtractedImage, ImageExport, extract_images, image_file, image
 mod office;
 #[cfg(not(target_arch = "wasm32"))]
 pub use office::libreoffice;
-pub use office::{OFFICE_EXTENSIONS, is_office, office_to_pdf};
+pub use office::{OFFICE_EXTENSIONS, is_office, office_to_pdf, stop_office};
 use pdfcraft_fonts::wrap_with;
 use text_font::TextFont;
 
@@ -21,7 +21,7 @@ pub enum CreateError {
     Image(String, String),
     #[error("{0}")]
     Invalid(String),
-    /// An Office document LibreOffice couldn't convert, or LibreOffice isn't installed.
+    /// An Office document that couldn't be converted, or neither Microsoft Office nor LibreOffice is installed.
     #[error("{0}")]
     Office(String),
 }
@@ -764,7 +764,7 @@ pub enum SourceKind {
     Pdf,
     Image,
     Text,
-    /// A Word, Excel, PowerPoint or OpenDocument file, converted through LibreOffice.
+    /// A Word, Excel, PowerPoint, OpenDocument or CSV file, converted through Microsoft Office or LibreOffice.
     Office,
 }
 
@@ -775,7 +775,7 @@ pub const IMAGE_EXTENSIONS: [&str; 11] = ["png", "jpg", "jpeg", "tif", "tiff", "
 pub const TEXT_EXTENSIONS: [&str; 2] = ["txt", "text"];
 
 /// File extensions Create converts to PDF itself: [`IMAGE_EXTENSIONS`] and [`TEXT_EXTENSIONS`]
-/// (Office documents go through LibreOffice, [`OFFICE_EXTENSIONS`]).
+/// (Office documents go through Microsoft Office or LibreOffice, [`OFFICE_EXTENSIONS`]).
 pub const CONVERTIBLE: [&str; 13] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "txt", "text"];
 
 /// A PCX file: its manufacturer byte, a version (1 was never used), run-length coding and 1 or 8
@@ -978,7 +978,8 @@ pub fn from_images_with(images: &[(String, Vec<u8>)], resolution: ImageResolutio
 
 /// The text of a plain-text file. A byte order mark picks UTF-8 or UTF-16 (little or big
 /// endian) and is dropped; without one the bytes are UTF-8 when they are valid UTF-8, and
-/// otherwise the Windows code page they most likely are: 1254 (Turkish) or 1252 (Western).
+/// otherwise the Windows code page they most likely are: 874 (Thai), 1254 (Turkish) or 1252
+/// (Western).
 pub fn decode_text(bytes: &[u8]) -> String {
     if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         return encoding.decode_without_bom_handling(bytes.get(bom..).unwrap_or_default()).0.into_owned();
@@ -986,8 +987,25 @@ pub fn decode_text(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_string();
     }
+    if thai_code_page(bytes) {
+        return encoding_rs::WINDOWS_874.decode_without_bom_handling(bytes).0.into_owned();
+    }
     let encoding = if turkish_code_page(bytes) { encoding_rs::WINDOWS_1254 } else { encoding_rs::WINDOWS_1252 };
     encoding.decode_without_bom_handling(bytes).0.into_owned()
+}
+
+/// Thai edition: whether bytes that aren't UTF-8 are Thai in Windows' code page, as Notepad and
+/// Excel on a Thai Windows save "ANSI" text and CSV. Every Thai letter is a byte above 0xA0, so
+/// they come in runs, where a Western language has one accented letter among plain ones; and the
+/// bytes the code page leaves out never appear.
+fn thai_code_page(bytes: &[u8]) -> bool {
+    if bytes.iter().any(|b| matches!(b, 0x81..=0x84 | 0x86..=0x90 | 0x98..=0x9F | 0xDB..=0xDE | 0xFC..=0xFF)) {
+        return false;
+    }
+    let thai = |b: &u8| matches!(b, 0xA1..=0xDA | 0xDF..=0xFB);
+    let all = bytes.iter().filter(|b| thai(b)).count();
+    let in_runs: usize = bytes.split(|b| !thai(b)).map(<[u8]>::len).filter(|n| *n >= 3).sum();
+    all >= 3 && in_runs * 2 > all
 }
 
 /// Windows-1254 and 1252 differ only in six bytes: Ğ İ Ş ğ ı ş in 1254 are Ð Ý Þ ð ý þ in 1252.

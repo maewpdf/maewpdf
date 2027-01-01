@@ -150,181 +150,457 @@
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.png\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.png\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.png\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.png\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\MaewPDF.CreatePdf",
       "",
-      "Create PDF with MaewPDF\u2026"
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\MaewPDF.CreatePdf",
       "MultiSelectModel",
-      "Single"
+      "Document"
     ],
     [
       "-1",
       "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\MaewPDF.CreatePdf\\command",
       "",
-      "\"[#PdfcraftExe]\" --create-images \"%1\""
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.txt\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.txt\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.txt\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.txt\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xlsx\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xlsx\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xlsx\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xlsx\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xls\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xls\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xls\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.xls\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.csv\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.csv\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.csv\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.csv\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.docx\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.docx\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.docx\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.docx\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.doc\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.doc\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.doc\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.doc\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.rtf\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.rtf\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.rtf\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.rtf\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pptx\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pptx\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pptx\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pptx\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.ppt\\shell\\MaewPDF.CreatePdf",
+      "",
+      "\u0e41\u0e1b\u0e25\u0e07\u0e40\u0e1b\u0e47\u0e19 PDF \u0e14\u0e49\u0e27\u0e22 MaewPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.ppt\\shell\\MaewPDF.CreatePdf",
+      "Icon",
+      "\"[#PdfcraftExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.ppt\\shell\\MaewPDF.CreatePdf",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.ppt\\shell\\MaewPDF.CreatePdf\\command",
+      "",
+      "\"[#PdfcraftExe]\" --convert \"%1\""
     ],
     [
       "-1",

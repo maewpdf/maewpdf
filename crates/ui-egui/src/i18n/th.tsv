@@ -504,6 +504,7 @@
 	Draw your {what} below.	วาด{what}ของคุณด้านล่าง
 	Drawing scale changes. Use Actual size for full-scale plans.	มาตราส่วนของแบบจะเปลี่ยน ใช้ขนาดจริงสำหรับแบบแปลนเต็มมาตราส่วน
 	Drop PDFs, images, text files or folders here, or choose them.	วาง PDF รูปภาพ ไฟล์ข้อความ หรือโฟลเดอร์ที่นี่ หรือกดเลือก
+	Converting {name} to PDF…	กำลังแปลง {name} เป็น PDF…
 	Duplicate "{name}" onto:	ทำสำเนา "{name}" ไปยัง:
 	Duplicate Field	ทำสำเนาช่อง
 	Duplicate…	ทำสำเนา…
@@ -3421,3 +3422,10 @@ error	the speech could not be played; check the sound output	เล่นเส�
 	No tables were found on these pages	ไม่พบตารางในหน้าที่เลือก
 	These pages have no text. If they are scans, recognize the text first	หน้าที่เลือกไม่มีข้อความให้อ่าน ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน
 @plural	Exported {n} table to {path}|Exported {n} tables to {path}	ส่งออก {n} ตารางไปที่ {path} แล้ว
+error	{0}: opening Word, Excel and PowerPoint files needs Microsoft Office or LibreOffice, and neither is installed (LibreOffice is free from libreoffice.org)	การแปลง {0} ต้องใช้ Microsoft Office หรือ LibreOffice แต่เครื่องนี้ไม่ได้ติดตั้งไว้ (LibreOffice โหลดฟรีที่ libreoffice.org)
+error	{0}: it has a password; save a copy without the password in the program that made it first	{0} มีรหัสผ่าน ให้เปิดในโปรแกรมที่สร้างไฟล์ แล้วบันทึกสำเนาแบบไม่มีรหัสผ่านก่อน
+error	{0}: it has no values in it	{0} ไม่มีข้อมูลอยู่ข้างใน
+error	{0}: it has more rows or columns than a spreadsheet can hold	{0} มีแถวหรือคอลัมน์มากเกินกว่าที่ตารางรับได้
+error	{0}: {1} took longer than {2} seconds and was stopped	{1} ใช้เวลาเกิน {2} วินาทีกับ {0} จึงหยุดไว้
+error	{0}: {1} couldn't convert it: {2}	{1} แปลง {0} ไม่ได้: {2}
+error	{0}: {1} didn't produce a PDF	{1} ไม่ได้สร้าง PDF จาก {0} ออกมา

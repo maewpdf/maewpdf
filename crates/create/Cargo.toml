@@ -29,6 +29,11 @@ encoding_rs = "0.8"
 # group, soffice.bin included, without unsafe code.
 rustix = { version = "1", features = ["process"] }
 
+[target.'cfg(windows)'.dependencies]
+# Already in the graph (pdfcraft, pdfcraft-ui-egui); runs an installed Word, Excel or PowerPoint
+# through its automation interface, without unsafe code (MaewPDF).
+winsafe = { version = "0.0.29", default-features = false, features = ["oleaut"] }
+
 [dev-dependencies]
 # An independent CCITT decoder, to check Create PDF's Group 4 images.
 hayro-ccitt.workspace = true

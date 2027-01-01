@@ -7333,7 +7333,7 @@ notes = ""
 
 [[feature]]
 id = "create.from-office"
-title = "Create PDF from Office documents (LibreOffice sidecar)"
+title = "Create PDF from Office documents (Microsoft Office or LibreOffice)"
 area = "J"
 tier = "P2"
 milestone = "M10"
@@ -7350,12 +7350,19 @@ evidence = [
     "crates/create/src/office.rs::a_timeout_stops_the_processes_the_converter_started",
     "crates/automation/tests/it/office.rs::office_documents_convert_separately_with_their_text",
     "crates/automation/tests/it/office.rs::office_documents_combine_in_order_with_a_bookmark_each",
+    "crates/create/src/office.rs::microsoft_office_converts_documents_when_installed",
+    "crates/create/src/office.rs::a_document_with_a_password_is_refused_before_anything_runs",
+    "crates/create/src/office/csv.rs::values_stay_as_they_are_written",
+    "crates/create/src/tests.rs::ansi_text_in_thai_is_read_as_thai",
+    "crates/automation/tests/it/office.rs::a_csv_file_becomes_a_pdf_with_its_values_as_written",
+    "crates/ui-egui/src/platform/open_worker/tests.rs::files_from_the_convert_menu_become_pdfs",
+    "crates/ui-egui/src/platform/open_worker/tests.rs::a_document_being_converted_is_said_until_it_is_done",
     "crates/engine/src/tests.rs::office_documents_convert_through_libreoffice_or_explain_why_not",
     "crates/engine/src/tests.rs::inline_conversions_refuse_office_documents_without_running_libreoffice",
     "crates/ui-egui/src/platform/open_worker/tests.rs::file_open_converts_an_office_document_on_the_worker",
     "crates/ui-egui/src/platform/open_worker/tests.rs::the_open_picker_defaults_to_pdf_and_offers_images_office_text_and_all_files",
 ]
-notes = "File ▸ Open (desktop) opens Word, Excel, PowerPoint, OpenDocument and RTF files (Office documents filter; PDF stays the default) as new, unsaved PDFs, converted on the open worker by an installed LibreOffice run headless in a private temporary folder with a fresh profile (macros disabled, untrusted links blocked, Writer and Calc linked content never updated) and stopped after 120 s. Found through PDFCRAFT_SOFFICE, the PATH, or the usual install folders; without it the user is told LibreOffice is needed. The automation tools that convert files (doc_create_multiple, doc_combine, batch convert) take Office documents too. Not yet: Insert pages, Combine files and Create ▸ Multiple files in the app refuse Office documents (they convert on the frame thread) and point to File ▸ Open; no Create ▸ From Office command or conversion settings; Visio and Publisher; the web build; layout fidelity is LibreOffice's, not measured against Acrobat; Impress has no link-update setting and the process's network access isn't sandboxed (synthetic linked sections, pictures and cell references made no connection with LibreOffice 26.8.1); the real-conversion tests skip where LibreOffice isn't installed, CI included."
+notes = "MaewPDF: on Windows the installed Microsoft Office converts first (hidden, macros disabled, a temporary copy opened read-only, stopped after 120 s; the user's own open PowerPoint is never closed), and LibreOffice where the program is missing or fails; Excel sheets are fitted to one page across unless the workbook sets its scale, pages or breaks or the text would be under 35%; CSV files keep their values as written; Word, Excel and PowerPoint linked content and network access are not sandboxed. File Explorer's \"convert to PDF\" menu (--convert) takes images, text, CSV, Excel, Word and PowerPoint files. File ▸ Open (desktop) opens Word, Excel, PowerPoint, OpenDocument, RTF and CSV files (Office documents filter; PDF stays the default) as new, unsaved PDFs, converted on the open worker; LibreOffice is run headless in a private temporary folder with a fresh profile (macros disabled, untrusted links blocked, Writer and Calc linked content never updated) and stopped after 120 s. Found through PDFCRAFT_SOFFICE, the PATH, or the usual install folders; without either the user is told one is needed. The automation tools that convert files (doc_create_multiple, doc_combine, batch convert) take Office documents too. Not yet: Insert pages, Combine files and Create ▸ Multiple files in the app refuse Office documents (they convert on the frame thread) and point to File ▸ Open; no Create ▸ From Office command or conversion settings; Visio and Publisher; the web build; layout fidelity is LibreOffice's, not measured against Acrobat; Impress has no link-update setting and the process's network access isn't sandboxed (synthetic linked sections, pictures and cell references made no connection with LibreOffice 26.8.1); the real-conversion tests skip where neither is installed, CI included."
 
 [[feature]]
 id = "create.create-multiple"

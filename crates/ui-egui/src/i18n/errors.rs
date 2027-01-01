@@ -30,6 +30,14 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "the full path would be over this system's limit of {0} characters: use a shorter name",
     "a file named {0} already exists in that folder",
     "the file could not be renamed: {0}",
+    // Converting Office and CSV files (MaewPDF).
+    "{0}: opening Word, Excel and PowerPoint files needs Microsoft Office or LibreOffice, and neither is installed (LibreOffice is free from libreoffice.org)",
+    "{0}: it has a password; save a copy without the password in the program that made it first",
+    "{0}: it has no values in it",
+    "{0}: it has more rows or columns than a spreadsheet can hold",
+    "{0}: {1} took longer than {2} seconds and was stopped",
+    "{0}: {1} couldn't convert it: {2}",
+    "{0}: {1} didn't produce a PDF",
 ];
 
 /// Windows' error codes in an OS message ("… (os error 32)"), and the reason each is said as.
@@ -155,6 +163,24 @@ mod tests {
         let typed = pdfcraft_engine::rename_target(std::path::Path::new("C:/docs/a.pdf"), "a?b").unwrap_err();
         assert_eq!(detail(th, &typed.to_string()), "ชื่อไฟล์ใส่ ? ไม่ได้");
         assert_eq!(detail(th, "the file could not be renamed: nothing to undo"), "เปลี่ยนชื่อไฟล์ไม่ได้: ไม่มีอะไรให้ย้อนกลับ", "the nested reason too");
+    }
+
+    /// Why an Office or CSV file made no PDF, in Thai, whichever program it was (MaewPDF).
+    #[test]
+    fn conversion_reasons_are_said_in_thai() {
+        let th = Lang::from_code("th").expect("th registered");
+        for (reason, said) in [
+            (
+                "งบ.xlsx: opening Word, Excel and PowerPoint files needs Microsoft Office or LibreOffice, and neither is installed (LibreOffice is free from libreoffice.org)",
+                "ไม่ได้ติดตั้ง",
+            ),
+            ("งบ.xlsx: it has a password; save a copy without the password in the program that made it first", "รหัสผ่าน"),
+            ("งบ.pptx: Microsoft PowerPoint took longer than 120 seconds and was stopped", "Microsoft PowerPoint ใช้เวลาเกิน 120 วินาที"),
+            ("งบ.docx: Microsoft Word couldn't convert it: Microsoft Word - ไฟล์เสียหาย", "Microsoft Word - ไฟล์เสียหาย"),
+        ] {
+            let out = detail(th, reason);
+            assert!(out.contains(said) && !out.contains("couldn't") && !out.contains("needs"), "{out}");
+        }
     }
 
     #[test]

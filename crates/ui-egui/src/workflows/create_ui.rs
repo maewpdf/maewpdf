@@ -133,6 +133,13 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
+/// Whether the file's name ends in one of `extensions`, in any case.
+#[cfg(not(target_arch = "wasm32"))]
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
+    let ext = std::path::Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    extensions.contains(&ext.as_str())
+}
+
 impl PdfCraftApp {
     /// Convert a non-PDF file (image, text, Office document) into a new tab. Returns `None` when
     /// `bytes` is not something Create understands (the caller then tries to open it as a PDF).
@@ -250,6 +257,72 @@ impl PdfCraftApp {
             .collect::<Result<Vec<_>, String>>()?;
         self.begin_image_import(images);
         Ok(())
+    }
+
+    /// Make PDFs of `paths` (`--convert`, File Explorer's "convert to PDF" menu, MaewPDF): each
+    /// Office, CSV or text file opens as a new, unsaved PDF of its own, and the images together
+    /// wait in Create PDF from images, in the order of their names, where the page size is chosen.
+    /// A selection arrives one launch per file, so images still coming join those already there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn convert_paths(&mut self, paths: &[String]) {
+        // Started on the next frame: before the window is up a file would open on this thread,
+        // which an Office document holds for seconds.
+        self.convert_waiting.extend(paths.iter().cloned());
+    }
+
+    /// Say which document another program is turning into a PDF, for as long as that takes: it is
+    /// seconds, and nothing else on screen tells that the file was taken. Another message keeps its
+    /// own time first. Called every frame, after the finished files are taken in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn show_converting(&mut self, now: f64) {
+        let label = self
+            .pending_opens
+            .iter()
+            .find(|p| p.ready.is_none() && has_extension(&p.name, pdfcraft_engine::OFFICE_EXTENSIONS))
+            .map(|p| crate::i18n::fmt(tl!("Converting {name} to PDF…"), &[("name", &p.name)]));
+        let said = self.converting.take();
+        let ours = self.toast.as_ref().is_some_and(|(text, _)| said.as_ref() == Some(text));
+        if self.toast.is_none() || ours {
+            self.toast = label.clone().map(|text| (text, now));
+            self.converting = label;
+        }
+    }
+
+    /// Start on the files [`Self::convert_paths`] was given. Images wait while another question is
+    /// open, whose place their chooser would take. Called every frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn convert_waiting_files(&mut self) {
+        if self.convert_waiting.is_empty() || self.ctx.is_none() {
+            return;
+        }
+        let is_image = |path: &String| has_extension(path, &pdfcraft_engine::IMAGE_EXTENSIONS);
+        let (images, others): (Vec<String>, Vec<String>) = std::mem::take(&mut self.convert_waiting).into_iter().partition(is_image);
+        for path in &others {
+            self.open_path(path);
+        }
+        if images.is_empty() {
+            return;
+        }
+        let choosing = self.dialog == Some(crate::Dialog::CreateImages);
+        if !choosing && (self.modal_open() || self.pickers.pending()) {
+            self.convert_waiting = images;
+            return;
+        }
+        let mut read = Vec::new();
+        for path in &images {
+            let name = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+            match std::fs::read(path) {
+                Ok(bytes) => read.push((name, bytes)),
+                Err(e) => self.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e.to_string())]),
+            }
+        }
+        match self.image_import.as_mut().filter(|_| choosing) {
+            Some(draft) => draft.images.append(&mut read),
+            None => self.begin_image_import(read),
+        }
+        if let Some(draft) = self.image_import.as_mut() {
+            draft.images.sort_by(|a, b| crate::combine_ui::natural(&a.0, &b.0));
+        }
     }
 
     /// Stage selected images for the DPI chooser; no document is created until confirmed.
