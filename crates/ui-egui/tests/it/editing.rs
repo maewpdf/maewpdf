@@ -2845,9 +2845,13 @@ fn a_startup_file_after_a_protected_one_keeps_its_password_prompt() {
         if unlock {
             h.state_mut().submit_password(Some("reader".into()));
             support::wait_until(&mut h, "both files", |app| app.views.len() == 2);
-            // The other file opened while the password was being typed; the unlocked one comes
-            // after it and is the one in view.
-            assert_eq!(open_paths(h.state()), vec![other_path, locked_path]);
+            // Both are read on threads of their own, so either can finish first. Each opens once,
+            // and the last one in is in view.
+            let mut paths = open_paths(h.state());
+            paths.sort();
+            let mut expected = vec![other_path, locked_path];
+            expected.sort();
+            assert_eq!(paths, expected);
             assert_eq!(h.state().active_ids().map(|(i, _)| i), Some(1));
         } else {
             h.state_mut().submit_password(None);
@@ -7745,9 +7749,9 @@ fn inline_editor_preserves_source_font_and_previews_live_bounds() {
     assert_eq!(expanded.left(), original_frame.left());
     assert_eq!(expanded.top(), original_frame.top());
     h.state_mut().views[0].line_editor.as_mut().unwrap().text = "Stable source text".into();
-    h.run_steps(3);
-    let reduced = frame(&h);
-    assert!(reduced.bottom() < original_frame.bottom() - 20.0, "deleting a row visibly shrinks the block");
+    // The draft is measured on a thread of its own.
+    let shrank = support::step_until(&mut h, |h| frame(h).bottom() < original_frame.bottom() - 20.0);
+    assert!(shrank, "deleting a row visibly shrinks the block");
     h.state_mut().views[0].line_editor.as_mut().unwrap().text.push_str("\nExtra row that does not fit\nAnother row");
     h.run_steps(3);
     if let Ok(path) = std::env::var("PDFCRAFT_OVERFLOW_FRAME_SHOT") {
@@ -7762,11 +7766,11 @@ fn inline_editor_preserves_source_font_and_previews_live_bounds() {
         egui::pos2(page.left() + measured[2] as f32 * scale, page.top() + (300.0 - measured[1] as f32) * scale),
     )
     .expand(2.0);
-    let live = frame(&h);
-    assert!(
-        (live.min - expected_frame.min).length() < 0.1 && (live.max - expected_frame.max).length() < 0.1,
-        "the live frame shows the same PDF geometry as Apply/Save"
-    );
+    let matches = support::step_until(&mut h, |h| {
+        let live = frame(h);
+        (live.min - expected_frame.min).length() < 0.1 && (live.max - expected_frame.max).length() < 0.1
+    });
+    assert!(matches, "the live frame shows the same PDF geometry as Apply/Save: {:?}, {expected_frame:?}", frame(&h));
     assert!(!dirty(&h), "draft measurement does not modify the document");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run_steps(3);
